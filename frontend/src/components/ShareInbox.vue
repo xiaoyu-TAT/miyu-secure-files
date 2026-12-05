@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { ApiError, api, errorMessage, inspectShare, readShare, redeemShare } from '../api/workflow'
+import type { Capabilities, ShareAccess, ShareEntry } from '../api/workflow'
+
+const props = defineProps<{ linkToken: string }>()
+const emit = defineEmits<{ sessionExpired: [] }>()
+const entry = ref<ShareEntry>()
+const access = ref<ShareAccess>()
+const attachmentOnly = ref<string[]>([])
+const password = ref('')
+const preview = ref('')
+const page = ref(1)
+const total = ref(1)
+const busy = ref(false)
+const message = ref('')
+const status = ref('')
+let active = true
+
+function clearPreview() {
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  preview.value = ''
+}
+
+onBeforeUnmount(() => { active = false; clearPreview() })
+
+async function run(task: () => Promise<void>) {
+  busy.value = true
+  message.value = ''
+  status.value = ''
+  try { await task() }
+  catch (error) {
+    if (!active) return
+    if (error instanceof ApiError && error.status === 401 && error.code !== 'INVALID_SHARE_TICKET') {
+      emit('sessionExpired')
+    } else {
+      // 失权时清除上一次预览。分享凭证只存在于当前已登录收件页的内存中。
+      clearPreview()
+      if (error instanceof ApiError && ['INVALID_SHARE_TICKET', 'SHARE_UNAVAILABLE', 'SHARE_INVITATION_REVOKED',
+        'SHARE_AUDIENCE_DENIED'].includes(error.code)) {
+        access.value = undefined
+        if (error.code !== 'INVALID_SHARE_TICKET') entry.value = undefined
+      }
+      message.value = errorMessage(error)
+    }
+  } finally { busy.value = false }
+}
+
+onMounted(() => run(async () => {
+  const [inspected, limits] = await Promise.all([inspectShare(props.linkToken), api<Capabilities>('/file-capabilities')])
+  entry.value = inspected
+  attachmentOnly.value = limits.attachmentOnlyExtensions
+}))
+
+function open() {
+  return run(async () => {
+    try { access.value = await redeemShare(props.linkToken, password.value) }
+    finally { password.value = '' }
+  })
+}
+
+function read(mode: 'preview' | 'download', requested = 1) {
+  if (!access.value) return
+  const { accessTicket, fileName } = access.value
+  return run(async () => {
+    const result = await readShare(props.linkToken, accessTicket, mode, requested)
+    if (!active) return
+    if (mode === 'preview') {
+      clearPreview()
+      preview.value = URL.createObjectURL(result.blob)
+      page.value = result.page
+      total.value = result.total
+    } else {
+      const url = URL.createObjectURL(result.blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = fileName
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      status.value = '附件下载已开始。'
+    }
+  })
+}
+</script>
+
+<template>
+  <header class="page-intro"><h1>{{ access?.fileName ?? '接收文件分享' }}</h1></header>
+  <section class="panel workflow-panel" aria-label="受邀分享">
+    <p v-if="busy" role="status">正在验证分享…</p>
+    <p v-if="message" class="notice" role="alert">{{ message }}</p>
+    <p v-if="status" class="success-notice" role="status">{{ status }}</p>
+    <form v-if="entry && !access" @submit.prevent="open">
+      <label v-if="entry.passwordRequired">分享口令<input v-model="password" type="password" autocomplete="off" maxlength="64" required /></label>
+      <button class="primary-button" :disabled="busy">领取访问权限</button>
+    </form>
+    <template v-if="access">
+      <p>{{ access.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }}</p>
+      <div class="workflow-actions">
+        <button v-if="!attachmentOnly.includes(access.fileName.split('.').at(-1)?.toLowerCase() ?? '')"
+          class="secondary-button" :disabled="busy" @click="read('preview')">预览分享文件</button>
+        <p v-else class="muted">此格式仅提供附件下载。</p>
+        <button v-if="access.permission === 'DOWNLOAD'" class="primary-button" :disabled="busy"
+          @click="read('download')">下载分享文件</button>
+      </div>
+      <img v-if="preview" :src="preview" class="preview-image" alt="分享文件预览" />
+      <div v-if="preview && total > 1" class="workflow-actions" aria-label="分享预览分页">
+        <button class="secondary-button" :disabled="busy || page <= 1" @click="read('preview', page - 1)">上一页</button>
+        <span>第 {{ page }} / {{ total }} 页</span>
+        <button class="secondary-button" :disabled="busy || page >= total" @click="read('preview', page + 1)">下一页</button>
+      </div>
+    </template>
+  </section>
+</template>

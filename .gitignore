@@ -1,0 +1,43 @@
+# 本机私有状态、数据库、文件正文、验收截图及凭据。
+.local/
+.env
+.env.*
+*.env
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.srl
+.srl
+*.log
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+
+# 依赖、构建输出和运行缓存。
+node_modules/
+target/
+dist/
+coverage/
+__pycache__/
+*.pyc
+*.class
+*.jar
+*.war
+playwright-report/
+test-results/
+
+# 本机工具配置与系统文件。
+.DS_Store
+._*
+.idea/
+.vscode/
+.agents/
+.codex/
+.aws/
+*.iml
+*.swp
+*.swo

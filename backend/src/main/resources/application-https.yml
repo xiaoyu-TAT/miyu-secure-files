@@ -1,0 +1,41 @@
+server:
+  port: ${MIYU_HTTPS_PORT:8443}
+  ssl:
+    certificate: file:${MIYU_HTTPS_DIRECTORY:backend/.local/https}/server.pem
+    certificate-private-key: file:${MIYU_HTTPS_DIRECTORY:backend/.local/https}/server.key
+    enabled-protocols: [TLSv1.3, TLSv1.2]
+  tomcat:
+    accesslog:
+      # 分享契约中的令牌位于 API 路径。业务追踪使用脱敏请求编号。
+      enabled: false
+    # 在返回 413 前读取有限的请求余量，避免把连接断开误报为业务成功。
+    max-swallow-size: ${MIYU_MAX_FILE_BYTES:20000000}B
+
+spring:
+  servlet:
+    multipart:
+      resolve-lazily: true
+
+miyu:
+  classification:
+    local-enabled: ${MIYU_LOCAL_CLASSIFIER:false}
+    directory: ${MIYU_CLASSIFICATION_DIRECTORY:backend/.local/classification}
+  https:
+    frontend: ${MIYU_FRONTEND_DIRECTORY:frontend/dist}
+    parts: ${MIYU_MULTIPART_DIRECTORY:backend/.local/parts}
+    demo: ${MIYU_DEMO_ENABLED:false}
+    knowledge-demo: ${MIYU_KNOWLEDGE_DEMO:false}
+  knowledge:
+    hutb-enabled: ${MIYU_HUTB_KNOWLEDGE:false}
+    hutb-root: ${MIYU_HUTB_CORPUS_ROOT:${user.home}/Desktop/hutb}
+    semantic: ${MIYU_KNOWLEDGE_SEMANTIC:false}
+    embedding-directory: ${MIYU_EMBEDDING_DIRECTORY:backend/.local/knowledge}
+    generator: ${MIYU_KNOWLEDGE_GENERATOR:OFF}
+    deepseek-approved-case: ${MIYU_KNOWLEDGE_DEEPSEEK_APPROVED_CASE:}
+    stub-url: ${MIYU_KNOWLEDGE_STUB_URL:}
+    deepseek-model: ${MIYU_KNOWLEDGE_DEEPSEEK_MODEL:deepseek-flash}
+    deepseek-key-file: ${MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE:}
+    generation-timeout-ms: ${MIYU_KNOWLEDGE_GENERATION_TIMEOUT_MS:2500}
+    generation-max-input-bytes: ${MIYU_KNOWLEDGE_GENERATION_MAX_INPUT_BYTES:4096}
+    generation-max-output-tokens: ${MIYU_KNOWLEDGE_GENERATION_MAX_OUTPUT_TOKENS:384}
+    generation-max-calls: ${MIYU_KNOWLEDGE_GENERATION_MAX_CALLS:0}

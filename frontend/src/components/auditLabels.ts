@@ -1,0 +1,106 @@
+import type { Audit } from '../api/workflow'
+
+// 列表文案与审计事件码分开维护。历史记录和接口仍使用原码，新增事件漏配时可在追踪详情核对原码。
+export const actionLabels: Readonly<Record<string, string>> = {
+  LOGIN: '登录',
+  FILE_UPLOAD: '上传文件',
+  FILE_VIEW: '查看文件',
+  FILE_DOWNLOAD: '下载文件',
+  ACCESS_REQUEST_SUBMITTED: '提交权限申请',
+  ACCESS_REQUEST_DUPLICATE: '重复提交权限申请',
+  ACCESS_REQUEST_APPROVED: '批准权限申请',
+  ACCESS_REQUEST_REJECTED: '驳回权限申请',
+  ACCESS_DECISION: '审批权限申请',
+  ACCESS_DECISION_DUPLICATE: '重复审批权限申请',
+  ACCESS_SELF_APPROVAL_DENIED: '审批自己的权限申请',
+  ACL_VIEW: '查看授权记录',
+  ACL_REVOKED: '撤销文件授权',
+  SHARE_CREATED: '创建分享',
+  SHARE_INSPECT: '打开分享',
+  SHARE_REDEEM: '领取分享访问权限',
+  SHARE_PREVIEW: '查看分享文件',
+  SHARE_DOWNLOAD: '下载分享文件',
+  SHARE_INVITATION_REVOKED: '撤销收件人邀请',
+  SHARE_REVOKED: '撤销分享',
+  SHARE_AUTHORITY_LOST: '自动撤销分享',
+  CLASSIFICATION_FIXTURE: '领取分级示例',
+  CLASSIFICATION_SUGGESTION: '获取密级建议',
+  KNOWLEDGE_QUESTION: '知识库提问',
+  HUTB_CORPUS_IMPORT: '同步知识库资料',
+  HUTB_SOURCE_STATUS: '更新资料状态',
+  HUTB_MEMBER_STATUS: '更新知识库成员权限',
+}
+
+export const outcomeLabels: Readonly<Record<string, string>> = {
+  SUCCESS: '成功',
+  DENIED: '已拒绝',
+  FAILURE: '失败',
+}
+
+export const reasonLabels: Readonly<Record<string, string>> = {
+  INVALID_CREDENTIALS: '邮箱或密码有误',
+  QUOTA_EXCEEDED: '超出账号存储配额',
+  BASE_ACCESS: '使用已有访问权限',
+  ACL_ACTIVE: '使用有效授权',
+  ACL_EXPIRED: '授权已过期',
+  ACL_REVOKED: '授权已撤销',
+  DOWNLOAD_NOT_GRANTED: '没有下载权限',
+  NO_GRANT: '没有所需权限',
+  NOT_FOUND: '找不到涉及对象',
+  PREVIEW_UNSUPPORTED: '文件格式不支持预览',
+  ALREADY_AUTHORIZED: '已拥有申请的权限',
+  REQUEST_PENDING: '已有同类申请待审批',
+  REQUEST_DECIDED: '该申请已审批',
+  SELF_APPROVAL_FORBIDDEN: '无法审批自己的申请',
+  SHARE_AUDIENCE_DENIED: '当前账号未受邀',
+  SHARE_INVITATION_REVOKED: '收件人邀请已撤销',
+  SHARE_REVOKED: '分享已撤销',
+  SHARE_EXPIRED: '分享已过期',
+  SHARE_EXHAUSTED: '分享访问次数已用完',
+  SHARE_PASSWORD_INVALID: '分享口令有误',
+  SHARE_UNAVAILABLE: '分享暂不可用',
+  CREATOR_PERMISSION_LOST: '创建者已失去分享权限',
+  CLASSIFICATION_DEMO_READY: '已生成演示建议',
+  CLASSIFICATION_DEMO_UNAVAILABLE: '演示建议不可用',
+  CLASSIFICATION_LOCAL_READY: '本机模型已给出建议',
+  CLASSIFICATION_LOCAL_UNAVAILABLE: '本机模型未给出建议',
+  KNOWLEDGE_ANSWERED: '已给出答复',
+  KNOWLEDGE_NO_EVIDENCE: '未找到可用于回答的资料',
+  KNOWLEDGE_SOURCE_CHANGED: '资料或访问权限已变化',
+  KNOWLEDGE_SCOPE_DENIED: '没有访问该知识库的权限',
+  KNOWLEDGE_SESSION_ENDED: '登录会话已结束',
+  KNOWLEDGE_UNAVAILABLE: '知识库暂不可用',
+  HUTB_CORPUS_SYNCED: '资料已从本地清单同步',
+  HUTB_MEMBER_GRANTED: '已开通知识库访问权限',
+  HUTB_MEMBER_REVOKED: '已撤销知识库访问权限',
+  HUTB_PUBLISHED: '资料已上架',
+  HUTB_REMOVED: '资料已下架',
+}
+
+const knowledgeNames: Readonly<Record<string, string>> = {
+  'hutb-public': '湖南工商大学知识库',
+  'reimbursement-demo': '合成报销知识库',
+}
+
+/** 使用审计接口已返回的文件名和知识库范围。只有编号时显示对象类型，不额外查询资料名称。 */
+export function auditObjectName(entry: Audit): string | undefined {
+  if (entry.knowledgeScope) return knowledgeNames[entry.knowledgeScope] ?? '知识库'
+  if (entry.targetName) return entry.targetName
+  if (entry.targetId) return '文件'
+  if (entry.shareId) return '指定收件人分享'
+  if (entry.aclId) return '文件授权'
+  if (entry.accessRequestId) return '权限申请'
+  if (entry.classificationRequestId) return '密级建议'
+}
+
+/** 把可在当前页面检索的编号按类型标清。知识库来源的编号另行展示，它们用途是定位资料和版本。 */
+export function auditSearchIds(entry: Audit): Array<[string, string | null]> {
+  return [
+    ['请求编号', entry.requestId],
+    ['文件编号', entry.targetId],
+    ['权限申请编号', entry.accessRequestId],
+    ['文件授权编号', entry.aclId],
+    ['分享编号', entry.shareId],
+    ['密级建议编号', entry.classificationRequestId],
+  ]
+}

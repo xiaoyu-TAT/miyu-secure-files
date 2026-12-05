@@ -1,0 +1,31 @@
+name: miyu-local
+services:
+  mysql:
+    image: mysql:8.4.13.1
+    stop_grace_period: 30s
+    ports:
+      - '127.0.0.1:${MIYU_DB_PORT:-13306}:3306'
+    environment:
+      MYSQL_DATABASE: miyu
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD: ${MIYU_DB_ROOT_PASSWORD:?缺少项目本机管理员密码}
+      MIYU_DB_MIGRATION_PASSWORD: ${MIYU_DB_MIGRATION_PASSWORD:?缺少项目迁移密码}
+      MIYU_DB_APP_PASSWORD: ${MIYU_DB_APP_PASSWORD:?缺少项目应用密码}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 官方入口在初始化阶段从容器内通过 socket 执行该脚本。后续启动保留原账号和数据。
+      - ./init-users.sh:/docker-entrypoint-initdb.d/10-miyu-users.sh:ro
+    healthcheck:
+      # 通过 TCP 和专用迁移账号验证可登录，临时初始化服务和账号创建失败都不会被视为就绪。
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MIYU_DB_MIGRATION_PASSWORD}" mysql --protocol=TCP --host=127.0.0.1
+          --ssl-mode=REQUIRED --user=miyu_migration --database=miyu --execute='SELECT 1' >/dev/null
+      interval: 2s
+      timeout: 3s
+      retries: 25
+      start_period: 10s
+
+volumes:
+  mysql-data:

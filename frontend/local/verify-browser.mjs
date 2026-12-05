@@ -1,0 +1,476 @@
+/** 使用隔离 Firefox 配置验收浏览器业务闭环，沿用浏览器原生 TLS 验证。 */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const origin = process.env.MIYU_HTTPS_ORIGIN ?? 'https://localhost:8443'
+assert(['https://localhost:8443', 'https://localhost:18443'].includes(origin), '只访问项目本机验收地址')
+const httpsDirectory = process.env.MIYU_HTTPS_DIRECTORY ?? resolve(root, 'backend/.local/https')
+const evidenceDirectory = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
+const dependencyDir = process.env.MIYU_PLAYWRIGHT_DIR
+const profile = process.env.MIYU_FIREFOX_PROFILE
+assert(dependencyDir && profile, '请先准备独立 Playwright 依赖和已导入 CA 的 Firefox 配置')
+const require = createRequire(resolve(dependencyDir, 'package.json'))
+const { firefox } = require('playwright')
+const manual = process.argv.includes('--manual')
+if (manual) {
+  // 人工打开工作台时，继续使用同一类独立 NSS 配置和正常证书验证。
+  const browser = await firefox.launchPersistentContext(profile, { headless: false })
+  const closed = once(browser, 'close')
+  const tab = browser.pages()[0] ?? await browser.newPage()
+  await tab.goto(`${origin}/`)
+  await closed
+  process.exit(0)
+}
+const environment = await readFile(resolve(httpsDirectory, 'demo.env'), 'utf8')
+const passwords = Object.fromEntries(environment.trim().split('\n').map((line) => line.split('=')))
+const context = await firefox.launchPersistentContext(profile, { headless: true, acceptDownloads: true })
+const page = context.pages()[0] ?? await context.newPage()
+const syntheticName = `browser-${randomUUID().slice(0, 8)}.docx`
+const attachment = execFileSync('python3', ['-c',
+  'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["archive_fixture"]("docx"))'], { cwd: root })
+
+async function login(role) {
+  await page.getByRole('heading', { name: '登录企业工作台' }).waitFor()
+  await page.getByLabel('企业邮箱').fill(`${role.toLowerCase()}@miyu.example`)
+  await page.getByLabel('密码', { exact: true }).fill(passwords[`MIYU_DEMO_${role}`])
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await page.getByRole('button', { name: '退出登录' }).waitFor()
+}
+
+async function logout() {
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await page.getByRole('heading', { name: '登录企业工作台' }).waitFor()
+}
+
+async function capture(name) {
+  if (evidenceDirectory) await page.screenshot({ path: resolve(evidenceDirectory, `${name}.png`), fullPage: true })
+}
+
+async function openShareLink(fragment) {
+  // 让 SPA 在登录前保留链接片段。导航请求与测试状态输出不发送令牌。
+  await page.goto(`${origin}/s`)
+  await page.evaluate((value) => { window.location.hash = value }, fragment)
+  await page.reload()
+}
+
+async function confirmUpload(level) {
+  if (level) await page.getByLabel(/^文件密级/).selectOption(level)
+  await page.getByRole('checkbox', { name: '我已确认最终密级' }).check()
+}
+
+try {
+  const document = await page.goto(`${origin}/`)
+  assert.equal(document.status(), 200)
+  const signedIn = page.getByRole('button', { name: '退出登录' })
+  await page.getByLabel('企业邮箱').or(signedIn).first().waitFor()
+  if (await signedIn.isVisible()) await logout()
+  await login('OWNER')
+  await page.getByText('DOCX、XLSX、PPTX、ZIP仅在获准后作为附件下载。', { exact: true }).waitFor()
+  const pdfName = `browser-${randomUUID().slice(0, 8)}.pdf`
+  const pdf = execFileSync('python3', ['-c',
+    'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["two_page_pdf"]())'], { cwd: root })
+  await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name: pdfName, mimeType: 'application/pdf', buffer: pdf })
+  await confirmUpload('INTERNAL')
+  await page.getByRole('button', { name: '上传', exact: true }).click()
+  await page.getByRole('heading', { name: pdfName, exact: true }).waitFor()
+  const pdfUrl = page.url()
+  await page.getByRole('button', { name: '查看正文' }).click()
+  await page.getByText('第 1 / 2 页', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await page.getByText('第 2 / 2 页', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '文件工作台' }).click()
+  // 浏览器以通用 MIME 上传，页面仍应根据服务端检测结果展示 Office 的附件行为。
+  await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name: syntheticName, mimeType: 'application/octet-stream', buffer: attachment })
+  await confirmUpload('INTERNAL')
+  await page.getByLabel('指定申请人').selectOption({ label: '申请员工' })
+  await page.getByRole('button', { name: '上传', exact: true }).click()
+  await page.getByRole('heading', { name: syntheticName, exact: true }).waitFor()
+  const fileUrl = await page.getByLabel('申请入口链接').inputValue()
+  assert.equal(new URL(fileUrl).origin, origin)
+  assert.match(new URL(fileUrl).pathname, /^\/files\//)
+  await logout()
+
+  await login('APPLICANT')
+  await page.goto(fileUrl)
+  await page.getByRole('alert').filter({ hasText: '当前没有查看权限' }).waitFor()
+  await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
+  await page.getByLabel('申请理由').fill('合成浏览器验收')
+  await page.getByRole('button', { name: '提交申请' }).click()
+  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  await logout()
+
+  await login('ADMIN')
+  await page.getByRole('link', { name: '审批工作台' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: syntheticName })
+  await row.getByRole('button', { name: '批准', exact: true }).click()
+  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await logout()
+
+  await login('APPLICANT')
+  await page.goto(fileUrl)
+  await page.getByText('此格式不支持在线预览，获准后可下载原件。', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '查看正文' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
+  await page.getByRole('heading', { name: '申请下载权限' }).waitFor()
+  await page.getByLabel('申请理由').fill('合成浏览器下载升级')
+  await page.getByRole('button', { name: '提交申请' }).click()
+  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
+  await logout()
+
+  await login('ADMIN')
+  await page.getByRole('link', { name: '审批工作台' }).click()
+  await page.getByRole('listitem').filter({ hasText: syntheticName }).getByRole('button', { name: '批准', exact: true }).click()
+  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await logout()
+
+  await login('APPLICANT')
+  await page.goto(fileUrl)
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('button', { name: '下载文件' }).click()
+  const download = await downloadEvent
+  assert.equal(download.suggestedFilename(), syntheticName)
+  assert.deepEqual(await readFile(await download.path()), attachment)
+  await logout()
+
+  await login('OWNER')
+  await page.goto(fileUrl)
+  await page.getByRole('listitem').filter({ hasText: /· VIEW · ACTIVE/ }).getByRole('button', { name: '撤销授权' }).click()
+  await page.getByText('授权已撤销。', { exact: true }).waitFor()
+  await logout()
+
+  await login('APPLICANT')
+  await page.goto(fileUrl)
+  await page.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
+  await page.getByRole('heading', { name: '申请文件权限' }).waitFor()
+  await logout()
+
+  await login('AUDITOR')
+  await page.getByRole('link', { name: '审计工作台' }).click()
+  await page.getByLabel('检索审计记录').fill(fileUrl.split('/').at(-1))
+  await page.getByRole('button', { name: '检索' }).click()
+  const downloaded = page.getByRole('row').filter({ hasText: '下载文件' }).filter({ hasText: '成功' }).first()
+  await downloaded.getByText(syntheticName, { exact: true }).waitFor()
+  await page.getByRole('row').filter({ hasText: '查看文件' }).filter({ hasText: '授权已撤销' }).first().waitFor()
+  const trace = downloaded.locator('details')
+  const fileNumber = trace.getByText(fileUrl.split('/').at(-1), { exact: true })
+  assert.equal(await fileNumber.isVisible(), false)
+  await trace.locator('summary').click()
+  await fileNumber.waitFor()
+  await trace.getByText('文件编号', { exact: true }).waitFor()
+  await trace.locator('summary').click()
+  if (process.env.MIYU_BROWSER_SCREENSHOT) await page.screenshot({ path: process.env.MIYU_BROWSER_SCREENSHOT, fullPage: true })
+  await capture('file-audit')
+  await logout()
+  console.log('受信 Firefox 已通过 PDF 翻页和 DOCX 上传、仅查看状态、下载审批、附件字节比对、撤权拒绝及审计关联。')
+
+  await login('OWNER')
+  await page.goto(pdfUrl)
+  const create = page.getByRole('region', { name: '创建指定收件人分享' })
+  await create.getByRole('checkbox', { name: '申请员工' }).check()
+  await create.getByLabel('最多兑换次数').fill('2')
+  await create.getByRole('button', { name: '创建分享', exact: true }).click()
+  await page.getByText('指定收件人分享已创建。', { exact: true }).waitFor()
+  const shared = new URL(await page.getByLabel('一次性显示的分享链接').inputValue())
+  assert.ok(shared.origin === origin && shared.pathname === '/s' && shared.hash.length === 44)
+  await logout()
+
+  await openShareLink(shared.hash)
+  await login('AUDITOR')
+  await page.getByRole('alert').filter({ hasText: '当前账号未受邀' }).waitFor()
+  await logout()
+  await login('APPLICANT')
+  await page.getByRole('button', { name: '领取访问权限' }).click()
+  await page.getByRole('heading', { name: pdfName, exact: true }).waitFor()
+  await page.getByRole('button', { name: '预览分享文件' }).click()
+  await page.getByRole('img', { name: '分享文件预览' }).waitFor()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await page.getByText('第 2 / 2 页', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '下载分享文件' }).count(), 0)
+  await logout()
+
+  await login('OWNER')
+  await page.getByRole('link', { name: '我的分享', exact: true }).click()
+  await page.getByRole('listitem').filter({ hasText: pdfName }).getByRole('button', { name: '管理分享' }).click()
+  await page.getByRole('button', { name: '撤销此人邀请' }).click()
+  await page.getByText('该收件人的邀请已撤销。', { exact: true }).waitFor()
+  await logout()
+  await openShareLink(shared.hash)
+  await login('APPLICANT')
+  await page.getByRole('alert').filter({ hasText: '此账号的分享邀请已撤销' }).waitFor()
+  await logout()
+  console.log('受信 Firefox 已通过指定收件人分享创建、登录后接收、非受邀拒绝、仅预览翻页和撤邀请拒绝。')
+
+  await login('OWNER')
+  const navigateToUpload = () => page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await navigateToUpload()
+  // 服务器能力随工作台的首批请求返回。等待其渲染后再选择本机或固定模拟验收。
+  await page.getByText('DOCX、XLSX、PPTX、ZIP仅在获准后作为附件下载。', { exact: true }).waitFor()
+  const modelControls = page.getByRole('group', { name: '本机模型（仅合成 TXT）' })
+  if (await modelControls.isVisible()) {
+    await verifyLocalModel()
+    await logout()
+    console.log('受信 Firefox 已验证真实本机模型、两个合成 TXT 的不同密级、人工确认、切换与过期，以及普通文件手动定级。')
+  } else {
+    await verifyMockClassification()
+    await logout()
+    console.log('受信 Firefox 已验证合成建议、文件切换清除旧结果、采用后的人工确认、手动覆盖与不可用后成功上传。')
+  }
+  await verifyKnowledgeIfEnabled()
+} finally {
+  await context.close()
+}
+
+async function verifyKnowledgeIfEnabled() {
+  const membership = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/knowledge-bases')
+  await login('OWNER')
+  const ranges = await (await membership).json()
+  if (ranges.length === 0) {
+    await logout()
+    return
+  }
+  const knowledge = page.getByRole('link', { name: '团队知识库', exact: true })
+  const title = '合成报销材料清单.txt'
+  const expectedGeneration = process.env.MIYU_VERIFY_SEMANTIC_GENERATION
+  const question = expectedGeneration ? '垫付费用后要准备什么凭证？' : '报销需要哪些材料？'
+  const noEvidence = page.getByText('当前可用资料不足，无法确认。', { exact: true })
+  const answer = page.getByRole('list', { name: '答复条目' })
+  const sources = page.getByRole('list', { name: '来源引用' })
+  const ref = sources.getByRole('link', { name: title, exact: true })
+
+  async function ask(text = question) {
+    await page.getByLabel('问题', { exact: true }).fill(text)
+    await page.getByRole('button', { name: '提问', exact: true }).click()
+  }
+
+  await knowledge.click()
+  await page.getByRole('heading', { name: '合成报销知识库' }).waitFor()
+  await ask()
+  await answer.getByText(expectedGeneration === 'stub' ? '请准备合成申请单、合成收据及项目编号 ZX-42。' : '项目编号 ZX-42',
+    { exact: true }).waitFor()
+  if (expectedGeneration) {
+    const label = expectedGeneration === 'stub' ? '生成适配验收（本机替身）' : '已回退为摘取式答复'
+    await page.getByText('本机语义检索 · ' + label, { exact: true }).waitFor()
+    console.log('受信 Firefox 已核对语义召回与模式标记，' + label + '。')
+  }
+  await capture('knowledge-authorized')
+  const oldCitation = new URL(await ref.getAttribute('href'), origin).href
+  await page.goto(`${origin}/knowledge/another-scope`)
+  await page.getByRole('alert').filter({ hasText: '知识库不可用' }).waitFor()
+  assert.equal(await sources.count(), 0)
+  assert.equal(await answer.count(), 0)
+  await knowledge.click()
+  await page.getByRole('heading', { name: '合成报销知识库' }).waitFor()
+  assert.equal(await answer.count(), 0)
+  await logout()
+  assert.equal(await sources.count(), 0)
+
+  await login('APPLICANT')
+  await knowledge.click()
+  await ask()
+  await noEvidence.waitFor()
+  assert.equal(await sources.count(), 0)
+  assert.equal(await answer.count(), 0)
+  await ask('报销受理时间是什么时候？')
+  await answer.getByText('每周二上午受理', { exact: true }).waitFor()
+  await page.goto(oldCitation)
+  await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
+  await page.getByLabel('申请理由').fill('合成知识库浏览器验收')
+  await page.getByRole('button', { name: '提交申请' }).click()
+  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  await logout()
+
+  await login('ADMIN')
+  await page.getByRole('link', { name: '审批工作台' }).click()
+  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: '批准', exact: true }).click()
+  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await logout()
+  await login('APPLICANT')
+  await knowledge.click()
+  await ask()
+  await ref.waitFor()
+  assert.equal(new URL(await ref.getAttribute('href'), origin).href, oldCitation)
+  await logout()
+
+  await login('OWNER')
+  await page.goto(oldCitation)
+  await page.getByRole('listitem').filter({ hasText: /申请员工 · VIEW · ACTIVE/ })
+    .getByRole('button', { name: '撤销授权' }).click()
+  await page.getByText('授权已撤销。', { exact: true }).waitFor()
+  await logout()
+  await login('APPLICANT')
+  await knowledge.click()
+  const reply = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/reimbursement-demo/questions'))
+  await ask()
+  const denied = await (await reply).json()
+  await noEvidence.waitFor()
+  assert.equal(await sources.count(), 0)
+  await capture('knowledge-revoked')
+  await page.goto(oldCitation)
+  await page.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '查看正文' }).count(), 0)
+  await logout()
+
+  await login('AUDITOR')
+  await page.getByRole('link', { name: '审计工作台' }).click()
+  await page.getByLabel('检索审计记录').fill(denied.requestId)
+  await page.getByRole('button', { name: '检索' }).click()
+  const audited = page.getByRole('row').filter({ hasText: '知识库提问' }).filter({ hasText: '未找到可用于回答的资料' })
+  await audited.waitFor()
+  await audited.getByText('合成报销知识库', { exact: true }).waitFor()
+  await audited.locator('summary').click()
+  await audited.getByText(denied.requestId, { exact: true }).waitFor()
+  assert.equal(await audited.getByText(/资料 \d+ (版本)?编号/).count(), 0)
+  await logout()
+  console.log('受信 Firefox 已验证团队知识库同题按权限呈现、换账号清屏、撤权后无引用、旧引用拒绝及审计。')
+}
+
+async function verifyLocalModel() {
+  const classifierPath = '**/api/v1/file-classification-suggestions'
+  const fileInput = page.getByLabel('选择文件', { exact: true })
+  const level = page.getByLabel(/^文件密级/)
+  const analyze = page.getByRole('button', { name: '用本机模型分析' })
+  const use = page.getByRole('button', { name: '采用建议' })
+  const upload = page.getByRole('button', { name: '上传', exact: true })
+  const fixture = page.getByLabel(/^合成 TXT 样例/)
+  const ready = page.getByText(/^已载入 .*\.txt$/)
+  async function load(id) {
+    await fixture.selectOption(id)
+    await page.getByRole('button', { name: '载入合成 TXT' }).click()
+    await ready.waitFor()
+    return (await ready.textContent()).trim().slice('已载入 '.length)
+  }
+
+  const publicName = await load('PUBLIC_NOTICE')
+  const networkCall = page.waitForRequest(classifierPath)
+  await analyze.click()
+  assert.deepEqual((await networkCall).postDataJSON(), { fixtureId: 'PUBLIC_NOTICE' })
+  await page.getByText(/建议密级 公开/).waitFor()
+  await page.getByText('模型 miyu-zh-v1', { exact: true }).waitFor()
+  await capture('local-classifier')
+  assert.equal(await level.inputValue(), '')
+  await use.click()
+  assert.equal(await level.inputValue(), 'PUBLIC')
+  assert.equal(await upload.isDisabled(), true)
+  await confirmUpload()
+  await upload.click()
+  await page.getByRole('heading', { name: publicName, exact: true }).waitFor()
+
+  await page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await load('CONFIDENTIAL_RECORD')
+  await analyze.click()
+  await page.getByText(/建议密级 机密/).waitFor()
+  await use.click()
+  assert.equal(await level.inputValue(), 'CONFIDENTIAL')
+  const manualName = `browser-local-model-manual-${randomUUID().slice(0, 8)}.txt`
+  await fileInput.setInputFiles({ name: manualName, mimeType: 'text/plain', buffer: Buffer.from('另一份普通合成文件') })
+  assert.equal(await analyze.count(), 0)
+  assert.equal(await use.count(), 0)
+  assert.equal(await level.inputValue(), '')
+  await confirmUpload('INTERNAL')
+  await upload.click()
+  await page.getByRole('heading', { name: manualName, exact: true }).waitFor()
+
+  await page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await page.clock.install()
+  await load('RESTRICTED_POLICY')
+  await analyze.click()
+  await page.getByText(/建议密级 高度机密/).waitFor()
+  await use.click()
+  await confirmUpload()
+  assert.equal(await upload.isEnabled(), true)
+  await page.clock.fastForward(121_000)
+  await page.getByText(/本机模型建议已过期/).waitFor()
+  assert.equal(await upload.isDisabled(), true)
+  assert.equal(await level.inputValue(), '')
+}
+
+async function verifyMockClassification() {
+  const navigateToUpload = () => page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  const pick = async (suffix) => {
+    const name = `browser-classification-${randomUUID().slice(0, 8)}-${suffix}.txt`
+    await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('合成验收正文') })
+    return name
+  }
+  const chooseSample = (sample) => page.getByLabel('演示场景').selectOption(sample)
+  const requestSuggestion = () => page.getByRole('button', { name: '获取分级建议' }).click()
+  const choice = page.getByLabel(/^文件密级/)
+  const uploadButton = page.getByRole('button', { name: '上传', exact: true })
+  const suggestionPath = '**/api/v1/file-classification-suggestions'
+
+  const adoptedName = await pick('adopt')
+  await chooseSample('CONFIDENTIAL_RECORD')
+  const outbound = page.waitForRequest(suggestionPath)
+  await requestSuggestion()
+  assert.deepEqual((await outbound).postDataJSON(), { sample: 'CONFIDENTIAL_RECORD' })
+  await page.getByText(/建议密级 机密/).waitFor()
+  assert.equal(await choice.inputValue(), '')
+  await page.getByRole('button', { name: '采用建议' }).click()
+  assert.equal(await choice.inputValue(), 'CONFIDENTIAL')
+  assert.equal(await uploadButton.isDisabled(), true)
+  await confirmUpload()
+  await uploadButton.click()
+  await page.getByRole('heading', { name: adoptedName, exact: true }).waitFor()
+  await page.getByLabel('文件信息').getByText(/· CONFIDENTIAL ·/).waitFor()
+
+  await navigateToUpload()
+  await pick('discard')
+  await chooseSample('CONFIDENTIAL_RECORD')
+  let releaseResponse
+  const resume = new Promise((resolve) => { releaseResponse = resolve })
+  let settleResponse
+  const settled = new Promise((resolve) => { settleResponse = resolve })
+  await page.route(suggestionPath, async (route) => {
+    try {
+      const upstream = await route.fetch()
+      await resume
+      await route.fulfill({ response: upstream })
+      settleResponse()
+    } catch (error) {
+      // 改选文件会主动中止浏览器请求。路由已关闭时仍结束测试等待。
+      settleResponse(error)
+    }
+  }, { times: 1 })
+  const pending = page.waitForRequest(suggestionPath)
+  await requestSuggestion()
+  await pending
+  await page.getByText(/正在获取本地模拟建议/).waitFor()
+  let fallbackName
+  try {
+    fallbackName = await pick('fallback')
+  } finally {
+    releaseResponse()
+  }
+  await settled
+  assert.equal(await page.getByRole('button', { name: '采用建议' }).count(), 0)
+  assert.equal(await choice.inputValue(), '')
+  assert.equal(await page.getByLabel('演示场景').inputValue(), '')
+
+  await chooseSample('UNAVAILABLE')
+  await requestSuggestion()
+  await page.getByText('暂时无法给出建议，请手动选择文件密级。', { exact: true }).waitFor()
+  await confirmUpload('INTERNAL')
+  await uploadButton.click()
+  await page.getByRole('heading', { name: fallbackName, exact: true }).waitFor()
+  await page.getByLabel('文件信息').getByText(/· INTERNAL ·/).waitFor()
+
+  await navigateToUpload()
+  const overrideName = await pick('override')
+  await chooseSample('PUBLIC_NOTICE')
+  await requestSuggestion()
+  await page.getByText(/建议密级 公开/).waitFor()
+  await page.getByRole('button', { name: '采用建议' }).click()
+  await confirmUpload('RESTRICTED')
+  await uploadButton.click()
+  await page.getByRole('heading', { name: overrideName, exact: true }).waitFor()
+  await page.getByLabel('文件信息').getByText(/· RESTRICTED ·/).waitFor()
+  assert.equal(await page.getByRole('heading', { name: '创建指定收件人分享' }).count(), 0)
+}

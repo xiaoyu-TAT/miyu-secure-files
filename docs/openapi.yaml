@@ -1,0 +1,4776 @@
+openapi: 3.0.3
+info:
+  title: 密屿 · 企业安全文件管理系统 API
+  version: 0.2.7
+  description: 密屿毕业设计接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
+servers:
+- url: https://localhost:8443/api/v1
+  description: 密屿本机 HTTPS 工作台
+security:
+- bearerAuth: []
+tags:
+- name: 认证与个人中心
+- name: 工作台
+- name: 文件与目录
+- name: 版本与完整性
+- name: 文件回收站
+- name: 权限与申请
+- name: 安全分享
+- name: 组织与策略
+- name: 审计与告警
+paths:
+  /auth/login:
+    post:
+      tags:
+      - 认证与个人中心
+      operationId: login
+      summary: 企业邮箱登录
+      description: 访问范围为匿名。登录成功时同时签发刷新 Cookie。mustChangePassword=true 时仅允许改密、续期和退出。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+          headers: &id001
+            Set-Cookie:
+              schema:
+                type: string
+              description: 刷新 Cookie。与应用同源，HttpOnly、Secure、SameSite=Lax，Path 按认证路径收窄。退出时清除。
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '423':
+          $ref: '#/components/responses/Error423'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+      security: []
+  /auth/refresh:
+    post:
+      tags:
+      - 认证与个人中心
+      operationId: refreshSession
+      summary: 轮换刷新凭证
+      description: 访问范围为刷新 Cookie。同源请求，校验 Origin。并发续期由客户端合并为一次。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+          headers: *id001
+        '401':
+          $ref: '#/components/responses/Error401'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      security:
+      - refreshCookie: []
+  /auth/logout:
+    post:
+      tags:
+      - 认证与个人中心
+      operationId: logout
+      summary: 退出并清除会话
+      description: 访问范围为已登录。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+          headers: *id001
+        '500':
+          $ref: '#/components/responses/Error500'
+      security:
+      - refreshCookie: []
+      - bearerAuth: []
+  /auth/password-reset-requests:
+    post:
+      tags:
+      - 认证与个人中心
+      operationId: requestPasswordReset
+      summary: 申请重置密码
+      description: 访问范围为匿名。账号存在与否均返回 202。
+      responses:
+        '202':
+          description: 已受理
+        '400':
+          $ref: '#/components/responses/Error400'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      security: []
+  /auth/password-reset-confirmations:
+    post:
+      tags:
+      - 认证与个人中心
+      operationId: confirmPasswordReset
+      summary: 完成密码重置
+      description: 访问范围为持有有效一次性重置凭证的用户。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '400':
+          $ref: '#/components/responses/Error400'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetInput'
+      security: []
+  /me:
+    get:
+      tags:
+      - 认证与个人中心
+      operationId: getProfile
+      summary: 当前账号及功能权限
+      description: 访问范围为已登录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    patch:
+      tags:
+      - 认证与个人中心
+      operationId: updateProfile
+      summary: 更新个人资料及主题
+      description: 访问范围为已登录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: &id007
+                  type: string
+                  minLength: 1
+                  maxLength: 180
+                theme:
+                  type: string
+                  enum:
+                  - LIGHT
+                  - DARK
+                  - SYSTEM
+  /me/password:
+    put:
+      tags:
+      - 认证与个人中心
+      operationId: changePassword
+      summary: 修改当前账号密码
+      description: 访问范围为已登录。成功后吊销已有会话，客户端返回登录页。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+          headers: *id001
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+  /me/activity:
+    get:
+      tags:
+      - 认证与个人中心
+      operationId: listMyActivity
+      summary: 查询本人活动
+      description: 访问范围为已登录。 无审计读取权限时，调用者自身分享拒绝事件的 targetId、shareId、expiresAt 返回空值，permissions 返回空数组。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - &id002
+        name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - &id003
+        name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      - &id008
+        name: category
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - FILE
+          - LOGIN
+          - PERMISSION
+          - INTEGRITY
+          - ALERT
+          - SHARE
+          - ADMIN
+      - &id009
+        name: actor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 180
+      - &id010
+        name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 64
+      - &id011
+        name: risk
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Risk'
+      - &id012
+        name: outcome
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/AuditOutcome'
+      - &id013
+        name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: 包含起点
+      - &id014
+        name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: 不包含终点
+  /dashboard:
+    get:
+      tags:
+      - 工作台
+      operationId: getDashboard
+      summary: 读取角色范围内的概览
+      description: 访问范围为已登录。按权限计算范围。对于不可见的模块，对应计数为 0。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /files:
+    get:
+      tags:
+      - 文件与目录
+      operationId: listFiles
+      summary: 列表与搜索
+      description: 访问范围为已登录。只返回当前具有 VIEW 权限的条目。无结果时 items=[]、total=0。排序相同按 id 升序。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileEntryPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ALL
+          - MINE
+          - DEPARTMENT
+          - SHARED
+          - FAVORITES
+          - RECENT
+          default: ALL
+      - &id005
+        name: q
+        in: query
+        required: false
+        schema: &id015
+          type: string
+          maxLength: 180
+        description: 按模块定义的字段搜索，首尾空白被忽略。
+      - name: parentId
+        in: query
+        required: false
+        schema: &id004
+          type: string
+          example: '3101'
+          minLength: 1
+          maxLength: 64
+        description: 传入目录 ID 时限定该目录的直接子项。省略时在整个 scope 范围内列出或搜索。
+      - name: departmentId
+        in: query
+        required: false
+        schema: *id004
+      - name: kind
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - FILE
+          - FOLDER
+      - name: mediaType
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: securityLevel
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/SecurityLevel'
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - UPDATED_DESC
+          - NAME_ASC
+          - SIZE_DESC
+          - ACCESSED_DESC
+          default: UPDATED_DESC
+    post:
+      tags:
+      - 文件与目录
+      operationId: uploadFile
+      summary: 上传单文件
+      description: 访问范围为目标目录具有 UPLOAD 权限的用户。允许 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP，按服务端识别结果校验。默认单文件 20 MB、每账号 200 MB，1 MB = 1,000,000 字节。超配额返回 QUOTA_EXCEEDED。同目录重名返回 NAME_CONFLICT。 可选 requestApplicantId
+        用于指定一名内部申请人，发布范围限制为所有者及有效授权主体。securityLevel 是提交者确认的最终密级。classificationRequestId 仅关联审计，已使用或不属于当前账号的编号返回 422 CLASSIFICATION_REFERENCE_INVALID。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadInput'
+  /folders:
+    post:
+      tags:
+      - 文件与目录
+      operationId: createFolder
+      summary: 新建文件夹
+      description: 访问范围为具有目标目录 UPLOAD 权限的用户。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileEntry'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FolderInput'
+  /files/{fileId}:
+    get:
+      tags:
+      - 文件与目录
+      operationId: getFile
+      summary: 读取文件详情
+      description: 对目标和调用者重新判断。可披露且已具 VIEW 返回详情。尚无授权、到期、撤销各使用独立业务码。只有当前具备申请资格时才返回 requestablePermissions。不可发现条目统一为
+        404。 首版上传可为一名符合资格的在职员工指定申请入口。任何未指定且无内容权限的身份均为不可见。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetail'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/FileAccess403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+    patch:
+      tags:
+      - 文件与目录
+      operationId: updateFile
+      summary: 重命名、移动或更新安全等级
+      description: 访问范围为具有 EDIT 权限并满足目标目录及安全策略的用户。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FilePatch'
+    delete:
+      tags:
+      - 文件与目录
+      operationId: trashFile
+      summary: 移至回收站
+      description: 访问范围为具有 DELETE 权限的用户。仅允许删除文件或空目录。分享失效，重复删除已入回收站的同一条目返回 204。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+  /files/{fileId}/copies:
+    post:
+      tags:
+      - 文件与目录
+      operationId: copyFile
+      summary: 复制文件
+      description: 访问范围为源具备 DOWNLOAD 且目标具备 UPLOAD 权限的用户。只复制当前文件版本，以目标位置重新计算继承权限。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Destination'
+  /files/{fileId}/favorite:
+    put:
+      tags:
+      - 文件与目录
+      operationId: setFavorite
+      summary: 收藏或取消收藏
+      description: 访问范围为具有 VIEW 权限的用户。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FavoriteInput'
+  /files/{fileId}/preview:
+    get:
+      tags:
+      - 文件与目录
+      operationId: previewFile
+      summary: 读取安全预览
+      description: '访问范围为具有 VIEW 权限的用户。预览可为 image/png、image/jpeg 或 text/plain。PDF 在服务端逐页转换为 PNG。DOCX、XLSX、PPTX 和 ZIP 不提供预览，有查看权时返回 415 PREVIEW_UNSUPPORTED。
+        每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为 Cache-Control: private, no-store。撤销和到期不能收回已交付的客户端副本。'
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            text/plain:
+              schema:
+                type: string
+                format: binary
+          headers:
+            X-Preview-Page:
+              description: PDF 预览当前页，非 PDF 预览省略。
+              schema:
+                type: integer
+            X-Preview-Pages:
+              description: PDF 总页数，非 PDF 预览省略。
+              schema:
+                type: integer
+            Content-Disposition:
+              description: inline，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/FileAccess403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        description: PDF 预览页码，从 1 起。图像和文本只使用第一页。
+  /files/{fileId}/download:
+    get:
+      tags:
+      - 文件与目录
+      operationId: downloadFile
+      summary: 下载文件
+      description: '访问范围为具有 VIEW 和 DOWNLOAD 权限的用户。 每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为
+        Cache-Control: private, no-store。撤销和到期不能收回已交付的客户端副本。'
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          headers:
+            Content-Disposition:
+              description: attachment，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/FileAccess403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+  /files/{fileId}/versions:
+    get:
+      tags:
+      - 版本与完整性
+      operationId: listVersions
+      summary: 查看历史版本
+      description: 访问范围为具有 VIEW 权限的用户。 每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Version'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/FileAccess403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+    post:
+      tags:
+      - 版本与完整性
+      operationId: uploadVersion
+      summary: 上传新版本
+      description: 访问范围为具有 EDIT 权限的用户。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VersionUpload'
+  /files/{fileId}/versions/{versionId}/download:
+    get:
+      tags:
+      - 版本与完整性
+      operationId: downloadVersion
+      summary: 下载历史版本
+      description: '访问范围为具有 VIEW 和 DOWNLOAD 权限的用户。 每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为
+        Cache-Control: private, no-store。撤销和到期不能收回已交付的客户端副本。'
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          headers:
+            Content-Disposition:
+              description: attachment，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/FileAccess403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      - name: versionId
+        in: path
+        required: true
+        schema: *id004
+  /files/{fileId}/versions/{versionId}/restorations:
+    post:
+      tags:
+      - 版本与完整性
+      operationId: restoreVersion
+      summary: 恢复版本并生成新版本
+      description: 访问范围为具有 EDIT 权限的用户。expectedCurrentVersionId 与当前版本不一致时返回 409 VERSION_CHANGED。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Version'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      - name: versionId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionRestore'
+  /files/{fileId}/integrity-checks:
+    post:
+      tags:
+      - 版本与完整性
+      operationId: startIntegrityCheck
+      summary: 提交当前版本校验
+      description: 访问范围为具有文件管理权限的所有者或管理员。服务端异步读取并核验内容。失败生成审计记录和告警。
+      responses:
+        '202':
+          description: 已受理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrityCheck'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+  /integrity-checks/{checkId}:
+    get:
+      tags:
+      - 版本与完整性
+      operationId: getIntegrityCheck
+      summary: 读取校验结果
+      description: 访问范围为校验任务发起人、管理员或审计员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrityCheck'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: checkId
+        in: path
+        required: true
+        schema: *id004
+  /trash:
+    get:
+      tags:
+      - 文件回收站
+      operationId: listTrash
+      summary: 查看回收站
+      description: 访问范围为已登录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashEntryPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - *id005
+  /trash/{fileId}/restorations:
+    post:
+      tags:
+      - 文件回收站
+      operationId: restoreTrash
+      summary: 恢复回收站条目
+      description: 访问范围为原条目可管理且恢复目标可写的用户。请求体 {} 表示原目录。显式 parentId=null 表示根目录。重名或原目录不可用返回 409。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Destination'
+  /trash/{fileId}:
+    delete:
+      tags:
+      - 文件回收站
+      operationId: purgeTrash
+      summary: 永久删除回收站条目
+      description: 访问范围为管理员。前端二次确认后调用。服务端先撤销可访问状态，再异步清理对象。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+  /files/{fileId}/acl:
+    get:
+      tags:
+      - 权限与申请
+      operationId: listAcl
+      summary: 查看文件授权及继承来源
+      description: 文件所有者或显式获授本文件 MANAGE_ACL 的主体可查看 ACL 与来源。ACL 管理权限不自动获得文件内容权限。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AclEntry'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+    post:
+      tags:
+      - 权限与申请
+      operationId: createAcl
+      summary: 授权给用户、部门或角色
+      description: 文件所有者或显式获授本文件 MANAGE_ACL 的主体可新增直接授权。验证可授予动作、范围和资格。 expiresAt 缺省为 7 天，最长 30 天。重新授权不恢复已终止的分享。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AclEntry'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '422':
+          $ref: '#/components/responses/AclExpiry422'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AclInput'
+  /files/{fileId}/acl/{aclId}:
+    delete:
+      tags:
+      - 权限与申请
+      operationId: deleteAcl
+      summary: 撤销直接授权
+      description: 文件所有者或显式获授本文件 MANAGE_ACL 的主体可撤销直接 ACL，继承项在来源目录维护。 按全部有效权限来源重算受影响创建者的分享资格，失去必需能力时持久终止。 接收者的独立邀请单独处理。重复撤销返回
+        204，不重复记录成功。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      - name: aclId
+        in: path
+        required: true
+        schema: *id004
+  /files/{fileId}/access-requests:
+    post:
+      tags:
+      - 权限与申请
+      operationId: requestAccess
+      summary: 提交文件访问申请
+      description: 按当前身份和文件重新核验申请资格，基础查看申请仅限指定的在职账号。有有效查看权可另申请 DOWNLOAD。已具备申请动作返回 409 ALREADY_AUTHORIZED。
+        同账号同文件同动作重复待审返回 409 REQUEST_PENDING。重新申请不设冷却期，获批后建立新的 ACL。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRequest'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/AccessRequest409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessRequestInput'
+  /access-requests:
+    get:
+      tags:
+      - 权限与申请
+      operationId: listAccessRequests
+      summary: 查询本人申请或审批队列
+      description: 访问范围为已登录。scope=REVIEW 需要审批权限。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRequestPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - name: scope
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - MINE
+          - REVIEW
+          default: MINE
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/AccessRequestStatus'
+  /access-requests/{requestId}:
+    get:
+      tags:
+      - 权限与申请
+      operationId: getAccessRequest
+      summary: 查看权限申请详情
+      description: 访问范围为申请人或有审批权限的管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRequest'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema: *id004
+  /access-requests/{requestId}/decisions:
+    post:
+      tags:
+      - 权限与申请
+      operationId: decideAccessRequest
+      summary: 批准或驳回权限
+      description: 有权限的管理员可处理其他人的待审申请。本人批准或驳回返回 403 SELF_APPROVAL_FORBIDDEN，保留申请和 ACL 状态。 批准原子写入直接 ACL，下载升级仅授予 DOWNLOAD 且审批时仍需有效查看权。省略期限为
+        7 天，最长 30 天。驳回需理由且不生成 ACL。已处理返回 409 REQUEST_DECIDED。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRequest'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/AccessDecision403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/AccessDecision409'
+        '422':
+          $ref: '#/components/responses/AclExpiry422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionInput'
+  /directory/users:
+    get:
+      tags:
+      - 安全分享
+      operationId: listDirectoryUsers
+      summary: 查询可邀请的企业成员
+      description: 访问范围为已登录。q 以名称或企业邮箱搜索，最多 20 条，结果只含 id 和 name。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSummaryList'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id005
+  /shares:
+    get:
+      tags:
+      - 安全分享
+      operationId: listShares
+      summary: 查看我的分享
+      description: 访问范围为已登录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharePage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/ShareStatus'
+    post:
+      tags:
+      - 安全分享
+      operationId: createShare
+      summary: 创建受控分享
+      description: 访问范围为具备 SHARE、VIEW 和所授动作权限的用户。本机仅开放 INVITED，收件人须为有效的企业员工账号。高度机密文件禁止分享。仅附件格式只能选择 DOWNLOAD。
+        保持分享也需 VIEW、SHARE 及所授动作权限。对全部独立有效来源求并集，出现所需权限缺口时持久终止旧分享。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareCreated'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareInput'
+  /shares/{shareId}:
+    get:
+      tags:
+      - 安全分享
+      operationId: getShare
+      summary: 读取分享状态
+      description: 访问范围为创建者。 返回状态和元数据，完整链接仅在 createShare 成功响应发出时返回。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Share'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema: *id004
+    delete:
+      tags:
+      - 安全分享
+      operationId: revokeShare
+      summary: 撤销分享
+      description: 访问范围为创建者。同一分享重复撤销返回 204。已签发凭证立即失效。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema: *id004
+  /public/shares/{linkToken}:
+    get:
+      tags:
+      - 安全分享
+      operationId: inspectShareLink
+      summary: 读取分享入口状态
+      description: 调用者须已登录且明确受邀。入口检查不计入访问次数。 分享不可再兑换时返回 410，details.status 表示该分享状态。 再校验创建者当前有效能力及已记载的终止状态。因创建者失权终止返回
+        410 SHARE_UNAVAILABLE， details.status=REVOKED 且 details.reasonCode=CREATOR_PERMISSION_LOST。 被单独撤销的受邀账号不能再兑换或使用旧凭证，返回
+        403 SHARE_INVITATION_REVOKED。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareEntry'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/ShareRecipient403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: linkToken
+        in: path
+        required: true
+        schema: *id004
+      security:
+      - bearerAuth: []
+  /public/shares/{linkToken}/sessions:
+    post:
+      tags:
+      - 安全分享
+      operationId: redeemShareLink
+      summary: 验证并领取短期访问凭证
+      description: 调用者须已登录且明确受邀。首次成功兑换一个会话原子增加一次 usedAccessCount。达到上限后拒绝新兑换，已签发会话在失效前仍可读取。 凭证最长 5 分钟，同时绑定收件账户和当前登录会话。口令或身份被拒时不消耗额度。
+        再校验创建者当前有效能力及已记载的终止状态。因创建者失权终止返回 410 SHARE_UNAVAILABLE， details.status=REVOKED 且 details.reasonCode=CREATOR_PERMISSION_LOST。
+        被单独撤销的受邀账号不能再兑换或使用旧凭证，返回 403 SHARE_INVITATION_REVOKED。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareAccess'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/ShareRecipient403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: linkToken
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareRedeemInput'
+      security:
+      - bearerAuth: []
+  /public/shares/{linkToken}/preview:
+    get:
+      tags:
+      - 安全分享
+      operationId: previewSharedFile
+      summary: 预览分享文件
+      description: 以服务端生成的 PNG 作为预览。每次读取校验分享凭证、绑定接收身份及其资格、分享撤销、到期、文件状态和分享策略。 已兑换会话在计数耗尽后仍可使用至失效。配置水印时返回有水印的预览产物。不支持预览时返回 415
+        PREVIEW_UNSUPPORTED。 再校验创建者当前有效能力及已记载的终止状态。因创建者失权终止返回 410 SHARE_UNAVAILABLE， details.status=REVOKED
+        且 details.reasonCode=CREATOR_PERMISSION_LOST。 被单独撤销的受邀账号不能再兑换或使用旧凭证，返回 403 SHARE_INVITATION_REVOKED。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+          headers:
+            X-Preview-Page:
+              schema:
+                type: integer
+            X-Preview-Pages:
+              schema:
+                type: integer
+            Content-Disposition:
+              description: inline，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/ShareRecipient403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: linkToken
+        in: path
+        required: true
+        schema: *id004
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      security:
+      - bearerAuth: []
+        shareTicket: []
+  /public/shares/{linkToken}/download:
+    get:
+      tags:
+      - 安全分享
+      operationId: downloadSharedFile
+      summary: 下载分享文件
+      description: 每次读取校验分享凭证、绑定接收身份及其资格、分享撤销、到期、文件状态和分享策略。 已兑换会话在计数耗尽后仍可使用至失效。仅预览的分享下载时返回 403 DOWNLOAD_NOT_GRANTED。
+        再校验创建者当前有效能力及已记载的终止状态。因创建者失权终止返回 410 SHARE_UNAVAILABLE， details.status=REVOKED 且 details.reasonCode=CREATOR_PERMISSION_LOST。
+        被单独撤销的受邀账号不能再兑换或使用旧凭证，返回 403 SHARE_INVITATION_REVOKED。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          headers:
+            Content-Disposition:
+              description: attachment，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/ShareRecipient403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '410':
+          $ref: '#/components/responses/Error410'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: linkToken
+        in: path
+        required: true
+        schema: *id004
+      security:
+      - bearerAuth: []
+        shareTicket: []
+  /admin/users:
+    get:
+      tags:
+      - 组织与策略
+      operationId: listUsers
+      summary: 查询成员
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - *id005
+      - name: departmentId
+        in: query
+        required: false
+        schema: *id004
+      - name: roleId
+        in: query
+        required: false
+        schema: *id004
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - DISABLED
+          - LOCKED
+    post:
+      tags:
+      - 组织与策略
+      operationId: createUser
+      summary: 新增成员并分配角色
+      description: 访问范围为管理员。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+  /admin/users/{userId}:
+    get:
+      tags:
+      - 组织与策略
+      operationId: getUser
+      summary: 查看成员
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: *id004
+    patch:
+      tags:
+      - 组织与策略
+      operationId: updateUser
+      summary: 更新成员、角色及状态
+      description: 访问范围为管理员。禁用或权限收回时立即使相关会话失效。保护最后一个有效管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPatch'
+  /admin/users/{userId}/password:
+    put:
+      tags:
+      - 组织与策略
+      operationId: resetUserPassword
+      summary: 设置临时密码
+      description: 访问范围为管理员。旧会话失效，下次登录强制改密。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPasswordInput'
+  /admin/departments:
+    get:
+      tags:
+      - 组织与策略
+      operationId: listDepartments
+      summary: 部门列表
+      description: 访问范围为管理员。客户端用 parentId 构建树，可查询无过滤分页全集。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartmentPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - *id005
+    post:
+      tags:
+      - 组织与策略
+      operationId: createDepartment
+      summary: 创建部门
+      description: 访问范围为管理员。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentInput'
+  /admin/departments/{departmentId}:
+    patch:
+      tags:
+      - 组织与策略
+      operationId: updateDepartment
+      summary: 编辑部门
+      description: 访问范围为管理员。上级部门调整不允许形成循环。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: departmentId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: *id007
+                parentId:
+                  type: string
+                  nullable: true
+                managerId:
+                  type: string
+                  nullable: true
+    delete:
+      tags:
+      - 组织与策略
+      operationId: deleteDepartment
+      summary: 删除空部门
+      description: 访问范围为管理员。
+      responses:
+        '204':
+          description: 操作成功，无响应体
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: departmentId
+        in: path
+        required: true
+        schema: *id004
+  /admin/roles:
+    get:
+      tags:
+      - 组织与策略
+      operationId: listRoles
+      summary: 查询角色
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RolePage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - *id005
+    post:
+      tags:
+      - 组织与策略
+      operationId: createRole
+      summary: 新增角色并分配功能权限
+      description: 访问范围为管理员。
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleInput'
+  /admin/roles/{roleId}:
+    patch:
+      tags:
+      - 组织与策略
+      operationId: updateRole
+      summary: 更新角色及功能权限
+      description: 访问范围为管理员。内置角色保留基础能力，角色变更立即影响权限判断。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: roleId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: *id007
+                permissions:
+                  type: array
+                  items:
+                    type: string
+                  uniqueItems: true
+  /admin/permission-catalog:
+    get:
+      tags:
+      - 组织与策略
+      operationId: listPermissionCatalog
+      summary: 获取可配置权限目录
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PermissionCatalogEntry'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /admin/security-policy:
+    get:
+      tags:
+      - 组织与策略
+      operationId: getSecurityPolicy
+      summary: 读取安全策略
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPolicy'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+    put:
+      tags:
+      - 组织与策略
+      operationId: saveSecurityPolicy
+      summary: 更新安全策略
+      description: 访问范围为管理员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityPolicy'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityPolicy'
+  /file-capabilities:
+    get:
+      tags:
+      - 文件与目录
+      operationId: getFileCapabilities
+      summary: 读取用户可见的上传及分享限制
+      description: 访问范围为已登录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - maxUploadBytes
+                - quotaBytes
+                - allowedExtensions
+                - attachmentOnlyExtensions
+                - shareMaxDays
+                - allowPublicLinkForPublicFiles
+                - classificationDemoAvailable
+                - localClassificationEnabled
+                properties:
+                  maxUploadBytes:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                    example: 20000000
+                  quotaBytes:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                    example: 200000000
+                  allowedExtensions:
+                    type: array
+                    items:
+                      type: string
+                  attachmentOnlyExtensions:
+                    type: array
+                    description: 获准后作为附件下载的格式，不提供在线预览。
+                    items:
+                      type: string
+                    example: [docx, xlsx, pptx, zip]
+                  shareMaxDays:
+                    type: integer
+                    minimum: 1
+                  allowPublicLinkForPublicFiles:
+                    type: boolean
+                  classificationDemoAvailable:
+                    type: boolean
+                    description: 当前运行模式是否提供合成场景的本地模拟分级。
+                  localClassificationEnabled:
+                    type: boolean
+                    description: 是否显式启用本机 Core ML 合成 TXT 演示。已启用时模型仍可能暂不可用。
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /file-classification-suggestions:
+    post:
+      tags:
+      - 文件与目录
+      operationId: suggestFileClassification
+      summary: 获取合成场景模拟或本机模型分级建议
+      description: 仅本机演示模式提供，须具备个人根目录上传权限。sample 使用固定模拟。fixtureId 使用显式启用的 Core ML 模型分析项目内置 TXT。请求只接收这两种编号之一，模型输出失效或不可用时直接返回 UNAVAILABLE。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClassificationSuggestionInput'
+      responses:
+        '200':
+          description: 返回建议可用或不可用的业务状态。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassificationSuggestion'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /file-classification-fixtures/{fixtureId}:
+    get:
+      tags:
+      - 文件与目录
+      operationId: loadLocalClassificationFixture
+      summary: 载入供本机模型演示的合成 TXT
+      description: 须启用本机模型演示并具备个人根目录上传权限。此操作只返回项目自带样例，推理由独立建议请求触发。
+      parameters:
+      - name: fixtureId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ClassificationFixture'
+      responses:
+        '200':
+          description: 内置合成 TXT 的文件名和 UTF-8 正文。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, text]
+                properties:
+                  name:
+                    type: string
+                  text:
+                    type: string
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /knowledge-bases:
+    get:
+      tags: [团队知识库]
+      operationId: listKnowledgeBases
+      summary: 查询当前账号可阅读或管理的本机知识库
+      description: 关闭演示或无范围资格时返回空数组。列表不含资料、版本或数量。
+      responses:
+        '200':
+          description: 当前账号具有范围资格的知识库。
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 2
+                items:
+                  $ref: '#/components/schemas/KnowledgeScope'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /knowledge-bases/{scopeId}/questions:
+    post:
+      tags: [团队知识库]
+      operationId: askKnowledgeQuestion
+      summary: 按现行权限查询指定知识库
+      description: 只接受单轮问题。在可读的登记版本中检索并复核。校园库只作本机摘取。依据不足时答复与引用为空。
+      parameters:
+      - name: scopeId
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [reimbursement-demo, hutb-public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              properties:
+                question:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                  example: 报销需要哪些材料？
+      responses:
+        '200':
+          description: 返回已复核的完整答复或空依据状态。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeAnswer'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '503':
+          description: 权限或数据源不可用。无部分答复或候选来源。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: KNOWLEDGE_UNAVAILABLE
+                message: 暂时无法确认知识库依据，请稍后重试
+                requestId: 5ab3e836-9254-432c-9917-6204a2f60a39
+                details: {}
+  /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}:
+    parameters:
+    - name: documentId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    - name: versionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      tags: [团队知识库]
+      operationId: getHutbKnowledgeSource
+      summary: 核对当前成员、发布状态和版本后显示校园资料来源
+      responses:
+        '200':
+          description: 当前可读资料与带日期的校方引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HutbDetail'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /knowledge-bases/hutb-public/management:
+    get:
+      tags: [团队知识库]
+      operationId: listHutbManagement
+      summary: 本机管理员读取资料分类、发布状态和合成阅读成员
+      responses:
+        '200':
+          description: 管理目录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documents, members]
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HutbCatalogItem'
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, active]
+                      properties:
+                        id: {type: string, format: uuid}
+                        name: {type: string}
+                        active: {type: boolean}
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /knowledge-bases/hutb-public/management/import:
+    post:
+      tags: [团队知识库]
+      operationId: syncHutbCorpus
+      summary: 同步预配置的本地清单和版本
+      description: 不接收路径或上传文件。相同快照不增版，新增和更新须审核发布，移出状态保留。
+      responses:
+        '200':
+          description: 新增、换版和未变的条目数
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, changed, unchanged]
+                properties:
+                  added: {type: integer}
+                  changed: {type: integer}
+                  unchanged: {type: integer}
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /knowledge-bases/hutb-public/management/sources/{documentId}/versions/{versionId}:
+    parameters:
+    - name: documentId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    - name: versionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    put:
+      tags: [团队知识库]
+      operationId: publishHutbSourceVersion
+      summary: 发布当前版本或移出检索
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [published]
+              properties:
+                published: {type: boolean}
+      responses:
+        '200':
+          description: 更新后的当前记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HutbCatalogItem'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          description: HUTB_VERSION_CHANGED，当前版本已变化
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /knowledge-bases/hutb-public/management/members/{accountId}:
+    put:
+      tags: [团队知识库]
+      operationId: changeHutbReadMembership
+      summary: 授予或撤销校园库查看成员
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: 当前授予状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled: {type: boolean}
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /audit-events:
+    get:
+      tags:
+      - 审计与告警
+      operationId: listAuditEvents
+      summary: 检索审计日志
+      description: 访问范围为具备审计读取权限的管理员或审计员。 同一文件可用文件编号联查授权前后记录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEventPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - *id012
+      - *id013
+      - *id014
+      - name: q
+        in: query
+        required: false
+        schema: *id015
+        description: 检索操作者、文件名、动作、文件编号、申请编号、授权编号、分享编号、分级建议请求号或单次请求追踪号。
+  /audit-events/{eventId}:
+    get:
+      tags:
+      - 审计与告警
+      operationId: getAuditEvent
+      summary: 读取审计详情
+      description: 访问范围为具备审计读取权限的管理员或审计员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditEvent'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema: *id004
+  /audit-events/export:
+    get:
+      tags:
+      - 审计与告警
+      operationId: exportAuditEvents
+      summary: 导出 CSV 审计日志
+      description: 访问范围为具备审计导出权限的管理员或审计员。复用列表筛选，服务器最多同步导出 10,000 条，超出时返回 EXPORT_LIMIT_EXCEEDED。 同一文件可用文件编号联查授权前后记录。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          headers:
+            Content-Disposition:
+              description: attachment，文件名使用 filename* 编码。
+              schema:
+                type: string
+            Cache-Control:
+              description: 响应限制缓存。
+              schema:
+                type: string
+                example: private, no-store
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - *id012
+      - *id013
+      - *id014
+      - name: q
+        in: query
+        required: false
+        schema: *id015
+        description: 检索操作者、文件名、动作、文件编号、申请编号、授权编号或单次请求追踪号、分享编号。
+  /audit-summary:
+    get:
+      tags:
+      - 审计与告警
+      operationId: getAuditSummary
+      summary: 获取审计概览
+      description: 访问范围为具备审计读取权限的管理员或审计员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - todayOperations
+                - activeActors
+                - blockedOperations
+                properties:
+                  todayOperations:
+                    type: integer
+                    minimum: 0
+                  activeActors:
+                    type: integer
+                    minimum: 0
+                  blockedOperations:
+                    type: integer
+                    minimum: 0
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /security-alerts:
+    get:
+      tags:
+      - 审计与告警
+      operationId: listAlerts
+      summary: 筛选安全告警
+      description: 访问范围为管理员或审计员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertPage'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - *id002
+      - *id003
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/AlertStatus'
+      - name: risk
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Risk'
+  /security-alerts/{alertId}:
+    get:
+      tags:
+      - 审计与告警
+      operationId: getAlert
+      summary: 读取告警详情
+      description: 访问范围为管理员或审计员。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema: *id004
+    patch:
+      tags:
+      - 审计与告警
+      operationId: updateAlert
+      summary: 处理或关闭告警
+      description: 访问范围为具备告警处置权限的管理员。已关闭告警不可覆盖原处置信息。写入审计事件。
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema: *id004
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AlertUpdate'
+  /shares/{shareId}/invitees/{inviteeId}:
+    delete:
+      tags:
+      - 安全分享
+      operationId: revokeShareInvitation
+      summary: 撤销单个成员的分享邀请
+      description: 仅创建者可撤销 INVITED 分享上指定接收人的邀请，立即拒绝该接收人新兑换及使用已有凭证。 同一邀请重复撤销仍为 204，不重复记录成功审计。其他受邀人和该账号的独立文件
+        ACL 继续单独判断。 不存在的分享或邀请返回 404。
+      parameters:
+      - name: shareId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      - name: inviteeId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 64
+      responses:
+        '204':
+          description: 已撤销或先前已撤销
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+    shareTicket:
+      type: apiKey
+      in: header
+      name: X-Share-Ticket
+  responses:
+    Error400:
+      description: 输入格式或参数错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INVALID_INPUT
+            message: 输入格式或参数错误
+            requestId: req-01H7JX
+            details: {}
+    Error401:
+      description: 登录、续期或访问凭证无效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: UNAUTHENTICATED
+            message: 登录、续期或访问凭证无效
+            requestId: req-01H7JX
+            details: {}
+    Error403:
+      description: 当前角色或权限不允许该操作
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: FORBIDDEN
+            message: 当前角色或权限不允许该操作
+            requestId: req-01H7JX
+            details: {}
+    Error404:
+      description: 资源不存在或对调用者不可见
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: NOT_FOUND
+            message: 资源不存在或对调用者不可见
+            requestId: req-01H7JX
+            details: {}
+    Error409:
+      description: 重复资源或业务状态冲突
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: STATE_CONFLICT
+            message: 重复资源或业务状态冲突
+            requestId: req-01H7JX
+            details: {}
+    Error410:
+      description: 分享已过期、已撤销、额度已尽或关联文件不可用
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            EXPIRED:
+              value:
+                code: SHARE_UNAVAILABLE
+                message: 分享已到期。
+                requestId: trace-example
+                details:
+                  status: EXPIRED
+            REVOKED:
+              value:
+                code: SHARE_UNAVAILABLE
+                message: 分享已撤销。
+                requestId: trace-example
+                details:
+                  status: REVOKED
+            EXHAUSTED:
+              value:
+                code: SHARE_UNAVAILABLE
+                message: 分享访问次数已用尽。
+                requestId: trace-example
+                details:
+                  status: EXHAUSTED
+            UNAVAILABLE:
+              value:
+                code: SHARE_UNAVAILABLE
+                message: 分享当前不可用。
+                requestId: trace-example
+                details:
+                  status: UNAVAILABLE
+            CREATOR_PERMISSION_LOST:
+              value:
+                code: SHARE_UNAVAILABLE
+                message: 创建者已失去此分享所需权限。
+                requestId: trace-example
+                details:
+                  status: REVOKED
+                  reasonCode: CREATOR_PERMISSION_LOST
+    Error413:
+      description: 文件超过上传大小上限
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: FILE_TOO_LARGE
+            message: 文件超过上传大小上限
+            requestId: req-01H7JX
+            details: {}
+    Error415:
+      description: 策略不允许该文件类型
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: FILE_TYPE_BLOCKED
+            message: 策略不允许该文件类型
+            requestId: req-01H7JX
+            details: {}
+    Error422:
+      description: 当前配置违反安全策略
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: POLICY_BLOCKED
+            message: 当前配置违反安全策略
+            requestId: req-01H7JX
+            details: {}
+    Error423:
+      description: 账号暂时锁定
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: ACCOUNT_LOCKED
+            message: 账号暂时锁定
+            requestId: req-01H7JX
+            details: {}
+    Error429:
+      description: 请求过于频繁
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: RATE_LIMITED
+            message: 请求过于频繁
+            requestId: req-01H7JX
+            details: {}
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+          description: 建议等待秒数
+    Error500:
+      description: 系统处理失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: INTERNAL_ERROR
+            message: 系统处理失败
+            requestId: req-01H7JX
+            details: {}
+    FileAccess403:
+      description: 当前请求未获准。可提交申请时返回对应原因和动作范围。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            ACCESS_REQUESTABLE:
+              value:
+                code: ACCESS_REQUESTABLE
+                message: 当前没有有效的文件查看权限。
+                requestId: trace-example
+                details:
+                  reasonCode: NO_GRANT
+                  requestablePermissions:
+                  - VIEW
+                  - DOWNLOAD
+            ACL_EXPIRED:
+              value:
+                code: ACL_EXPIRED
+                message: 授权已到期。
+                requestId: trace-example
+                details:
+                  reasonCode: ACL_EXPIRED
+                  grantStatus: EXPIRED
+                  requestablePermissions:
+                  - VIEW
+                  - DOWNLOAD
+            ACL_REVOKED:
+              value:
+                code: ACL_REVOKED
+                message: 授权已撤销。
+                requestId: trace-example
+                details:
+                  reasonCode: ACL_REVOKED
+                  grantStatus: REVOKED
+                  requestablePermissions:
+                  - VIEW
+                  - DOWNLOAD
+            DOWNLOAD_NOT_GRANTED:
+              value:
+                code: DOWNLOAD_NOT_GRANTED
+                message: 具有查看权限但缺少下载权限。
+                requestId: trace-example
+                details:
+                  reasonCode: DOWNLOAD_NOT_GRANTED
+            FORBIDDEN:
+              value:
+                code: FORBIDDEN
+                message: 当前角色或权限不允许该操作。
+                requestId: trace-example
+                details: {}
+    AccessRequest409:
+      description: 待审重复或所申请权限已存在。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            REQUEST_PENDING:
+              value:
+                code: REQUEST_PENDING
+                message: 已有待审申请。
+                requestId: trace-example
+                details:
+                  accessRequestId: r-2001
+                  requestStatus: PENDING
+            ALREADY_AUTHORIZED:
+              value:
+                code: ALREADY_AUTHORIZED
+                message: 当前已有该权限。
+                requestId: trace-example
+                details:
+                  reasonCode: ALREADY_AUTHORIZED
+    AccessDecision409:
+      description: 审批已处理，或目标状态已变化。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            REQUEST_DECIDED:
+              value:
+                code: REQUEST_DECIDED
+                message: 该申请已处理。
+                requestId: trace-example
+                details:
+                  accessRequestId: r-2001
+                  requestStatus: APPROVED
+            STATE_CONFLICT:
+              value:
+                code: STATE_CONFLICT
+                message: 文件或账号当前不可用。
+                requestId: trace-example
+                details: {}
+    AclExpiry422:
+      description: 指定的授权期限不符合规则。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            ACL_EXPIRY_INVALID:
+              value:
+                code: ACL_EXPIRY_INVALID
+                message: 截止时间必须晚于当前时间，且不得超过 30 天。
+                requestId: trace-example
+                details:
+                  maxDays: 30
+            POLICY_BLOCKED:
+              value:
+                code: POLICY_BLOCKED
+                message: 当前设置不符合文件策略。
+                requestId: trace-example
+                details: {}
+    AccessDecision403:
+      description: 无审批权限或尝试审批本人申请。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            FORBIDDEN:
+              value:
+                code: FORBIDDEN
+                message: 当前账号没有审批权限。
+                requestId: trace-example
+                details: {}
+            SELF_APPROVAL_FORBIDDEN:
+              value:
+                code: SELF_APPROVAL_FORBIDDEN
+                message: 不能审批自己的申请。
+                requestId: trace-example
+                details:
+                  accessRequestId: r-2001
+                  requestStatus: PENDING
+    ShareRecipient403:
+      description: 分享身份、口令、邀请或访问动作不符合条件。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            SHARE_AUDIENCE_DENIED:
+              value:
+                code: SHARE_AUDIENCE_DENIED
+                message: 当前身份不在可访问范围内。
+                requestId: trace-example
+                details: {}
+            SHARE_PASSWORD_INVALID:
+              value:
+                code: SHARE_PASSWORD_INVALID
+                message: 分享口令错误。
+                requestId: trace-example
+                details: {}
+            SHARE_INVITATION_REVOKED:
+              value:
+                code: SHARE_INVITATION_REVOKED
+                message: 此成员的邀请已撤销。
+                requestId: trace-example
+                details: {}
+            DOWNLOAD_NOT_GRANTED:
+              value:
+                code: DOWNLOAD_NOT_GRANTED
+                message: 此分享只允许预览。
+                requestId: trace-example
+                details: {}
+  schemas:
+    FilePermission:
+      type: string
+      enum:
+      - VIEW
+      - DOWNLOAD
+      - UPLOAD
+      - EDIT
+      - SHARE
+      - DELETE
+      - MANAGE_ACL
+    SecurityLevel:
+      type: string
+      enum:
+      - PUBLIC
+      - INTERNAL
+      - CONFIDENTIAL
+      - RESTRICTED
+    BuiltInRole:
+      type: string
+      enum:
+      - EMPLOYEE
+      - ADMIN
+      - AUDITOR
+    ShareStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - EXPIRED
+      - REVOKED
+      - EXHAUSTED
+      - UNAVAILABLE
+    AccessRequestStatus:
+      type: string
+      enum:
+      - PENDING
+      - APPROVED
+      - REJECTED
+    AlertStatus:
+      type: string
+      enum:
+      - OPEN
+      - IN_PROGRESS
+      - RESOLVED
+      - IGNORED
+    Risk:
+      type: string
+      enum:
+      - LOW
+      - MEDIUM
+      - HIGH
+      - CRITICAL
+    AuditOutcome:
+      type: string
+      enum:
+      - SUCCESS
+      - FAILURE
+      - DENIED
+    Error:
+      type: object
+      required:
+      - code
+      - message
+      - requestId
+      - details
+      properties:
+        code:
+          type: string
+          example: ACCESS_REQUESTABLE
+        message:
+          type: string
+          example: 当前没有查看权限
+        requestId:
+          type: string
+          example: req-01H7JX
+        details:
+          type: object
+          additionalProperties: true
+          properties:
+            requestablePermissions:
+              type: array
+              items:
+                type: string
+                enum:
+                - VIEW
+                - DOWNLOAD
+              uniqueItems: true
+            reasonCode:
+              $ref: '#/components/schemas/AccessReasonCode'
+            accessRequestId:
+              type: string
+            grantStatus:
+              $ref: '#/components/schemas/AclStatus'
+            requestStatus:
+              $ref: '#/components/schemas/AccessRequestStatus'
+            status:
+              $ref: '#/components/schemas/ShareStatus'
+    UserSummary:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id: *id004
+        name: *id007
+    User:
+      type: object
+      required:
+      - id
+      - username
+      - name
+      - email
+      - departmentId
+      - roleIds
+      - status
+      - lastLoginAt
+      properties:
+        id: *id004
+        username: *id007
+        name: *id007
+        email:
+          type: string
+          format: email
+        departmentId: *id004
+        roleIds:
+          type: array
+          items: *id004
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DISABLED
+          - LOCKED
+        lastLoginAt:
+          type: string
+          format: date-time
+          nullable: true
+    Profile:
+      type: object
+      required:
+      - id
+      - name
+      - email
+      - departmentId
+      - departmentName
+      - roleCodes
+      - permissions
+      - theme
+      properties:
+        id: *id004
+        name: *id007
+        email:
+          type: string
+          format: email
+        departmentId: *id004
+        departmentName: *id007
+        roleCodes:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        theme:
+          type: string
+          enum:
+          - LIGHT
+          - DARK
+          - SYSTEM
+    LoginInput:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: lin@example.com
+        password:
+          type: string
+          format: password
+          writeOnly: true
+        rememberMe:
+          type: boolean
+          default: false
+    Session:
+      type: object
+      required:
+      - accessToken
+      - tokenType
+      - expiresIn
+      - mustChangePassword
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          enum:
+          - Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+        mustChangePassword:
+          type: boolean
+    PasswordInput:
+      type: object
+      required:
+      - currentPassword
+      - newPassword
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          writeOnly: true
+        newPassword: &id016
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+    PasswordResetRequest:
+      type: object
+      required:
+      - email
+      properties:
+        email:
+          type: string
+          format: email
+    PasswordResetInput:
+      type: object
+      required:
+      - token
+      - newPassword
+      properties:
+        token:
+          type: string
+          writeOnly: true
+        newPassword: *id016
+    Dashboard:
+      type: object
+      required:
+      - fileCount
+      - usedBytes
+      - quotaBytes
+      - todayOperations
+      - pendingAccessRequests
+      - openAlerts
+      - recentFiles
+      - activity
+      properties:
+        fileCount:
+          type: integer
+          minimum: 0
+        usedBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        quotaBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        todayOperations:
+          type: integer
+          minimum: 0
+        pendingAccessRequests:
+          type: integer
+          minimum: 0
+        openAlerts:
+          type: integer
+          minimum: 0
+        recentFiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileEntry'
+        activity:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+    FileEntry:
+      type: object
+      required:
+      - id
+      - parentId
+      - name
+      - kind
+      - sizeBytes
+      - mediaType
+      - departmentId
+      - departmentName
+      - owner
+      - securityLevel
+      - encrypted
+      - currentVersionId
+      - favorite
+      - permissions
+      - createdAt
+      - updatedAt
+      properties:
+        id: *id004
+        parentId:
+          type: string
+          nullable: true
+        name: *id007
+        kind:
+          type: string
+          enum:
+          - FILE
+          - FOLDER
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          nullable: true
+        mediaType:
+          type: string
+          nullable: true
+          example: application/pdf
+        departmentId: *id004
+        departmentName: *id007
+        owner:
+          $ref: '#/components/schemas/UserSummary'
+        securityLevel:
+          $ref: '#/components/schemas/SecurityLevel'
+        encrypted:
+          type: boolean
+        currentVersionId:
+          type: string
+          nullable: true
+        favorite:
+          type: boolean
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/FilePermission'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    FileDetail:
+      allOf:
+      - $ref: '#/components/schemas/FileEntry'
+      - type: object
+        required:
+        - sha256
+        - integrityStatus
+        - previewAvailable
+        - requestApplicantId
+        properties:
+          sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+            nullable: true
+          integrityStatus:
+            type: string
+            enum:
+            - PENDING
+            - VERIFIED
+            - FAILED
+            - NOT_APPLICABLE
+          previewAvailable:
+            type: boolean
+          requestApplicantId:
+            type: string
+            nullable: true
+            description: 仅所有者可见。未指定或调用者不是所有者时为 null。
+    FolderInput:
+      type: object
+      required:
+      - name
+      - securityLevel
+      properties:
+        parentId:
+          type: string
+          nullable: true
+        name: *id007
+        securityLevel:
+          $ref: '#/components/schemas/SecurityLevel'
+    UploadInput:
+      type: object
+      required:
+      - file
+      - securityLevel
+      properties:
+        file:
+          type: string
+          format: binary
+        parentId:
+          type: string
+        securityLevel:
+          $ref: '#/components/schemas/SecurityLevel'
+        requestApplicantId:
+          type: string
+          nullable: true
+          description: 上传时可指定唯一符合资格的在职企业成员。仅对该账号开放申请入口，文件内容权限仍需单独判断。
+        classificationRequestId:
+          type: string
+          format: uuid
+          description: 该账号尚未关联成功上传的建议请求编号。真实模型建议还须与内置合成 TXT 字节一致且未过期。
+    ClassificationFixture:
+      type: string
+      enum: [PUBLIC_NOTICE, INTERNAL_GUIDE, CONFIDENTIAL_RECORD, RESTRICTED_POLICY]
+    ClassificationSuggestionInput:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [sample]
+        properties:
+          sample:
+            type: string
+            enum: [PUBLIC_NOTICE, INTERNAL_GUIDE, CONFIDENTIAL_RECORD, RESTRICTED_POLICY, UNAVAILABLE]
+      - type: object
+        additionalProperties: false
+        required: [fixtureId]
+        properties:
+          fixtureId:
+            $ref: '#/components/schemas/ClassificationFixture'
+    ClassificationSuggestion:
+      type: object
+      required:
+      - requestId
+      - source
+      - status
+      - suggestedSecurityLevel
+      - reason
+      - modelVersion
+      - expiresAt
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        source:
+          type: string
+          enum: [LOCAL_MOCK, LOCAL_MODEL]
+        status:
+          type: string
+          enum: [AVAILABLE, UNAVAILABLE]
+        suggestedSecurityLevel:
+          type: string
+          nullable: true
+          enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, null]
+        reason:
+          type: string
+          description: 固定、脱敏说明。模型输出只作为建议密级，不回传文件片段。
+        modelVersion:
+          type: string
+          nullable: true
+          example: miyu-zh-v1
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 本机模型建议的有效期。固定模拟返回 null。
+    FilePatch:
+      type: object
+      properties:
+        name: *id007
+        parentId:
+          type: string
+          nullable: true
+        securityLevel:
+          $ref: '#/components/schemas/SecurityLevel'
+      minProperties: 1
+    Destination:
+      type: object
+      properties:
+        parentId:
+          type: string
+          nullable: true
+    FavoriteInput:
+      type: object
+      required:
+      - favorite
+      properties:
+        favorite:
+          type: boolean
+    Version:
+      type: object
+      required:
+      - id
+      - number
+      - uploadedBy
+      - createdAt
+      - sizeBytes
+      - note
+      - sha256
+      - current
+      properties:
+        id: *id004
+        number:
+          type: integer
+          minimum: 1
+        uploadedBy:
+          $ref: '#/components/schemas/UserSummary'
+        createdAt:
+          type: string
+          format: date-time
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        note: &id017
+          type: string
+          maxLength: 500
+        sha256: &id018
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        current:
+          type: boolean
+    VersionUpload:
+      type: object
+      required:
+      - file
+      - expectedCurrentVersionId
+      properties:
+        file:
+          type: string
+          format: binary
+        note: *id017
+        expectedCurrentVersionId: *id004
+    VersionRestore:
+      type: object
+      required:
+      - expectedCurrentVersionId
+      properties:
+        expectedCurrentVersionId: *id004
+    IntegrityCheck:
+      type: object
+      required:
+      - id
+      - fileId
+      - versionId
+      - status
+      - expectedSha256
+      - actualSha256
+      - createdAt
+      - finishedAt
+      properties:
+        id: *id004
+        fileId: *id004
+        versionId: *id004
+        status:
+          type: string
+          enum:
+          - PENDING
+          - VERIFIED
+          - FAILED
+        expectedSha256: *id018
+        actualSha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    TrashEntry:
+      type: object
+      required:
+      - fileId
+      - name
+      - originalPath
+      - deletedBy
+      - deletedAt
+      - purgeAt
+      properties:
+        fileId: *id004
+        name: *id007
+        originalPath:
+          type: string
+        deletedBy:
+          $ref: '#/components/schemas/UserSummary'
+        deletedAt:
+          type: string
+          format: date-time
+        purgeAt:
+          type: string
+          format: date-time
+    AclInput:
+      type: object
+      required:
+      - subjectType
+      - subjectId
+      - permissions
+      properties:
+        subjectType:
+          type: string
+          enum:
+          - USER
+          - DEPARTMENT
+          - ROLE
+        subjectId: *id004
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/FilePermission'
+          minItems: 1
+          uniqueItems: true
+        expiresAt:
+          type: string
+          format: date-time
+          description: 省略时以服务端授予时刻起算 7 天。显式值必须晚于授予时刻，且最多 30 天（每 24 小时为一天）。不接受 null 或长期授权。
+        inheritable:
+          type: boolean
+          default: false
+    AclEntry:
+      allOf:
+      - $ref: '#/components/schemas/AclInput'
+      - type: object
+        required:
+        - id
+        - subjectName
+        - source
+        - sourceFileId
+        - status
+        - accessRequestId
+        - createdAt
+        - revokedAt
+        - expiresAt
+        properties:
+          id: *id004
+          subjectName: *id007
+          source:
+            type: string
+            enum:
+            - DIRECT
+            - INHERITED
+          sourceFileId: *id004
+          status:
+            $ref: '#/components/schemas/AclStatus'
+          accessRequestId:
+            type: string
+            nullable: true
+            description: 系统审批生成时引用申请，否则为空。
+          createdAt:
+            type: string
+            format: date-time
+          revokedAt:
+            type: string
+            format: date-time
+            nullable: true
+    AccessRequestInput:
+      type: object
+      required:
+      - permissions
+      - reason
+      properties:
+        permissions:
+          $ref: '#/components/schemas/AccessPermissions'
+        reason: &id019
+          type: string
+          minLength: 1
+          maxLength: 500
+    AccessRequest:
+      type: object
+      required:
+      - id
+      - fileId
+      - fileName
+      - applicant
+      - permissions
+      - reason
+      - status
+      - createdAt
+      - decidedAt
+      - decisionReason
+      - expiresAt
+      - decidedBy
+      - aclId
+      - grantStatus
+      properties:
+        id: *id004
+        fileId: *id004
+        fileName:
+          type: string
+          nullable: true
+          description: 不可再披露文件名时为 null，申请历史仍保留。
+        applicant:
+          $ref: '#/components/schemas/UserSummary'
+        permissions:
+          $ref: '#/components/schemas/AccessPermissions'
+        reason: *id019
+        status:
+          $ref: '#/components/schemas/AccessRequestStatus'
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+        decisionReason:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: 批准时写入该条 ACL 的截止时间。
+        decidedBy:
+          type: object
+          nullable: true
+          required:
+          - id
+          - name
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+        aclId:
+          type: string
+          nullable: true
+          description: 只有批准后写入直接 ACL，后续到期与撤销保留此关联。
+        grantStatus:
+          type: string
+          nullable: true
+          enum:
+          - ACTIVE
+          - EXPIRED
+          - REVOKED
+          - null
+          description: 当前申请对应那一条授权的状态。待审或驳回时为 null，与历史审批状态独立。
+    DecisionInput:
+      type: object
+      required:
+      - decision
+      properties:
+        decision:
+          type: string
+          enum:
+          - APPROVE
+          - REJECT
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 驳回必填。理由存入申请域，闭环审计仅保留动作和关联。
+        expiresAt:
+          type: string
+          format: date-time
+          description: 仅 APPROVE 使用。省略时以服务端授予时刻起算 7 天。显式值必须晚于授予时刻，且最多 30 天（每 24 小时为一天）。不接受 null 或长期授权。
+    ShareInput:
+      type: object
+      required:
+      - fileId
+      - audience
+      - inviteeIds
+      - permission
+      - expiresAt
+      properties:
+        fileId: *id004
+        audience:
+          type: string
+          enum:
+          - INVITED
+        inviteeIds:
+          type: array
+          minItems: 1
+          items: *id004
+          uniqueItems: true
+        permission:
+          type: string
+          enum:
+          - PREVIEW
+          - DOWNLOAD
+        expiresAt:
+          type: string
+          format: date-time
+        password:
+          type: string
+          format: password
+          minLength: 6
+          maxLength: 64
+          writeOnly: true
+        maxAccessCount:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        watermark:
+          type: boolean
+          default: true
+    Share:
+      type: object
+      required:
+      - id
+      - fileId
+      - fileName
+      - createdAt
+      - expiresAt
+      - status
+      - audience
+      - permission
+      - watermark
+      - passwordRequired
+      - usedAccessCount
+      - maxAccessCount
+      properties:
+        id: *id004
+        fileId: *id004
+        fileName: *id007
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/ShareStatus'
+        audience:
+          type: string
+          enum:
+          - INVITED
+        permission:
+          type: string
+          enum:
+          - PREVIEW
+          - DOWNLOAD
+        watermark:
+          type: boolean
+        passwordRequired:
+          type: boolean
+        usedAccessCount:
+          type: integer
+          minimum: 0
+        maxAccessCount:
+          type: integer
+          minimum: 1
+          nullable: true
+        revocationReason:
+          type: string
+          nullable: true
+          enum:
+          - MANUAL
+          - CREATOR_PERMISSION_LOST
+          - null
+          description: 创建人管理响应中的终止原因。创建者恢复权限也不恢复旧分享。
+        invitations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShareInvitation'
+          description: 创建者查看的受邀关系。非 INVITED 范围返回空数组。
+    ShareCreated:
+      allOf:
+      - $ref: '#/components/schemas/Share'
+      - type: object
+        required:
+        - url
+        properties:
+          url:
+            type: string
+            format: uri
+            example: "https://localhost:8443/s#synthetic-example"
+    ShareEntry:
+      type: object
+      required:
+      - status
+      - audience
+      - passwordRequired
+      properties:
+        status:
+          $ref: '#/components/schemas/ShareStatus'
+        audience:
+          type: string
+          enum:
+          - INVITED
+        passwordRequired:
+          type: boolean
+    ShareRedeemInput:
+      type: object
+      properties:
+        password:
+          type: string
+          format: password
+          writeOnly: true
+    ShareAccess:
+      type: object
+      required:
+      - accessTicket
+      - expiresIn
+      - fileName
+      - permission
+      - watermark
+      properties:
+        accessTicket:
+          type: string
+        expiresIn:
+          type: integer
+          minimum: 1
+        fileName: *id007
+        permission:
+          type: string
+          enum:
+          - PREVIEW
+          - DOWNLOAD
+        watermark:
+          type: boolean
+    UserInput:
+      type: object
+      required:
+      - username
+      - name
+      - email
+      - departmentId
+      - roleIds
+      - temporaryPassword
+      properties:
+        username: *id007
+        name: *id007
+        email:
+          type: string
+          format: email
+        departmentId: *id004
+        roleIds:
+          type: array
+          items: *id004
+          minItems: 1
+          uniqueItems: true
+        temporaryPassword: *id016
+    UserPatch:
+      type: object
+      properties:
+        name: *id007
+        email:
+          type: string
+          format: email
+        departmentId: *id004
+        roleIds:
+          type: array
+          items: *id004
+          minItems: 1
+          uniqueItems: true
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - DISABLED
+      minProperties: 1
+    AdminPasswordInput:
+      type: object
+      required:
+      - temporaryPassword
+      properties:
+        temporaryPassword: *id016
+    DepartmentInput:
+      type: object
+      required:
+      - name
+      properties:
+        name: *id007
+        parentId:
+          type: string
+          nullable: true
+        managerId:
+          type: string
+          nullable: true
+    Department:
+      type: object
+      required:
+      - id
+      - name
+      - parentId
+      - managerId
+      - memberCount
+      properties:
+        id: *id004
+        name: *id007
+        parentId:
+          type: string
+          nullable: true
+        managerId:
+          type: string
+          nullable: true
+        memberCount:
+          type: integer
+          minimum: 0
+    RoleInput:
+      type: object
+      required:
+      - name
+      - permissions
+      properties:
+        name: *id007
+        permissions:
+          type: array
+          items:
+            type: string
+          uniqueItems: true
+    Role:
+      type: object
+      required:
+      - id
+      - code
+      - name
+      - permissions
+      - builtIn
+      - memberCount
+      properties:
+        id: *id004
+        code:
+          type: string
+        name: *id007
+        permissions:
+          type: array
+          items:
+            type: string
+          uniqueItems: true
+        builtIn:
+          type: boolean
+        memberCount:
+          type: integer
+          minimum: 0
+    SecurityPolicy:
+      type: object
+      required:
+      - maxUploadBytes
+      - allowedExtensions
+      - shareMaxDays
+      - allowPublicLinkForPublicFiles
+      - trashRetentionDays
+      - passwordMinLength
+      - loginFailureThreshold
+      - loginLockMinutes
+      - sessionMinutes
+      - watermarkForInternalShares
+      - encryptAllFiles
+      properties:
+        maxUploadBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 20000000
+        allowedExtensions:
+          type: array
+          items:
+            type: string
+            example: pdf
+          minItems: 1
+          uniqueItems: true
+        shareMaxDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+        allowPublicLinkForPublicFiles:
+          type: boolean
+        trashRetentionDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+        passwordMinLength:
+          type: integer
+          minimum: 8
+          maximum: 64
+        loginFailureThreshold:
+          type: integer
+          minimum: 1
+        loginLockMinutes:
+          type: integer
+          minimum: 1
+        sessionMinutes:
+          type: integer
+          minimum: 1
+        watermarkForInternalShares:
+          type: boolean
+        encryptAllFiles:
+          type: boolean
+    KnowledgeScope:
+      type: object
+      required: [id, name, mode, canRead, manage]
+      properties:
+        id:
+          type: string
+          enum: [reimbursement-demo, hutb-public]
+        name:
+          type: string
+          example: 合成报销知识库
+        mode:
+          type: string
+          enum: [EXTRACTIVE]
+          description: 此范围默认提供的摘取模式。实际检索和答复模式以每轮结果为准。
+        canRead: {type: boolean}
+        manage: {type: boolean}
+    HutbCatalogItem:
+      type: object
+      required: [id, versionId, key, revision, status, title, topic]
+      properties:
+        id: {type: string, format: uuid}
+        versionId: {type: string, format: uuid}
+        key: {type: string}
+        revision: {type: integer, minimum: 1}
+        status: {type: string, enum: [DRAFT, PUBLISHED, REMOVED]}
+        title: {type: string}
+        topic: {type: string}
+    HutbDetail:
+      type: object
+      required: [id, versionId, revision, document]
+      properties:
+        id: {type: string, format: uuid}
+        versionId: {type: string, format: uuid}
+        revision: {type: integer, minimum: 1}
+        document:
+          type: object
+          required: [title, topic, questions, facts, sources]
+          properties:
+            title: {type: string}
+            topic: {type: string}
+            questions:
+              type: array
+              items: {type: string}
+            facts:
+              type: array
+              items: {type: string}
+            sources:
+              type: array
+              items:
+                type: object
+                required: [title, url, published, applicable, checkedOn, scope, uncertainty]
+                properties:
+                  title: {type: string}
+                  url: {type: string, format: uri}
+                  published: {type: string}
+                  applicable: {type: string}
+                  checkedOn: {type: string, format: date}
+                  scope: {type: string}
+                  uncertainty: {type: string}
+    KnowledgeCitation:
+      type: object
+      required: [fileId, versionId, title]
+      properties:
+        fileId:
+          type: string
+          format: uuid
+          description: 报销库为普通文件编号，校园库为独立资料编号。
+        versionId:
+          type: string
+          format: uuid
+        title:
+          type: string
+    KnowledgeAnswer:
+      type: object
+      required: [requestId, mode, status, retrieval, generation, answer, citations]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        mode:
+          type: string
+          enum: [EXTRACTIVE, GENERATED]
+          description: 答复文本的实际模式。无依据沿用 EXTRACTIVE，界面只显示依据不足。
+        status:
+          type: string
+          enum: [ANSWERED, INSUFFICIENT_EVIDENCE]
+        retrieval:
+          type: string
+          enum: [NONE, LEXICAL, SEMANTIC]
+          description: 已发布答复所用的本机检索方式。无依据或失权结果统一为 NONE。
+        generation:
+          type: string
+          enum: [NOT_RUN, DISABLED, FALLBACK, LOOPBACK_STUB, DEEPSEEK]
+          description: 生成适配状态。FALLBACK 表示已使用摘取，例如超过输入或调用预算、配置不可用或服务失败。LOOPBACK_STUB 只表示回环替身。无依据或失权结果统一为 NOT_RUN。
+        answer:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            maxLength: 96
+        citations:
+          type: array
+          maxItems: 1
+          items:
+            $ref: '#/components/schemas/KnowledgeCitation'
+    AuditEvent:
+      type: object
+      required:
+      - id
+      - category
+      - action
+      - actorName
+      - targetName
+      - sourceIp
+      - occurredAt
+      - outcome
+      - risk
+      - requestId
+      - detail
+      - actorId
+      - targetId
+      - accessRequestId
+      - aclId
+      - shareId
+      - subjectId
+      - reasonCode
+      - permissions
+      - expiresAt
+      - classificationStatus
+      - confirmedSecurityLevel
+      - classificationRequestId
+      - knowledgeScope
+      - knowledgeSources
+      properties:
+        id: *id004
+        category:
+          type: string
+          enum:
+          - FILE
+          - LOGIN
+          - PERMISSION
+          - INTEGRITY
+          - ALERT
+          - SHARE
+          - ADMIN
+          - KNOWLEDGE
+        action:
+          type: string
+          example: SHARE_CREATED
+          description: 闭环动作使用 FILE_UPLOAD、FILE_VIEW、FILE_DOWNLOAD、FILE_VERSION_DOWNLOAD、ACCESS_REQUEST_SUBMITTED、ACCESS_REQUEST_DUPLICATE、ACCESS_DECISION_DUPLICATE、ACCESS_REQUEST_APPROVED、ACCESS_REQUEST_REJECTED、ACL_GRANTED、ACL_REVOKED。其他模块可使用独立动作代码。
+            分享闭环使用 SHARE_CREATED、SHARE_INSPECT、SHARE_REDEEM、SHARE_PREVIEW、SHARE_DOWNLOAD、SHARE_REVOKED。 自审拒绝记录 ACCESS_SELF_APPROVAL_DENIED。
+            创建者失权终止和独立撤销邀请分别记录 SHARE_AUTHORITY_LOST、SHARE_INVITATION_REVOKED。
+            请求模拟建议时记录 CLASSIFICATION_SUGGESTION，最终确认记录在 FILE_UPLOAD。
+            演示问答记录 KNOWLEDGE_QUESTION，实际引用以文件和版本编号记录。
+        actorName:
+          type: string
+          nullable: true
+        targetName:
+          type: string
+          nullable: true
+        sourceIp:
+          type: string
+          nullable: true
+          example: 192.0.2.10
+        occurredAt:
+          type: string
+          format: date-time
+        outcome:
+          $ref: '#/components/schemas/AuditOutcome'
+        risk:
+          $ref: '#/components/schemas/Risk'
+        requestId:
+          type: string
+          description: 单次请求的追踪 ID，与业务申请 accessRequestId 不同。
+        detail:
+          type: string
+        actorId:
+          type: string
+          nullable: true
+          description: 无法确认主体时为空。
+        targetId:
+          type: string
+          nullable: true
+          description: 文件闭环中为稳定文件 ID。
+        accessRequestId:
+          type: string
+          nullable: true
+        aclId:
+          type: string
+          nullable: true
+        subjectId:
+          type: string
+          nullable: true
+          description: 被授权或尝试读取的账号。 分享终止时可以是创建者，撤销邀请时为目标接收人。
+        reasonCode:
+          type: string
+          nullable: true
+          enum:
+          - NO_GRANT
+          - ACL_EXPIRED
+          - ACL_REVOKED
+          - DOWNLOAD_NOT_GRANTED
+          - NOT_FOUND
+          - ACL_ACTIVE
+          - BASE_ACCESS
+          - REQUEST_PENDING
+          - REQUEST_DECIDED
+          - ALREADY_AUTHORIZED
+          - SHARE_EXPIRED
+          - SHARE_REVOKED
+          - SHARE_UNAVAILABLE
+          - SHARE_EXHAUSTED
+          - SHARE_AUDIENCE_DENIED
+          - SHARE_PASSWORD_INVALID
+          - INVALID_SHARE_TICKET
+          - PREVIEW_UNSUPPORTED
+          - SELF_APPROVAL_FORBIDDEN
+          - ACL_EXPIRY_INVALID
+          - QUOTA_EXCEEDED
+          - INVALID_CREDENTIALS
+          - ACCOUNT_LOCKED
+          - CREATOR_PERMISSION_LOST
+          - SHARE_INVITATION_REVOKED
+          - CLASSIFICATION_DEMO_READY
+          - CLASSIFICATION_DEMO_UNAVAILABLE
+          - CLASSIFICATION_LOCAL_READY
+          - CLASSIFICATION_LOCAL_UNAVAILABLE
+          - KNOWLEDGE_ANSWERED
+          - KNOWLEDGE_NO_EVIDENCE
+          - KNOWLEDGE_SOURCE_CHANGED
+          - KNOWLEDGE_SESSION_ENDED
+          - KNOWLEDGE_SCOPE_DENIED
+          - KNOWLEDGE_UNAVAILABLE
+          - null
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/FilePermission'
+          uniqueItems: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        shareId:
+          type: string
+          nullable: true
+          description: 分享审计的内部稳定编号。仅写 Share.id，不写入 linkToken、完整分享 URL 或访问凭证。
+        classificationStatus:
+          type: string
+          nullable: true
+          enum: [AVAILABLE, UNAVAILABLE, NOT_REQUESTED, null]
+        confirmedSecurityLevel:
+          type: string
+          nullable: true
+          enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, null]
+        classificationRequestId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 成功上传时关联的模拟建议请求编号。
+        knowledgeScope:
+          type: string
+          nullable: true
+        knowledgeSources:
+          type: array
+          description: 只记录成功发布时已复核的来源，未发布答复时为空数组。
+          items:
+            type: object
+            required: [fileId, versionId]
+            properties:
+              fileId:
+                type: string
+                format: uuid
+              versionId:
+                type: string
+                format: uuid
+    Alert:
+      type: object
+      required:
+      - id
+      - type
+      - title
+      - description
+      - risk
+      - status
+      - occurredAt
+      - handledAt
+      - handledBy
+      - resolution
+      properties:
+        id: *id004
+        type:
+          type: string
+          enum:
+          - LOGIN_FAILURES
+          - ACCESS_DENIED
+          - DOWNLOAD_VOLUME
+          - SENSITIVE_SHARE
+          - INTEGRITY_FAILED
+          - PERMISSION_CHANGE
+        title: *id007
+        description:
+          type: string
+        risk:
+          $ref: '#/components/schemas/Risk'
+        status:
+          $ref: '#/components/schemas/AlertStatus'
+        occurredAt:
+          type: string
+          format: date-time
+        handledAt:
+          type: string
+          format: date-time
+          nullable: true
+        handledBy:
+          type: string
+          nullable: true
+        resolution:
+          type: string
+          nullable: true
+    AlertUpdate:
+      type: object
+      required:
+      - status
+      - resolution
+      properties:
+        status:
+          type: string
+          enum:
+          - IN_PROGRESS
+          - RESOLVED
+          - IGNORED
+        resolution: *id019
+    PermissionCatalogEntry:
+      type: object
+      required:
+      - code
+      - name
+      - group
+      properties:
+        code:
+          type: string
+        name: *id007
+        group: *id007
+    FileEntryPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileEntry'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    SharePage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Share'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    AccessRequestPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccessRequest'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    TrashEntryPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrashEntry'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    UserPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    DepartmentPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Department'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    RolePage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    AuditEventPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    AlertPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          format: int64
+          minimum: 0
+    UserSummaryList:
+      type: array
+      items:
+        $ref: '#/components/schemas/UserSummary'
+      maxItems: 20
+    AclStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - EXPIRED
+      - REVOKED
+    AccessPermissions:
+      type: array
+      items:
+        type: string
+        enum:
+        - VIEW
+        - DOWNLOAD
+      minItems: 1
+      maxItems: 2
+      uniqueItems: true
+      description: 查看为 [VIEW]，查看及下载为 [VIEW, DOWNLOAD]，已有查看权时可另申请 [DOWNLOAD]。
+    AccessReasonCode:
+      type: string
+      enum:
+      - NO_GRANT
+      - ACL_EXPIRED
+      - ACL_REVOKED
+      - DOWNLOAD_NOT_GRANTED
+      - NOT_FOUND
+      - ACL_ACTIVE
+      - BASE_ACCESS
+      - REQUEST_PENDING
+      - REQUEST_DECIDED
+      - ALREADY_AUTHORIZED
+      - SHARE_EXPIRED
+      - SHARE_REVOKED
+      - SHARE_UNAVAILABLE
+      - SHARE_EXHAUSTED
+      - SHARE_AUDIENCE_DENIED
+      - SHARE_PASSWORD_INVALID
+      - INVALID_SHARE_TICKET
+      - PREVIEW_UNSUPPORTED
+      - SELF_APPROVAL_FORBIDDEN
+      - ACL_EXPIRY_INVALID
+      - CREATOR_PERMISSION_LOST
+      - SHARE_INVITATION_REVOKED
+    ShareInvitation:
+      type: object
+      required:
+      - inviteeId
+      - revokedAt
+      properties:
+        inviteeId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        revokedAt:
+          type: string
+          format: date-time
+          nullable: true

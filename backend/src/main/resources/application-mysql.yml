@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    # 固定回环及项目专用端口，避免连接本机其他数据库。JDBC 会话使用 UTC 与加密连接。
+    url: jdbc:mysql://127.0.0.1:${MIYU_DB_PORT:13306}/miyu?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: miyu_app
+    password: ${MIYU_DB_APP_PASSWORD}
+  flyway:
+    # 业务账号只能读写项目业务表。迁移账号负责结构、自己的版本记录与表级授权。
+    url: ${spring.datasource.url}
+    user: miyu_migration
+    password: ${MIYU_DB_MIGRATION_PASSWORD}
+    clean-disabled: true
+
+miyu:
+  upload:
+    # MB 采用十进制。使用字节数配置，重启后同时应用到 Servlet 和业务层。
+    max-file-bytes: ${MIYU_MAX_FILE_BYTES:20000000}
+    account-quota-bytes: ${MIYU_ACCOUNT_QUOTA_BYTES:200000000}
+  storage:
+    # 原文件目录独立于数据库、前端和静态资源，文件服务接入时使用存储键定位内容。
+    directory: ${MIYU_FILE_STORAGE_DIRECTORY:backend/.local/files}

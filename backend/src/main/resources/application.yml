@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: miyu-backend
+
+server:
+  # 框架阶段只在本机接收请求。与业务契约约定的端口保持一致，便于后续本机联调。
+  address: 127.0.0.1
+  port: 8080
+
+management:
+  endpoints:
+    access:
+      default: none
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health
+  endpoint:
+    health:
+      # 只读端点提供整体启动状态。隐藏组件和详情，响应中只显示 UP 等状态。
+      access: read-only
+      show-components: never
+      show-details: never
+      # 本机仅需要总状态，关闭框架默认附加的存活和就绪探针组。
+      probes:
+        enabled: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: '!mysql'
+  # 保留独立的框架和前端连通验收入口，只有显式启用 mysql 时才连接数据源并执行迁移。
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration
