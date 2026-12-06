@@ -78,7 +78,21 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 校园公开资料知识库
 
-本机演示还可开放独立的 `hutb-public` 范围。`GET /knowledge-bases` 返回当前身份能读取或管理的范围，`canRead` 与 `manage` 独立。校园问答仍用单轮 `questions` 契约，只走本机摘取。条目引用中的 `fileId` 为校园资料编号。打开 `GET /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}` 时重新核对查看权与当前发布版本，失权、移出或旧版本统一返回 404。
+本机演示还可开放独立的 `hutb-public` 范围。`GET /knowledge-bases` 返回当前身份能读取或管理的范围，`canRead` 与 `manage` 独立。校园问答沿用单轮 `questions` 契约。条目引用中的 `fileId` 为校园资料编号。打开 `GET /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}` 时重新核对查看权与当前发布版本，失权、移出或旧版本统一返回 404。
+
+校园本机检索匹配当前已发布版本的标题、示例问法和事实，支持已收录事项的常见同义表达。显式年份或具体办理细节缺少证据时返回 `INSUFFICIENT_EVIDENCE`，`answer` 与 `citations` 均为空。开启本机句向量时，只对已通过证据筛选的候选辅助排序。
+
+启用校园本机语言模型后，先复核选出的资料版本，模型只接收问题及该份资料的标题和编号事实。成功时 `generation=LOCAL_MODEL`、`mode=EXTRACTIVE`，`answer` 是按模型选择排序的已发布原句。模型超时、不可用或未能选出有效条目时，返回已有依据的摘取内容并标记 `FALLBACK`。应用负责组装引用，并在返回前再次复核成员权限和资料版本。
+
+校园页面每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
+
+| 路径（均为 `POST`） | 行为 |
+| --- | --- |
+| `/knowledge-bases/hutb-public/questions?localOnly=true` | 只查本地。引用可带来源日期 `publishedAt`。已有同步调用省略此参数并接收可选 `web` |
+| `/knowledge-bases/hutb-public/web-results` | 执行或复用公开网页搜索。`FOUND` 返回可立即展示的 `citations`，每条含 `title`、`url`、可用时的 `publishedAt` 和 `snippet`。`answer` 为空字符串 |
+| `/knowledge-bases/hutb-public/web-summary` | 使用服务端已校验链接格式的短期网页缓存。`ANSWERED` 返回摘要和摘要引用的网页。模型失败或无法基于摘要答复时仍返回 `FOUND` 和网页。整理接口不会自动执行新的搜索 |
+
+`SKIPPED` 表示清洗后缺少可搜索文字，`NO_OFFICIAL_SOURCE` 表示没有可展示的公开网页，`UNAVAILABLE` 表示该步骤不可用。这三种状态的答复及引用为空。各步骤都复核成员权限和可能关联的本地版本。对外搜索从用户输入移除链接、凭据、联系信息和内部标识，其他可搜索内容均可进入公开搜索。摘要请求另外使用短网页摘要及临时序号。知识库正文、引用和账号信息留在本机。工作台分开标注知识库来源与联网来源，引用使用新标签页打开。
 
 管理员在 `/knowledge-bases/hutb-public/management` 查看资料状态及合成成员。其下的 `POST /import` 同步已配置的本机清单，`PUT /sources/{documentId}/versions/{versionId}` 接收 `published`，`PUT /members/{accountId}` 接收 `enabled`。普通上传与分享不会进入此范围。请求结构及响应见 [OpenAPI](openapi.yaml)。
 
@@ -120,6 +134,10 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 访问申请、审批与授权状态
 
 授权闭环使用文件申请入口和企业账号身份。上传时可发送可选的 `requestApplicantId`，首版只允许上传者指定一名符合资格的在职企业员工。使用后，通过该成员的身份校验只获得申请资格。所有者凭响应中的文件 ID 生成申请入口，正式页面可以是 `/files/{fileId}`，浏览器原型使用 `#file/{fileId}`。无需为此增加接口。受控文件的读写仍按业务规格判定。该字段只向所有者回显，其他账号读取文件详情时为 `null`。
+
+`GET /access-requests?scope=MINE` 可传 `fileId`（UUID）与 `status`，在当前登录人的申请中筛选并分页。不存在的文件与没有本人记录的文件均返回成功空页；省略 `fileId` 沿用原列表。`scope=REVIEW` 仍需审批权限，该范围不接受 `fileId`（400）。
+
+`GET /file-capabilities` 返回可选只读字段 `approvalDefaultDays`。省略批准截止时间时，服务端从决定时刻起按此天数计算授权截止。现行值为 7 天。兼容旧服务时，页面提示“按服务端默认期限”。
 
 | 场景／责任角色 | 服务端判定和 API 响应 | 页面反馈 | 审计动作及关联 |
 | --- | --- | --- | --- |

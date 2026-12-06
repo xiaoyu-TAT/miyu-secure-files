@@ -34,6 +34,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
 public class FileWorkflow {
 
+    /** 批准时省略截止时间的有效天数，审批能力投影与写入事务共用这项规则。 */
+    public static final int APPROVAL_DEFAULT_DAYS = 7;
+
     private final JdbcClient db;
     private final PrivateFileStorage storage;
     private final Clock clock;
@@ -588,7 +591,7 @@ public class FileWorkflow {
     }
 
     private static Instant calculateExpiry(Instant requested, Instant now) {
-        if (requested == null) return now.plus(Duration.ofDays(7));
+        if (requested == null) return now.plus(Duration.ofDays(APPROVAL_DEFAULT_DAYS));
         Instant expiry = requested.truncatedTo(ChronoUnit.MICROS);
         if (!expiry.isAfter(now) || expiry.isAfter(now.plus(Duration.ofDays(30)))) {
             throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");

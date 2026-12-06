@@ -136,25 +136,74 @@ public class HutbKnowledgeStore {
         return new Detail(current.id(), current.versionId(), current.revision(), current.document());
     }
 
-    KnowledgeWorkflow.Answer answer(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match) {
+    /** 推理前读取同一当前已发布版本，调用方只向模型提供标题和事实。 */
+    Optional<HutbCorpus.Document> generationEvidence(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match) {
         requireRead(subject);
-        if (match == null) return empty(subject, "KNOWLEDGE_NO_EVIDENCE");
+        var selected = match.snapshot();
+        return currentPublished(selected.id(), selected.versionId()).map(Snapshot::document);
+    }
+
+    /** 外部请求前重新检查会话、成员及本地命中的版本，释放锁后才等待联网结果。 */
+    boolean canSearchWeb(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match) {
+        requireRead(subject);
+        if (match == null) return true;
+        var selected = match.snapshot();
+        return currentPublished(selected.id(), selected.versionId()).isPresent();
+    }
+
+    /** 已取得的公开网页和摘要发布前仍复核当前成员与所选本地版本，审计只保留结果码。 */
+    KnowledgeWorkflow.WebAnswer publishWeb(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
+                                           KnowledgeWorkflow.WebAnswer web) {
+        boolean current = canSearchWeb(subject, match);
+        if (!current || web == null) web = new KnowledgeWorkflow.WebAnswer("UNAVAILABLE", "", List.of());
+        String reason = switch (web.status()) {
+            case "FOUND" -> "HUTB_WEB_FOUND";
+            case "ANSWERED" -> "HUTB_WEB_ANSWERED";
+            case "SKIPPED" -> "HUTB_WEB_SKIPPED";
+            case "NO_OFFICIAL_SOURCE" -> "HUTB_WEB_NO_SOURCE";
+            default -> "HUTB_WEB_UNAVAILABLE";
+        };
+        var source = current && match != null ? match.snapshot() : null;
+        access.hutbAudit(subject, "KNOWLEDGE_QUESTION", reason, source == null ? null : source.id(),
+                source == null ? null : source.versionId());
+        return web;
+    }
+
+    KnowledgeWorkflow.Answer answer(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
+                                    CampusKnowledgeModel.Selection selection, KnowledgeWorkflow.WebAnswer web) {
+        requireRead(subject);
+        if (match == null) {
+            String reason = web == null ? "KNOWLEDGE_NO_EVIDENCE" : switch (web.status()) {
+                case "ANSWERED" -> "HUTB_WEB_ANSWERED";
+                case "FOUND" -> "HUTB_WEB_FOUND";
+                default -> "KNOWLEDGE_NO_EVIDENCE";
+            };
+            return empty(subject, reason, web);
+        }
         var selected = match.snapshot();
         var current = currentPublished(selected.id(), selected.versionId());
         // 此处重新锁定发布状态和版本。换版或撤下发生在搜索期间时，答复与引用一并丢弃。
         access.lockSession(subject);
-        if (current.isEmpty()) return empty(subject, "KNOWLEDGE_SOURCE_CHANGED");
+        if (current.isEmpty()) return empty(subject, "KNOWLEDGE_SOURCE_CHANGED", null);
         var verified = current.orElseThrow();
+        var facts = verified.document().facts();
+        String generation = selection == null ? "DISABLED" : selection.state();
+        if (selection != null && !selection.indices().isEmpty()) {
+            // 从复核后的原句选择条目。模型输出和本机回退都使用同一资料版本。
+            facts = selection.indices().stream().map(index -> verified.document().facts().get(index - 1)).toList();
+        }
         access.hutbAudit(subject, "KNOWLEDGE_QUESTION", "KNOWLEDGE_ANSWERED", verified.id(), verified.versionId());
+        var dates = verified.document().sources().stream().map(HutbCorpus.Source::published).distinct().toList();
+        var citation = new KnowledgeWorkflow.Citation(verified.id(), verified.versionId(), verified.document().title(),
+                dates.size() == 1 ? dates.getFirst() : null);
         return new KnowledgeWorkflow.Answer(subject.call().requestId(), "EXTRACTIVE", "ANSWERED", match.method().name(),
-                "DISABLED", verified.document().facts(),
-                List.of(new KnowledgeWorkflow.Citation(verified.id(), verified.versionId(), verified.document().title())));
+                generation, facts, List.of(citation), web);
     }
 
-    private KnowledgeWorkflow.Answer empty(KnowledgeWorkflow.Subject subject, String reason) {
+    private KnowledgeWorkflow.Answer empty(KnowledgeWorkflow.Subject subject, String reason, KnowledgeWorkflow.WebAnswer web) {
         access.hutbAudit(subject, "KNOWLEDGE_QUESTION", reason, null, null);
         return new KnowledgeWorkflow.Answer(subject.call().requestId(), "EXTRACTIVE", "INSUFFICIENT_EVIDENCE",
-                "NONE", "NOT_RUN", List.of(), List.of());
+                "NONE", "NOT_RUN", List.of(), List.of(), web);
     }
 
     private Optional<Snapshot> currentPublished(UUID document, UUID version) {

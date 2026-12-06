@@ -1207,7 +1207,7 @@ paths:
       - 权限与申请
       operationId: listAccessRequests
       summary: 查询本人申请或审批队列
-      description: 访问范围为已登录。scope=REVIEW 需要审批权限。
+      description: 访问范围为已登录。scope=MINE 仅返回本人申请，可按文件和状态组合筛选。没有本人记录时返回成功空页。scope=REVIEW 需要审批权限，该范围传 fileId 返回 400。
       responses:
         '200':
           description: 操作成功
@@ -1235,6 +1235,13 @@ paths:
           - MINE
           - REVIEW
           default: MINE
+      - name: fileId
+        in: query
+        description: 仅用于 scope=MINE 的文件内部编号，省略时查询本人的全部文件申请。
+        required: false
+        schema:
+          type: string
+          format: uuid
       - name: status
         in: query
         required: false
@@ -2108,7 +2115,7 @@ paths:
       tags:
       - 文件与目录
       operationId: getFileCapabilities
-      summary: 读取用户可见的上传及分享限制
+      summary: 读取上传、分享限制及默认审批期限
       description: 访问范围为已登录。
       responses:
         '200':
@@ -2150,6 +2157,12 @@ paths:
                   shareMaxDays:
                     type: integer
                     minimum: 1
+                  approvalDefaultDays:
+                    type: integer
+                    minimum: 1
+                    readOnly: true
+                    example: 7
+                    description: 批准时未指定截止时间，直接授权从决定时刻起生效的天数。旧版响应可省略此字段。
                   allowPublicLinkForPublicFiles:
                     type: boolean
                   classificationDemoAvailable:
@@ -2251,7 +2264,7 @@ paths:
       tags: [团队知识库]
       operationId: askKnowledgeQuestion
       summary: 按现行权限查询指定知识库
-      description: 只接受单轮问题。在可读的登记版本中检索并复核。校园库只作本机摘取。依据不足时答复与引用为空。
+      description: 只接受单轮问题。在可读的登记版本中检索并复核。校园库默认另外用清洗后的问题执行公开网页搜索。明确年份或办理细节缺少本地依据时，本地答复与引用为空，联网结果独立返回。
       parameters:
       - name: scopeId
         in: path
@@ -2259,6 +2272,12 @@ paths:
         schema:
           type: string
           enum: [reimbursement-demo, hutb-public]
+      - name: localOnly
+        in: query
+        description: 仅适用于校园知识库。为 true 时仅返回本地结果。
+        schema:
+          type: boolean
+          default: false
       requestBody:
         required: true
         content:
@@ -2297,6 +2316,55 @@ paths:
                 message: 暂时无法确认知识库依据，请稍后重试
                 requestId: 5ab3e836-9254-432c-9917-6204a2f60a39
                 details: {}
+  /knowledge-bases/hutb-public/web-results:
+    post:
+      tags: [团队知识库]
+      operationId: searchCampusWebPages
+      summary: 搜索公开网页
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampusQuestion'
+      responses:
+        '200':
+          description: 公开网页和来源日期，或本次搜索状态。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampusWebAnswer'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+  /knowledge-bases/hutb-public/web-summary:
+    post:
+      tags: [团队知识库]
+      operationId: summarizeCampusWebPages
+      summary: 整理刚取得的公开网页
+      description: 使用服务端短期搜索缓存。摘要不可用时保留网页结果。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampusQuestion'
+      responses:
+        '200':
+          description: 暂存网页及其摘要，或本次整理状态。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampusWebAnswer'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
   /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}:
     parameters:
     - name: documentId
@@ -4234,6 +4302,9 @@ components:
           format: uuid
         title:
           type: string
+        publishedAt:
+          type: string
+          description: 校园知识库中该条目的单一可用来源日期。
     KnowledgeAnswer:
       type: object
       required: [requestId, mode, status, retrieval, generation, answer, citations]
@@ -4244,7 +4315,7 @@ components:
         mode:
           type: string
           enum: [EXTRACTIVE, GENERATED]
-          description: 答复文本的实际模式。无依据沿用 EXTRACTIVE，界面只显示依据不足。
+          description: 顶层答复文本的实际模式。本地无依据时沿用 EXTRACTIVE。
         status:
           type: string
           enum: [ANSWERED, INSUFFICIENT_EVIDENCE]
@@ -4254,8 +4325,8 @@ components:
           description: 已发布答复所用的本机检索方式。无依据或失权结果统一为 NONE。
         generation:
           type: string
-          enum: [NOT_RUN, DISABLED, FALLBACK, LOOPBACK_STUB, DEEPSEEK]
-          description: 生成适配状态。FALLBACK 表示已使用摘取，例如超过输入或调用预算、配置不可用或服务失败。LOOPBACK_STUB 只表示回环替身。无依据或失权结果统一为 NOT_RUN。
+          enum: [NOT_RUN, DISABLED, FALLBACK, LOCAL_MODEL, LOOPBACK_STUB, DEEPSEEK]
+          description: 答复整理状态。LOCAL_MODEL 表示校园本机模型选择了相关事实原句，mode 仍为 EXTRACTIVE。FALLBACK 表示模型不可用或输出不符合要求时使用摘取。LOOPBACK_STUB 只表示回环替身。无依据或失权结果统一为 NOT_RUN。
         answer:
           type: array
           maxItems: 5
@@ -4267,6 +4338,40 @@ components:
           maxItems: 1
           items:
             $ref: '#/components/schemas/KnowledgeCitation'
+        web:
+          $ref: '#/components/schemas/CampusWebAnswer'
+    CampusQuestion:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 160
+    CampusWebAnswer:
+      type: object
+      description: 校园库公开网页搜索。顶层本地结果与联网结果有各自的状态和引用。
+      required: [status, answer, citations]
+      properties:
+        status:
+          type: string
+          enum: [FOUND, ANSWERED, SKIPPED, NO_OFFICIAL_SOURCE, UNAVAILABLE]
+          description: FOUND 表示网页可用，摘要尚未生成或不可用。SKIPPED 表示清洗后缺少可搜索文字。NO_OFFICIAL_SOURCE 表示没有可展示的公开网页。
+        answer:
+          type: string
+          maxLength: 1200
+        citations:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [title, url]
+            properties:
+              title: {type: string}
+              url: {type: string, format: uri}
+              publishedAt: {type: string, format: date-time}
+              snippet: {type: string, maxLength: 200}
     AuditEvent:
       type: object
       required:

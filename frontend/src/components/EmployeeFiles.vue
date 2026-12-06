@@ -1,315 +1,301 @@
+<script lang="ts">
+/** 只记导航位置。每次登录得到独立的资料对象，退出后的下次登录不会恢复旧会话。 */
+interface WorkspacePosition {
+  search: string
+  mineOnly: boolean
+  filePage: number
+  requestPage: number
+  tab: 'files' | 'requests'
+  scrollY: number
+  focusId: string
+}
+const positions = new WeakMap<Profile, WorkspacePosition>()
+</script>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, fetchClassificationFixture, requestClassification, securityLevelNames } from '../api/workflow'
-import type { AccessRequest, Capabilities, ClassificationFixture, ClassificationSample, ClassificationSuggestion,
-  FileView, Page, SecurityLevel, User } from '../api/workflow'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { api, securityLevelNames } from '../api/workflow'
+import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
+import PaginationControls from './PaginationControls.vue'
+import UploadFilePanel from './UploadFilePanel.vue'
+import { useWorkspaceRead } from './workspaceRead'
+import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
+/** 文件、本人记录与上传各有独立请求。导航缓存不持有文件正文、申请理由或凭据。 */
+const props = defineProps<{ profile: Profile }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
+const sessionExpired = () => emit('sessionExpired')
+const route = useRoute()
 const router = useRouter()
-const files = ref<FileView[]>([])
-const requests = ref<AccessRequest[]>([])
-const people = ref<User[]>([])
-const limits = ref<Capabilities>()
-const search = ref('')
+const position: WorkspacePosition = positions.get(props.profile) ?? {
+  search: '', mineOnly: false, filePage: 1, requestPage: 1, tab: 'files', scrollY: 0, focusId: '',
+}
+positions.set(props.profile, position)
+const tab = ref(position.tab)
+const search = ref(position.search)
 const lookup = ref('')
-const personSearch = ref('')
-const selected = ref<File>()
-const securityLevel = ref<SecurityLevel | ''>('')
-const confirmed = ref(false)
-const sample = ref<ClassificationSample | ''>('')
-const fixtureChoice = ref<ClassificationFixture | ''>('')
-const loadedFixture = ref<ClassificationFixture>()
-const fileInput = ref<HTMLInputElement>()
-const suggestion = ref<ClassificationSuggestion>()
-const suggestionError = ref('')
-const suggesting = ref(false)
-let pendingSuggestion: AbortController | undefined
-let expiryTimer: number | undefined
-let adoptedSuggestionId: string | undefined
-const applicant = ref('')
-const message = ref('')
-const busy = ref(false)
-const accept = computed(() => limits.value?.allowedExtensions.map((ext) => `.${ext}`).join(','))
-const mockSuggestionsEnabled = computed(() => limits.value?.classificationDemoAvailable && !limits.value.localClassificationEnabled)
+const lookupError = ref('')
+const uploadOpen = ref(false)
+const uploadTrigger = ref<HTMLButtonElement>()
+const uploadTitle = ref<HTMLElement>()
+const size = 20
+const { data: files, busy: filesBusy, error: filesError, read: readFiles } = useWorkspaceRead<Page<FileView>>(sessionExpired)
+const { data: requests, busy: requestsBusy, error: requestsError, read: readRequests } = useWorkspaceRead<Page<AccessRequest>>(sessionExpired)
+const { data: record, busy: recordBusy, error: recordError, read: readRecord, clear: clearRecord } = useWorkspaceRead<AccessRequest>(sessionExpired)
+const requestId = computed(() => tab.value === 'requests' && typeof route.query.request === 'string' ? route.query.request : '')
+let active = true
+let restoreOnReturn = true
+let uploadScroll = 0
+const recoveryName = ref('')
+const checkedName = ref('')
 
-async function run(action: () => Promise<void>) {
-  busy.value = true
-  message.value = ''
-  try { await action() }
-  catch (error) {
-    if (error instanceof ApiError && error.status === 401) emit('sessionExpired')
-    else message.value = errorMessage(error)
-  } finally { busy.value = false }
+/** 权限或记录数量可能已改变；若末页消失，重新读取服务端给出的最后有效页。 */
+async function loadPage<T>(path: string, page: number, signal: AbortSignal) {
+  const fetchPage = (n: number) => api<Page<T>>(path + '&size=' + size + '&page=' + n, { signal })
+  const result = await fetchPage(page)
+  const last = Math.max(1, Math.ceil(result.total / size))
+  return result.page > last ? fetchPage(last) : result
 }
 
-function findFiles() {
-  return run(async () => { files.value = (await api<Page<FileView>>(`/files?q=${encodeURIComponent(search.value)}`)).items })
+async function findFiles(page = position.filePage) {
+  position.filePage = page
+  const term = position.search
+  const result = await readFiles(signal => loadPage<FileView>('/files?scope=' + (position.mineOnly ? 'MINE' : 'ALL') + '&q=' + encodeURIComponent(term), page, signal))
+  if (result) {
+    position.filePage = result.page
+    if (recoveryName.value && recoveryName.value === term) checkedName.value = term
+    if (tab.value === 'files') await restorePosition()
+  }
 }
 
-function findPeople() {
-  return run(async () => {
-    people.value = await api<User[]>(`/directory/users?q=${encodeURIComponent(personSearch.value)}`)
-    if (!people.value.some((user) => user.id === applicant.value)) applicant.value = ''
+async function findRequests(page = position.requestPage) {
+  position.requestPage = page
+  const result = await readRequests(signal => loadPage<AccessRequest>('/access-requests?scope=MINE', page, signal))
+  if (result) {
+    position.requestPage = result.page
+    if (record.value) {
+      const current = record.value
+      requests.value = { ...result, items: result.items.map(row => row.id === current.id ? current : row) }
+    }
+    if (tab.value === 'requests') await restorePosition()
+  }
+}
+
+async function findRecord() {
+  const id = requestId.value
+  if (!id) return clearRecord()
+  const current = await readRecord(async signal => {
+    const result = await api<AccessRequest>('/access-requests/' + encodeURIComponent(id), { signal })
+    // 有审批权限的员工也可能收到他人记录的深链接。在本人区域内只显示当前人的这笔申请。
+    if (result.applicant.id !== props.profile.id || result.id !== id) throw new Error('这笔申请不可用。')
+    return result
+  })
+  // 历史列表与展开的批复使用同一笔最新结果，避免刷新后在一屏显示相互矛盾的结论。
+  if (current && requests.value) {
+    requests.value = { ...requests.value, items: requests.value.items.map(row => row.id === current.id ? current : row) }
+  }
+  if (active && tab.value === 'requests' && requests.value) await restorePosition()
+}
+
+function searchFiles() {
+  position.search = search.value.trim()
+  void findFiles(1)
+}
+
+function clearSearch() {
+  position.mineOnly = false
+  search.value = ''
+  searchFiles()
+}
+
+function showTab(next: 'files' | 'requests', request?: string) {
+  restoreOnReturn = false
+  uploadOpen.value = false
+  tab.value = next
+  position.tab = next
+  return router.replace({ name: 'employee', query: next === 'files' ? {} : { tab: next, request } })
+}
+
+watch(() => route.query.tab, next => {
+  if (route.name !== 'employee') return
+  if (next === 'requests' || next === 'files') position.tab = tab.value = next
+}, { immediate: true })
+watch(requestId, () => { if (route.name === 'employee') void findRecord() }, { immediate: true })
+
+async function openProgress(id: string) {
+  await showTab('requests', id)
+  await nextTick()
+  document.getElementById('request-progress')?.focus()
+}
+
+function rememberLink(event: MouseEvent) {
+  const target = event.currentTarget
+  if (target instanceof HTMLElement) position.focusId = target.id
+  position.scrollY = window.scrollY
+}
+
+async function restorePosition() {
+  if (!restoreOnReturn || (position.focusId.startsWith('record-file-') && recordBusy.value)) return
+  restoreOnReturn = false
+  await nextTick()
+  if (!active) return
+  if (position.focusId) document.getElementById(position.focusId)?.focus({ preventScroll: true })
+  window.scrollTo(0, position.focusId ? position.scrollY : 0)
+  position.focusId = ''
+}
+
+function openUpload() {
+  restoreOnReturn = false
+  uploadScroll = window.scrollY
+  uploadOpen.value = true
+  void nextTick(() => uploadTitle.value?.focus())
+}
+
+function closeUpload() {
+  uploadOpen.value = false
+  void nextTick(() => {
+    uploadTrigger.value?.focus({ preventScroll: true })
+    window.scrollTo(0, uploadScroll)
   })
 }
 
-onMounted(() => run(async () => {
-  const [filePage, requestPage, policy, members] = await Promise.all([
-    api<Page<FileView>>('/files'), api<Page<AccessRequest>>('/access-requests'),
-    api<Capabilities>('/file-capabilities'), api<User[]>('/directory/users'),
-  ])
-  files.value = filePage.items
-  requests.value = requestPage.items
-  limits.value = policy
-  people.value = members
-}))
-
-function onFileChange(event: Event) {
-  loadedFixture.value = undefined
-  resetFileSelection((event.target as HTMLInputElement).files?.[0])
-}
-
-function resetFileSelection(file: File | undefined) {
-  clearSuggestion()
-  sample.value = ''
-  securityLevel.value = ''
-  confirmed.value = false
-  selected.value = file
-}
-
-function loadFixture() {
-  const fixture = fixtureChoice.value
-  if (!fixture || busy.value) return
-  return run(async () => {
-    const result = await fetchClassificationFixture(fixture)
-    // File 对象严格由项目返回的合成 TXT 创建。普通文件选择不读取文本，也不能触发真实推理。
-    const file = new File([result.text], result.name.replace(/\.txt$/, `-${crypto.randomUUID().slice(0, 8)}.txt`),
-      { type: 'text/plain' })
-    if (fileInput.value) fileInput.value.value = ''
-    resetFileSelection(file)
-    loadedFixture.value = fixture
-  })
-}
-
-function cancelSuggestion() {
-  const request = pendingSuggestion
-  pendingSuggestion = undefined
-  request?.abort()
-  suggesting.value = false
-}
-function clearSuggestion() {
-  cancelSuggestion()
-  window.clearTimeout(expiryTimer)
-  expiryTimer = undefined
-  suggestion.value = undefined
-  suggestionError.value = ''
-  if (adoptedSuggestionId) {
-    securityLevel.value = ''
-    confirmed.value = false
-    adoptedSuggestionId = undefined
-  }
-}
-onBeforeUnmount(clearSuggestion)
-
-function expireSuggestion() {
-  clearSuggestion()
-  suggestionError.value = '本机模型建议已过期，请重新分析或手动选择文件密级。'
-}
-
-function handleLevelChange() {
-  // 一旦人工重新选择，过期操作只清理建议，不抹掉这次手动选择。
-  adoptedSuggestionId = undefined
-  confirmed.value = false
-}
-
-async function suggest() {
-  const fixture = loadedFixture.value
-  if (!selected.value || busy.value ||
-      (fixture ? !limits.value?.localClassificationEnabled : !sample.value || !mockSuggestionsEnabled.value)) return
-  const selection = fixture ? { fixtureId: fixture } : { sample: sample.value as ClassificationSample }
-  clearSuggestion()
-  const controller = new AbortController()
-  pendingSuggestion = controller
-  suggesting.value = true
-  const timeout = window.setTimeout(() => controller.abort(), fixture ? 10000 : 5000)
-  try {
-    const result = await requestClassification(selection, controller.signal)
-    const deadline = result.expiresAt ? Date.parse(result.expiresAt) : 0
-    if (result.source !== (fixture ? 'LOCAL_MODEL' : 'LOCAL_MOCK') || !result.requestId ||
-        (result.status === 'AVAILABLE' && (!result.suggestedSecurityLevel ||
-          !Object.hasOwn(securityLevelNames, result.suggestedSecurityLevel))) ||
-        (result.status !== 'AVAILABLE' && result.status !== 'UNAVAILABLE') ||
-        (fixture && (!result.modelVersion || !Number.isFinite(deadline) || deadline <= Date.now()))) {
-      throw new Error('分级建议响应无效')
-    }
-    // 改选文件、场景或开始上传都会使旧请求作废。结果只更新建议卡片。
-    if (pendingSuggestion === controller) {
-      suggestion.value = result
-      if (deadline) expiryTimer = window.setTimeout(expireSuggestion, Math.max(0, deadline - Date.now()))
-    }
-  } catch (error) {
-    if (pendingSuggestion !== controller) return
-    if (error instanceof ApiError && error.status === 401) emit('sessionExpired')
-    else suggestionError.value = '暂时无法给出建议，请手动选择文件密级。'
-  } finally {
-    window.clearTimeout(timeout)
-    if (pendingSuggestion === controller) {
-      pendingSuggestion = undefined
-      suggesting.value = false
-    }
-  }
-}
-
-function adoptSuggestion() {
-  if (suggestion.value?.expiresAt && Date.parse(suggestion.value.expiresAt) <= Date.now()) {
-    expireSuggestion()
-    return
-  }
-  const suggested = suggestion.value?.suggestedSecurityLevel
-  if (suggested && !busy.value) {
-    // 采用仅填充选择框，和手动修改一样需要再确认。
-    securityLevel.value = suggested
-    confirmed.value = false
-    adoptedSuggestionId = suggestion.value?.requestId
-  }
-}
-
-function upload() {
-  const fileToUpload = selected.value
-  if (suggestion.value?.expiresAt && Date.parse(suggestion.value.expiresAt) <= Date.now()) expireSuggestion()
-  if (!fileToUpload || !securityLevel.value || !confirmed.value) return
-  cancelSuggestion()
-  const data = new FormData()
-  data.set('file', fileToUpload)
-  data.set('securityLevel', securityLevel.value)
-  if (applicant.value) data.set('requestApplicantId', applicant.value)
-  if (suggestion.value) data.set('classificationRequestId', suggestion.value.requestId)
-  return run(async () => {
-    // 真正的上传仍走原有接口，服务端重新核对当前身份、实际文件和最终密级。
-    try {
-      const file = await api<FileView>('/files', { method: 'POST', body: data })
-      selected.value = undefined
-      clearSuggestion()
-      await router.push({ name: 'file', params: { fileId: file.id } })
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'CLASSIFICATION_REFERENCE_INVALID') {
-        clearSuggestion()
-        confirmed.value = false
-      }
-      throw error
-    }
-  })
+function checkUpload(name: string) {
+  showTab('files')
+  search.value = name
+  position.mineOnly = true
+  recoveryName.value = name
+  checkedName.value = ''
+  searchFiles()
+  void nextTick(() => document.getElementById('files-title')?.focus())
 }
 
 function openFile() {
   const id = lookup.value.trim().match(/(?:^|\/files\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i)?.[1]
-  if (id) void router.push({ name: 'file', params: { fileId: id } })
-  else message.value = '请填写文件编号或密屿文件入口。'
+  if (id) {
+    position.scrollY = window.scrollY
+    position.focusId = 'file-lookup'
+    void router.push({ name: 'file', params: { fileId: id } })
+  } else lookupError.value = '请填写文件编号或密屿文件入口。'
 }
+
+onMounted(() => { void findFiles(); void findRequests() })
+onBeforeUnmount(() => { active = false })
 </script>
 
 <template>
   <header class="page-intro"><h1>文件工作台</h1></header>
-  <p v-if="message" class="notice" role="alert">{{ message }}</p>
-  <div class="workflow-columns">
-    <section class="panel workflow-panel" aria-labelledby="files-title">
-      <h2 id="files-title">我的文件与授权</h2>
-      <form class="inline-form" @submit.prevent="findFiles">
-        <label>搜索文件<input v-model="search" type="search" maxlength="180" /></label>
-        <button class="secondary-button" :disabled="busy">搜索</button>
-      </form>
-      <ul v-if="files.length" class="workflow-list">
-        <li v-for="file in files" :key="file.id">
-          <RouterLink :to="{ name: 'file', params: { fileId: file.id } }">{{ file.name }}</RouterLink>
-          <small>{{ file.owner.name }}</small>
-          <RouterLink v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'"
-            :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }">分享此文件</RouterLink>
-        </li>
-      </ul>
-      <p v-else>{{ busy ? '正在读取文件…' : '没有可查看的文件。' }}</p>
-      <form class="inline-form" @submit.prevent="openFile">
-        <label>文件入口<input v-model="lookup" placeholder="文件编号或链接" required /></label>
+  <nav class="workspace-tasks" aria-label="文件工作台任务">
+    <button class="secondary-button" :aria-pressed="!uploadOpen && tab === 'files'" @click="showTab('files')">可访问的文件</button>
+    <button class="secondary-button" :aria-pressed="!uploadOpen && tab === 'requests'" @click="showTab('requests')">我的申请</button>
+    <button ref="uploadTrigger" class="primary-button" aria-controls="upload-panel" :aria-expanded="uploadOpen"
+      @click="uploadOpen ? closeUpload() : openUpload()">上传文件</button>
+  </nav>
+
+  <section v-show="uploadOpen" id="upload-panel" class="panel workflow-panel" aria-labelledby="upload-title">
+    <div class="panel-heading">
+      <h2 id="upload-title" ref="uploadTitle" tabindex="-1">上传文件</h2>
+      <button class="secondary-button" @click="closeUpload">关闭上传</button>
+    </div>
+    <UploadFilePanel :checked-name="checkedName" @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" />
+  </section>
+
+  <section v-show="!uploadOpen && tab === 'files'" class="panel workflow-panel" aria-labelledby="files-title">
+    <h2 id="files-title" tabindex="-1">可访问的文件</h2>
+    <form class="inline-form" @submit.prevent="searchFiles">
+      <label>搜索文件<input v-model="search" type="search" maxlength="180" /></label>
+      <button class="secondary-button">搜索</button>
+    </form>
+    <p v-if="position.mineOnly" class="workflow-actions">仅查我上传的文件 <button class="secondary-button" @click="clearSearch">查看全部可访问文件</button></p>
+    <details :open="position.focusId === 'file-lookup' || undefined">
+      <summary>通过编号或链接打开文件</summary>
+      <form class="inline-form lookup-form" @submit.prevent="openFile">
+        <label>文件入口<input id="file-lookup" v-model="lookup" placeholder="文件编号或链接" required /></label>
         <button class="secondary-button">打开文件</button>
       </form>
-    </section>
+      <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
+    </details>
+    <p v-if="filesBusy" role="status">正在读取文件…</p>
+    <div v-else-if="filesError">
+      <p class="notice" role="alert">无法读取文件列表。{{ filesError }}</p>
+      <button class="secondary-button" @click="findFiles()">重试文件列表</button>
+    </div>
+    <template v-else-if="files">
+      <ul v-if="files.items.length" class="workflow-list">
+        <li v-for="file in files.items" :key="file.id">
+          <RouterLink :id="'open-' + file.id" :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">{{ file.name }}</RouterLink>
+          <small>{{ file.owner.name }} · {{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }}</small>
+          <RouterLink v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'" :id="'share-' + file.id"
+            :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">分享此文件</RouterLink>
+        </li>
+      </ul>
+      <div v-else-if="position.search">
+        <p>没有匹配的文件。</p><button class="secondary-button" @click="clearSearch">清除搜索</button>
+      </div>
+      <p v-else>暂无可访问的文件。</p>
+      <PaginationControls :page="files.page" :size="files.size" :total="files.total" :busy="filesBusy" @change="findFiles" />
+    </template>
+  </section>
 
-    <section class="panel workflow-panel" aria-labelledby="upload-title">
-      <h2 id="upload-title">上传文件</h2>
-      <p v-if="limits" class="muted">{{ limits.allowedExtensions.map((type) => type.toUpperCase()).join('、') }} · 每件 {{ limits.maxUploadBytes.toLocaleString() }} 字节 · 账号配额 {{ limits.quotaBytes.toLocaleString() }} 字节</p>
-      <p v-if="limits?.attachmentOnlyExtensions.length" class="muted">{{ limits.attachmentOnlyExtensions.map((type) => type.toUpperCase()).join('、') }}仅在获准后作为附件下载。</p>
-      <form class="inline-form" @submit.prevent="findPeople">
-        <label>搜索申请人<input v-model="personSearch" placeholder="姓名或邮箱" /></label>
-        <button class="secondary-button" :disabled="busy">查找成员</button>
-      </form>
-      <form @submit.prevent="upload">
-        <label>选择文件<input ref="fileInput" type="file" :accept="accept" :disabled="busy"
-          :required="!loadedFixture" @change="onFileChange" /></label>
-        <fieldset v-if="limits?.localClassificationEnabled">
-          <legend>本机模型（仅合成 TXT）</legend>
-          <label>合成 TXT 样例
-            <select v-model="fixtureChoice" :disabled="busy">
-              <option value="">选择内置样例</option>
-              <option value="PUBLIC_NOTICE">合成展馆公告</option>
-              <option value="INTERNAL_GUIDE">合成员工工作指引</option>
-              <option value="CONFIDENTIAL_RECORD">合成客户业务记录</option>
-              <option value="RESTRICTED_POLICY">合成安全保管说明</option>
-            </select>
-          </label>
-          <button type="button" class="secondary-button" :disabled="busy || !fixtureChoice" @click="loadFixture">载入合成 TXT</button>
-          <template v-if="loadedFixture && selected">
-            <p>已载入 {{ selected.name }}</p>
-            <button type="button" class="secondary-button" :disabled="busy || suggesting" @click="suggest">用本机模型分析</button>
-          </template>
-        </fieldset>
-        <fieldset v-if="selected && mockSuggestionsEnabled">
-          <legend>文件分级建议（本地模拟）</legend>
-          <p class="muted">模拟结果仅由所选合成场景决定。请选择与演示合成文件相符的场景。</p>
-          <label>演示场景
-            <select v-model="sample" :disabled="busy" @change="clearSuggestion">
-              <option value="">选择合成场景</option>
-              <option value="PUBLIC_NOTICE">公开公告</option>
-              <option value="INTERNAL_GUIDE">内部指南</option>
-              <option value="CONFIDENTIAL_RECORD">机密业务记录</option>
-              <option value="RESTRICTED_POLICY">高度机密材料</option>
-              <option value="UNAVAILABLE">建议暂不可用</option>
-            </select>
-          </label>
-          <button type="button" class="secondary-button" :disabled="busy || suggesting || !sample"
-            @click="suggest">获取分级建议</button>
-        </fieldset>
-        <p v-if="suggesting" role="status">{{ loadedFixture ? '正在用本机模型分析合成 TXT' : '正在获取本地模拟建议' }}，可继续手动分级。</p>
-        <p v-else-if="suggestionError || suggestion?.status === 'UNAVAILABLE'" role="status">
-          {{ suggestionError || suggestion?.reason }}
-        </p>
-        <div v-else-if="suggestion?.suggestedSecurityLevel" class="workflow-actions">
-          <p role="status">建议密级 {{ securityLevelNames[suggestion.suggestedSecurityLevel] }}。{{ suggestion.reason }}
-            <small v-if="suggestion.source === 'LOCAL_MODEL'">模型 {{ suggestion.modelVersion }}</small>
-          </p>
-          <button type="button" class="secondary-button" :disabled="busy" @click="adoptSuggestion">采用建议</button>
-        </div>
-        <label>文件密级
-          <select v-model="securityLevel" :disabled="busy" required @change="handleLevelChange">
-            <option value="" disabled>请选择文件密级</option>
-            <option v-for="(name, level) in securityLevelNames" :key="level" :value="level">{{ name }}</option>
-          </select>
-        </label>
-        <label class="share-check">
-          <input v-model="confirmed" type="checkbox" :disabled="busy || !securityLevel" required />我已确认最终密级
-        </label>
-        <label>指定申请人<select v-model="applicant"><option value="">暂不指定</option><option v-for="user in people" :key="user.id" :value="user.id">{{ user.name }}</option></select></label>
-        <button class="primary-button" :disabled="busy || !limits || !selected || !securityLevel || !confirmed">上传</button>
-      </form>
-    </section>
-  </div>
-  <section class="panel workflow-panel" aria-labelledby="mine-title">
+  <section v-show="!uploadOpen && tab === 'requests'" class="panel workflow-panel" aria-labelledby="mine-title">
     <h2 id="mine-title">我的申请</h2>
-    <ul v-if="requests.length" class="workflow-list">
-      <li v-for="request in requests" :key="request.id">
-        <RouterLink :to="{ name: 'file', params: { fileId: request.fileId } }">{{ request.fileName ?? '文件申请' }}</RouterLink>
-        <small>{{ request.permissions.join(' / ') }} · {{ request.status }} <span v-if="request.grantStatus">· {{ request.grantStatus }}</span></small>
-      </li>
-    </ul>
-    <p v-else>暂无申请。</p>
+    <section v-if="requestId" class="record-detail" aria-label="申请进度">
+      <div class="panel-heading">
+        <h3 id="request-progress" tabindex="-1">申请进度</h3>
+        <button class="secondary-button" :disabled="recordBusy" @click="findRecord">刷新进度</button>
+      </div>
+      <p v-if="recordBusy" role="status">正在读取申请进度…</p>
+      <p v-else-if="recordError" class="notice" role="alert">{{ recordError }}</p>
+      <template v-else-if="record">
+        <strong>{{ record.fileName ?? '文件申请' }}</strong>
+        <dl>
+          <dt>申请状态</dt><dd>{{ requestStateText(record.status) }}</dd>
+          <dt>申请权限</dt><dd>{{ permissionText(record.permissions) }}</dd>
+          <dt>申请理由</dt><dd>{{ record.reason }}</dd>
+          <template v-if="record.createdAt"><dt>提交时间</dt><dd>{{ displayTime(record.createdAt) }}</dd></template>
+          <template v-if="record.decisionReason"><dt>{{ record.status === 'REJECTED' ? '驳回理由' : '批复说明' }}</dt><dd>{{ record.decisionReason }}</dd></template>
+          <template v-if="record.decidedAt"><dt>决定时间</dt><dd>{{ displayTime(record.decidedAt) }}</dd></template>
+          <template v-if="record.grantStatus"><dt>此项授权</dt><dd>{{ grantStateText(record.grantStatus) }}</dd></template>
+          <template v-if="record.expiresAt"><dt>授权截止</dt><dd>{{ displayTime(record.expiresAt) }}</dd></template>
+        </dl>
+        <RouterLink :id="'record-file-' + record.id" :to="{ name: 'file', params: { fileId: record.fileId } }" @click="rememberLink">{{
+          record.status === 'REJECTED' || ['REVOKED', 'EXPIRED'].includes(record.grantStatus ?? '') ? '前往文件查看能否重新申请' : '前往文件'
+        }}</RouterLink>
+      </template>
+    </section>
+    <p v-if="requestsBusy" role="status">正在读取申请…</p>
+    <div v-else-if="requestsError">
+      <p class="notice" role="alert">无法读取申请列表。{{ requestsError }}</p>
+      <button class="secondary-button" @click="findRequests()">重试申请列表</button>
+    </div>
+    <template v-else-if="requests">
+      <ul v-if="requests.items.length" class="workflow-list">
+        <li v-for="item in requests.items" :key="item.id">
+          <div><strong>{{ item.fileName ?? '文件申请' }}</strong>
+            <small class="request-summary">{{ permissionText(item.permissions) }} · {{ requestStateText(item.status) }}<template v-if="item.grantStatus"> · 此项授权{{ grantStateText(item.grantStatus) }}</template></small>
+          </div>
+          <button class="secondary-button" @click="openProgress(item.id)">查看进度</button>
+        </li>
+      </ul>
+      <p v-else>暂无申请。</p>
+      <PaginationControls :page="requests.page" :size="requests.size" :total="requests.total" :busy="requestsBusy" @change="findRequests" />
+    </template>
   </section>
 </template>
+
+<style scoped>
+.workspace-tasks, .panel-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workspace-tasks .primary-button { margin-inline-start: auto; }
+.workspace-tasks [aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.panel-heading { justify-content: space-between; }
+summary { cursor: pointer; color: var(--mint); }
+.lookup-form { margin-block-start: 10px; }
+.record-detail { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.record-detail h3 { margin: 0; font-size: 16px; }
+.record-detail dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 6px 14px; margin: 0; }
+.record-detail dt { color: var(--muted); }
+.record-detail dd { margin: 0; }
+.record-detail a { color: var(--mint); text-decoration: underline; }
+.request-summary { display: block; }
+.workflow-list li > div { overflow-wrap: anywhere; }
+</style>

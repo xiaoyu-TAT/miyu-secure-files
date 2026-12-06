@@ -58,6 +58,29 @@ bash -c 'source backend/local/defense/environment.sh && python3.12 backend/local
 
 实测结果见 [语义检索与回环生成验收](security-acceptance.md#语义检索与回环生成验收)及[单次联调预算验收](security-acceptance.md#单次联调预算验收)。
 
+## 校园知识库的 DeepSeek 联网补充
+
+开启校园知识库后，每次提问都自动联网。DeepSeek 密钥默认读取项目外的 `~/.config/miyu/DEEPSEEK_API_KEY`。已有外部文件可用 `MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE` 指定路径。独立 Search API 按成功请求计费，摘要按模型用量计费。[DeepSeek 计费说明](https://api-docs.deepseek.com/guides/search/index.html#billing)
+
+```sh
+MIYU_KNOWLEDGE_SEMANTIC=true ./start.sh defense
+```
+
+校园页面并行执行本地检索和公开网页搜索。DeepSeek 接收去除链接、凭据、联系信息及内部编号的搜索词。搜索覆盖一般主题及其他公开站点，网页标题、站点、可用日期、短摘要和链接先显示。DeepSeek 随后根据公开摘要及临时数字引用整理联网答复。摘要超时或缺少证据时保留网页。相同搜索词的并发请求合并，搜索结果和摘要缓存两分钟。每步复核成员及关联资料权限，知识库正文与引用留在本机。工作台分别标注知识库和联网来源，点击引用在新标签页查看。[DeepSeek Search API](https://api-docs.deepseek.com/api/search/)
+
+「计算机学院」和「计院」会补充学校和机构的规范名称。程序自带教学机构、党政管理和教辅机构快照，可用 `python3 backend/local/knowledge/sync-campus-organizations.py` 更新本机索引，重启后生效。完整的校外问题保留自身的搜索语义。[学校教学机构目录](https://www.hutb.edu.cn/jgsz/jxyb)
+
+## 校园知识库的本机 AI 整理
+
+Apple Silicon Mac 可以使用项目本地的 llama.cpp 和 Qwen2.5-1.5B-Instruct。安装脚本下载固定版本的公开运行时和权重，校验 SHA-256 后放到 Git 忽略的 `backend/.local/campus-ai/`，约需 1.2 GB。模型在禁网进程内运行，接收单轮问题，以及一份已复核资料的标题和编号事实。
+
+```sh
+bash backend/local/knowledge/prepare-campus-ai.sh
+MIYU_HUTB_AI=true MIYU_KNOWLEDGE_SEMANTIC=true ./start.sh defense
+```
+
+用获准的上传员工打开「湖南工商大学知识库」，输入「栖贤路 27 号是哪个校区」。使用模型时页面显示「本机 AI 整理」，可打开原资料引用。模型只选取和排序已发布的事实原句。模型不可用时显示摘取回退。成员和来源版本在模型调用前后均复核，超出资料范围的问题照常提示资料不足。`MIYU_HUTB_AI_DIRECTORY` 可指定其他已准备好的本机运行目录。
+
 ## 真实 DeepSeek 最小联调
 
 经 项目负责人 单次授权，已在本机隔离答辩实例验证真实生成。仅提交固定合成问句「垫付费用后要准备什么凭证？」和内置材料清单的三条短条目。MySQL 继续保存现有业务数据。结果见 [真实 DeepSeek 单次联调](security-acceptance.md#真实-deepseek-单次联调)。

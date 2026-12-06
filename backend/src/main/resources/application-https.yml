@@ -28,6 +28,10 @@ miyu:
   knowledge:
     hutb-enabled: ${MIYU_HUTB_KNOWLEDGE:false}
     hutb-root: ${MIYU_HUTB_CORPUS_ROOT:${user.home}/Desktop/hutb}
+    hutb-ai: ${MIYU_HUTB_AI:false}
+    hutb-ai-directory: ${MIYU_HUTB_AI_DIRECTORY:backend/.local/campus-ai}
+    hutb-deepseek-key-file: ${MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE:${user.home}/.config/miyu/DEEPSEEK_API_KEY}
+    hutb-faculty-index: ${MIYU_HUTB_FACULTY_INDEX:backend/.local/hutb-faculty/official.tsv}
     semantic: ${MIYU_KNOWLEDGE_SEMANTIC:false}
     embedding-directory: ${MIYU_EMBEDDING_DIRECTORY:backend/.local/knowledge}
     generator: ${MIYU_KNOWLEDGE_GENERATOR:OFF}

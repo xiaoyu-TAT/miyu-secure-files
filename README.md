@@ -1,104 +1,73 @@
 # 密屿 · 企业安全文件管理系统
 
-毕业设计《基于 Spring Boot 的企业安全文件管理系统的设计与实现》。专业为网络空间安全。
+密屿帮助企业员工在受控范围内共享文件。员工可以上传文件、申请查看或下载权限，也可以把文件分享给指定同事。审批人决定授予哪些权限、授予多久，审计员可以从一次下载或拒绝事件追溯到对应文件、申请和授权记录。
 
-| 内容 | 入口 |
+## 业务流程
+
+1. **上传与分级。** 所有者选择文件并确认密级，可以指定一名员工通过文件入口申请权限。服务端校验文件格式、单件大小和账号配额，将正文加密保存到私有目录。
+2. **申请与审批。** 指定员工填写用途，申请查看或查看及下载。已有查看权的员工也可单独申请下载。审批人逐笔批准或填写驳回理由，由其他审批人处理其本人的申请。申请人可在“我的申请”查看进度、批复和授权截止时间。
+3. **访问与撤权。** 预览和下载各自校验当前权限。批准时未指定期限的授权默认有效 7 天。某项授权到期或被撤销后，服务端根据剩余有效授权重新判断能否交付正文。
+4. **审计追溯。** 审计员可按文件名、业务编号、日期和处理结果查找事件，再沿文件、申请或分享编号查看关联记录。
+
+## 文件与协作功能
+
+| 功能 | 可用操作 |
 | --- | --- |
-| 系统业务规则、学校方向二对照、Figma 待对齐项 | [密屿业务规格](docs/business-analysis.md) |
-| 项目开发约定、阶段验收与当前进度 | [AGENTS.md](AGENTS.md) · [开发流程](docs/development-workflow.md) |
-| Spring Boot 后端入口和构建配置 | [后端入口](backend/src/main/java/com/miyu/backend/MiyuApplication.java) · [Maven 配置](backend/pom.xml) |
-| Vue 前端入口与角色路由 | [前端入口](frontend/src/main.ts) · [角色路由](frontend/src/router.ts) |
-| 可交互浏览器原型 | [当前原型](prototype/index.html) |
-| 接口操作、字段和状态约定 | [接口文档](docs/api-contract.md) · [OpenAPI](docs/openapi.yaml) |
-| 合成数据用例、记录方法和安全测评模板 | [本地验收](docs/security-acceptance.md) |
-| 答辩版独立启动、角色演示、复验与清理 | [答辩演示](docs/defense-demo.md) |
-| 第一版工作区快照 | [v0.1.0 的文档与原型](versions/v0.1.0/README.md) |
-| Figma 源设计 | 密屿设计稿（私人链接不随源码提供） |
+| 文件工作台 | 搜索和分页浏览当前账号可访问的文件。PDF 支持逐页预览，TXT、PNG、JPEG 支持在线查看。DOCX、XLSX、PPTX 和 ZIP 可在获得下载权限后获取原件。 |
+| 指定收件人分享 | 选择企业内收件人、允许的动作和截止时间，可加口令和领取次数限制。创建者手动交付链接，收件人登录后领取。创建者可撤销一人的邀请或整条分享。文件直接授权单独管理。 |
+| 文件密级建议 | 支持手动分级，也可用内置合成样例体验分级建议。采用建议后仍需上传者确认最终密级。 |
+| 团队知识库 | 启用后，员工可就团队资料提问。检索按当前查看权筛选资料，答复附来源引用。可用资料不足时会提示更换关键词。 |
 
-## 在 Mac 上启动后端
+## 技术栈与架构
 
-安装 JDK 21 和 Maven 后，从项目根目录执行 [一键启动脚本](start.sh)。脚本选择 JDK 21，运行 Maven 测试和打包，成功后在当前终端启动后端。首次构建可能需要下载依赖。
+| 层次 | 实现 |
+| --- | --- |
+| Web 工作台 | Vue 3、TypeScript、Vue Router 和 Vite。HTTPS 工作台通过同源 `/api/v1` 访问业务接口。 |
+| 业务服务 | Java 21、Spring Boot 4、Spring MVC 和 Spring JDBC。服务端校验登录会话、角色、文件授权与分享条件，Actuator 提供健康检查。 |
+| 数据与存储 | MySQL 8.4 LTS / InnoDB 保存文件元数据、审批、授权和审计记录。Flyway 管理数据库迁移。文件正文使用 AES-GCM 加密，并在读取时校验完整性。 |
+| 构建与验证 | Maven 构建后端，npm 构建前端，Docker Compose 启动本地数据库。接口测试和 Playwright / Firefox 流程覆盖成功、拒绝、到期和撤权场景。 |
 
-```sh
-./start.sh
-```
+[后端入口](backend/src/main/java/com/miyu/backend/MiyuApplication.java) · [前端入口](frontend/src/main.ts) · [数据库迁移](backend/src/main/resources/db/migration/) · [接口契约](docs/api-contract.md) · [OpenAPI](docs/openapi.yaml)
 
-在另一个终端检查启动结果。服务默认只监听 `127.0.0.1:8080`，健康端点返回 HTTP `200` 和 `{"status":"UP"}`。在启动终端按 `Ctrl+C` 停止服务。
+## 本机 HTTPS 工作台
 
-```sh
-curl --fail --include http://127.0.0.1:8080/actuator/health
-```
-
-本机 HTTP 模式用于健康检查。业务 API 和正式工作台通过下方的 HTTPS 模式运行。
-
-## 本机 HTTPS 业务验收
-
-在项目根目录运行 `./start.sh https`。脚本准备独立 MySQL、项目 CA、合成账号和本地存储密钥，构建前端及后端，最后只在 `127.0.0.1:8443` 提供同源页面与 API。
+macOS 启动环境需要 JDK 21、Maven、Node.js 20.19+（20.x）或 22.12+、npm、OpenSSL，以及已运行的 Docker Desktop 和 Docker Compose。从仓库根目录启动工作台。
 
 ```sh
 ./start.sh https
 ```
 
-后端启动后，从另一终端执行本机验收命令。
+脚本启动 MySQL，准备本地证书和测试账号，构建前后端并监听回环地址。默认单个文件上限为 20 MB，账号配额为 200 MB，可通过 `MIYU_MAX_FILE_BYTES` 和 `MIYU_ACCOUNT_QUOTA_BYTES` 按字节调整。服务就绪后，另开终端检查健康状态并打开独立的 Firefox 验证窗口。
 
 ```sh
-curl --cacert backend/.local/https/ca.pem https://localhost:8443/actuator/health
-python3 backend/local/https/verify.py
-python3 backend/local/https/verify-share.py
-python3 backend/local/https/verify-classification.py
-./frontend/local/check-browser.sh
+curl --fail --cacert backend/.local/https/ca.pem https://localhost:8443/actuator/health
+./frontend/local/check-browser.sh --manual
 ```
 
-四个合成邮箱为 `owner@miyu.example`、`applicant@miyu.example`、`admin@miyu.example`、`auditor@miyu.example`。对应的随机密码保存在 `backend/.local/https/demo.env`。启动程序把口令哈希入库。请保留 `runtime.env`，其中的正文加密密钥用于读取已有文件。如需手动操作，运行 `./frontend/local/check-browser.sh --manual`，用仅导入项目 CA 的隔离 Firefox 打开 [密屿 HTTPS 工作台](https://localhost:8443/)。[浏览器验收复现命令](docs/security-acceptance.md#复现浏览器验收)
+工作台地址为 [https://localhost:8443/](https://localhost:8443/)。本地测试账号分别为 `owner@miyu.example`、`applicant@miyu.example`、`admin@miyu.example` 和 `auditor@miyu.example`，对应上传、申请、审批和审计。随机密码保存在本机生成的 `backend/.local/https/demo.env`。`backend/.local/` 存放运行凭据、证书和私有文件。保留其中的运行密钥才能继续读取已有文件。
 
-分享可从文件列表或详情发起。选择企业内具名收件人、动作和截止时间后，复制创建时一次显示的链接。收件人打开链接并登录，再领取访问权限。创建者在「我的分享」中可撤销单人邀请或整条分享。[指定收件人本机验收](docs/security-acceptance.md#指定企业收件人分享验收)
+如需体验团队资料问答，在启动前设置 `MIYU_KNOWLEDGE_DEMO=true`。接口与浏览器的复验步骤见[本地验收记录](docs/security-acceptance.md)。
 
-默认 HTTPS 模式保留固定场景模拟。若本机已装 Xcode，可以启用真实本机模型：
+## 开发与测试
+
+### 在 Mac 上启动后端
+
+`./start.sh` 运行后端测试、打包并在 `127.0.0.1:8080` 提供 HTTP 健康端点 `/actuator/health`。带登录的业务工作台使用上面的 HTTPS 启动方式。
+
+### 在 Mac 上启动前端
+
+先启动 HTTP 后端，再运行以下命令。Vite 开发服务在 `127.0.0.1:5173` 提供未登录的角色页面预览和后端连通检查。
 
 ```sh
-MIYU_LOCAL_CLASSIFIER=true ./start.sh https
+npm --prefix frontend ci
+npm --prefix frontend run dev
 ```
 
-首次启动使用现有 Create ML 和项目合成语料训练 `miyu-zh-v1`，产物位于 `backend/.local/classification/miyu-zh-v1/`。工作台中载入内置合成 TXT 后，点击「用本机模型分析」。普通文件继续手动定级。两种方式都要确认最终密级再上传。停止服务后可以删除这一版本目录，下一次启用时会重新训练。[本机模型与验收](docs/security-acceptance.md#上传分级本机模型验收)
+使用 `npm --prefix frontend run build` 执行类型检查并构建前端资源。
 
-## 在 Mac 上启用合成知识库
+### 在 Mac 上启动 MySQL 模式
 
-```sh
-MIYU_KNOWLEDGE_DEMO=true ./start.sh https
-```
-
-用合成上传员工或申请员工登录，在「团队知识库」提问「报销需要哪些材料？」。示例只登记两份合成制度 TXT 的首版。能进入知识库仍需按每份文件当前的查看权取证。默认使用词法检索与短条目摘取。重启保留此前的权限与撤销记录。
-
-启用本机简体中文语义检索时，可用现有的一键启动脚本运行隔离答辩实例。需要已有的 Mac Xcode SDK 和 Apple Natural Language 简体中文句向量。准备失败会回到词法检索。
-
-```sh
-MIYU_KNOWLEDGE_SEMANTIC=true ./start.sh defense
-```
-
-用合成上传员工提问「垫付费用后要准备什么凭证？」。句向量模型正常时，此问显示「本机语义检索 · 摘取式答复」。生成默认关闭。DeepSeek 已对获准的固定合成案例完成一次真实联调。复验命令和配置见 [本机语义检索与生成适配](docs/local-knowledge-retrieval.md)。
-
-答辩入口也支持独立的「湖南工商大学知识库」。语料默认来自桌面 `hutb`，`MIYU_HUTB_CORPUS_ROOT` 可覆盖目录，`MIYU_HUTB_KNOWLEDGE=false` 可关闭此范围。校园问答仅在本机检索和摘取。参见 [桌面语料及交接](../hutb/README.md)。
-
-| 后端配置 | 默认值 | 生效方式 |
-| --- | --- | --- |
-| `MIYU_MAX_FILE_BYTES` | `20000000` 字节（20 MB） | 设为整数字节数并重启。表单传输另预留 65,536 字节用于字段和边界 |
-| `MIYU_ACCOUNT_QUOTA_BYTES` | `200000000` 字节（200 MB） | 设为整数字节数并重启。计入回收站和历史版本的保留正文长度 |
-
-例如 `MIYU_MAX_FILE_BYTES=4096 MIYU_ACCOUNT_QUOTA_BYTES=7000 ./start.sh https` 可用小文件检查限制行为。前端从服务器读取这些值。PDF、TXT、PNG、JPEG 支持预览，PDF 逐页转换为 PNG。DOCX、XLSX、PPTX 和常规 ZIP 支持加密上传及获准后附件下载。容器检查用于识别格式，范围见验收说明。[后续文件类型待办](docs/business-analysis.md#72-后续文件类型待办)
-
-## 在 Mac 上启动 MySQL 模式
-
-需要运行中的本机 Docker Desktop 和 Compose。从项目根目录执行以下命令。脚本在 `backend/.local/mysql.env` 生成项目专用本机凭据，并在 `127.0.0.1:13306` 启动隔离的 MySQL 8.4 实例。数据库存放在项目的 `miyu-local_mysql-data` 数据卷。
-
-```sh
-./start.sh mysql
-```
-
-启动时 Flyway 用迁移账号应用版本化 SQL，Spring JDBC 用应用账号访问项目表。文件私有目录为 `backend/.local/files/`，位于公开静态目录之外。准备阶段也可以直接用 `./start.sh` 以默认模式单独验证健康端点。
-
-DataGrip 可在密屿的 `127.0.0.1:13306/miyu` 数据源查看表和字段的中文备注。如果数据库资源管理器仍显示旧的表结构，右键这个数据源选择「诊断 → 强制刷新」。需要在名称旁常驻显示时，在资源管理器的眼睛图标下启用「节点详细信息 → 注释」。[DataGrip 数据库资源管理器](https://www.jetbrains.com/help/datagrip/database-explorer.html)
-
-数据库运行时可以在另一个终端执行验收。测试使用合成夹具并清理测试记录与临时文件。
+`./start.sh mysql` 启动本地 MySQL 容器并应用迁移。数据库运行后，在另一个终端加载本地连接配置，可以显式执行数据库集成测试。
 
 ```sh
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
@@ -109,47 +78,8 @@ unset MIYU_DB_ROOT_PASSWORD
 MIYU_TEST_MYSQL=true mvn -B -ntp -f backend/pom.xml test
 ```
 
-后端按 `Ctrl+C` 停止。停止隔离数据库并保留数据卷可执行：
+在启动终端按 `Ctrl+C` 停止应用。需要同时停止本地数据库并保留数据卷时，使用以下命令。
 
 ```sh
-docker compose --env-file backend/.local/mysql.env -f backend/local/mysql/compose.yaml stop
+docker compose --project-name miyu-local --env-file backend/.local/mysql.env -f backend/local/mysql/compose.yaml stop
 ```
-
-## 在 Mac 上启动前端
-
-先用 `./start.sh` 启动后端，在另一个终端从项目根目录执行以下命令。Vite 所需 Node.js 版本见 [前端配置](frontend/package.json)。
-
-```sh
-npm --prefix frontend ci
-npm --prefix frontend run dev
-```
-
-打开 [本机工作台](http://127.0.0.1:5173/)，可切换员工、审批、审计三个页面预览。页面上的「后端连通检查」通过同源代理请求 Spring Boot 的 `/actuator/health`，后端可用后可点「重新检查」。页面预览始终处于未登录状态。
-
-```sh
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-npm --prefix frontend run preview
-```
-
-构建预览地址为 [127.0.0.1:4173](http://127.0.0.1:4173/)。开发和预览服务均绑定本机回环，在相应终端按 `Ctrl+C` 停止。
-
-## 打开原型
-
-可直接打开 `prototype/index.html`。为使演示申请入口、剪贴板和本地记录使用一致的浏览器来源，推荐通过本地 HTTP 打开。
-
-```sh
-python3 -m http.server 8943 --bind 127.0.0.1 --directory prototype
-```
-
-访问 [http://127.0.0.1:8943/](http://127.0.0.1:8943/)。默认进入演示管理员的管理员工作台，点击侧栏底部账号可切换陈默、林悦、演示管理员和周宁。登录页演示密码为 `demo`。文件上传只登记模拟元数据，下载生成合成文本副本。
-
-## 演示授权闭环
-
-1. 陈默上传演示文件，指定林悦可申请。打开新文件详情，从「查看申请入口」复制地址。
-2. 切换为林悦，在「权限管理 → 打开申请入口」粘贴地址。申请「查看及下载」，待审时再次点击申请可看到已有记录。
-3. 演示管理员在「权限管理」审批。再切回林悦，在「我的申请」打开获批文件并下载。
-4. 陈默从文件详情的「文件授权」撤销。林悦重新打开入口，看到撤销后的拒绝，历史审批仍显示已批准。也可以再次申请并由演示管理员选择 30 秒授权，验证到期后的拒绝。
-5. 周宁从「审计日志」查看任一相关事件详情，点「查看该文件的事件」联查并导出。
-
-原型使用浏览器内数据演示。真实登录、授权、文件传输与审计证据见 [本机 HTTPS 验收](docs/security-acceptance.md#首条-https-业务闭环验证)。

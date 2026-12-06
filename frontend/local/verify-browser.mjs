@@ -5,8 +5,9 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { verifyWorkspaceBoundaries } from './verify-workspace-boundaries.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const origin = process.env.MIYU_HTTPS_ORIGIN ?? 'https://localhost:8443'
@@ -20,12 +21,15 @@ const require = createRequire(resolve(dependencyDir, 'package.json'))
 const { firefox } = require('playwright')
 const manual = process.argv.includes('--manual')
 if (manual) {
-  // 人工打开工作台时，继续使用同一类独立 NSS 配置和正常证书验证。
-  const browser = await firefox.launchPersistentContext(profile, { headless: false })
-  const closed = once(browser, 'close')
-  const tab = browser.pages()[0] ?? await browser.newPage()
-  await tab.goto(`${origin}/`)
-  await closed
+  // 人工验收沿用导入项目 CA 的独立配置。直接启动 Firefox，让下载面板按原名保存附件。
+  // 自动化上下文会把下载截获为临时文件，因此只在下面的自动字节比对用例中使用。
+  const browser = spawn(firefox.executablePath(), ['-no-remote', '-profile', profile, origin], { stdio: 'inherit' })
+  const [code] = await once(browser, 'exit')
+  process.exit(code ?? 1)
+}
+if (process.argv.includes('--boundaries')) {
+  const browser = await firefox.launchPersistentContext(profile, { headless: true })
+  try { await verifyWorkspaceBoundaries(browser, origin) } finally { await browser.close() }
   process.exit(0)
 }
 const environment = await readFile(resolve(httpsDirectory, 'demo.env'), 'utf8')
@@ -60,6 +64,19 @@ async function openShareLink(fragment) {
   await page.reload()
 }
 
+/** 工作台先显示文件列表；分类样例位于上传面板的折叠区。 */
+async function navigateToUpload(samples = false) {
+  await page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await page.getByRole('button', { name: '上传文件', exact: true }).click()
+  if (samples) await page.locator('summary').filter({ hasText: '合成样例与分级建议' }).click()
+}
+
+async function verifyPending() {
+  const progress = page.getByRole('region', { name: '申请进度' })
+  await progress.getByRole('status').filter({ hasText: '待审批' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '提交申请' }).count(), 0)
+}
+
 async function confirmUpload(level) {
   if (level) await page.getByLabel(/^文件密级/).selectOption(level)
   await page.getByRole('checkbox', { name: '我已确认最终密级' }).check()
@@ -72,6 +89,7 @@ try {
   await page.getByLabel('企业邮箱').or(signedIn).first().waitFor()
   if (await signedIn.isVisible()) await logout()
   await login('OWNER')
+  await navigateToUpload()
   await page.getByText('DOCX、XLSX、PPTX、ZIP仅在获准后作为附件下载。', { exact: true }).waitFor()
   const pdfName = `browser-${randomUUID().slice(0, 8)}.pdf`
   const pdf = execFileSync('python3', ['-c',
@@ -85,11 +103,11 @@ try {
   await page.getByText('第 1 / 2 页', { exact: true }).waitFor()
   await page.getByRole('button', { name: '下一页' }).click()
   await page.getByText('第 2 / 2 页', { exact: true }).waitFor()
-  await page.getByRole('link', { name: '文件工作台' }).click()
+  await navigateToUpload()
   // 浏览器以通用 MIME 上传，页面仍应根据服务端检测结果展示 Office 的附件行为。
   await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name: syntheticName, mimeType: 'application/octet-stream', buffer: attachment })
   await confirmUpload('INTERNAL')
-  await page.getByLabel('指定申请人').selectOption({ label: '申请员工' })
+  await page.getByRole('combobox', { name: /^指定申请人/ }).selectOption({ label: '申请员工' })
   await page.getByRole('button', { name: '上传', exact: true }).click()
   await page.getByRole('heading', { name: syntheticName, exact: true }).waitFor()
   const fileUrl = await page.getByLabel('申请入口链接').inputValue()
@@ -103,14 +121,36 @@ try {
   await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
   await page.getByLabel('申请理由').fill('合成浏览器验收')
   await page.getByRole('button', { name: '提交申请' }).click()
-  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  await verifyPending()
   await logout()
 
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
   const row = page.getByRole('listitem').filter({ hasText: syntheticName })
-  await row.getByRole('button', { name: '批准', exact: true }).click()
-  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await row.getByRole('button', { name: '驳回', exact: true }).click()
+  await row.getByLabel('驳回理由').fill('请补充合成文件的使用期限')
+  await row.getByRole('button', { name: '确认驳回' }).click()
+  await page.getByRole('status').filter({ hasText: '已驳回' }).waitFor()
+  await logout()
+  await login('APPLICANT')
+  await page.getByRole('link', { name: '文件工作台' }).click()
+  await page.getByRole('button', { name: '我的申请', exact: true }).click()
+  const rejected = page.getByRole('listitem').filter({ hasText: syntheticName }).filter({ hasText: '已驳回' })
+  await rejected.getByRole('button', { name: /进度/ }).click()
+  await page.getByText('请补充合成文件的使用期限', { exact: true }).waitFor()
+  await page.goto(fileUrl)
+  await page.getByLabel('申请理由').fill('合成文件用于本周核对')
+  await page.getByRole('button', { name: '提交申请' }).click()
+  await verifyPending()
+  await page.reload()
+  await verifyPending()
+  await page.getByRole('link', { name: '查看我的申请' }).click()
+  await page.getByRole('region', { name: '申请进度' }).getByText('合成文件用于本周核对', { exact: true }).waitFor()
+  await logout()
+  await login('ADMIN')
+  await page.getByRole('link', { name: '审批工作台' }).click()
+  await row.getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
 
   await login('APPLICANT')
@@ -121,14 +161,14 @@ try {
   await page.getByRole('heading', { name: '申请下载权限' }).waitFor()
   await page.getByLabel('申请理由').fill('合成浏览器下载升级')
   await page.getByRole('button', { name: '提交申请' }).click()
-  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  await verifyPending()
   assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
   await logout()
 
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
-  await page.getByRole('listitem').filter({ hasText: syntheticName }).getByRole('button', { name: '批准', exact: true }).click()
-  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await page.getByRole('listitem').filter({ hasText: syntheticName }).getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
 
   await login('APPLICANT')
@@ -142,8 +182,9 @@ try {
 
   await login('OWNER')
   await page.goto(fileUrl)
-  await page.getByRole('listitem').filter({ hasText: /· VIEW · ACTIVE/ }).getByRole('button', { name: '撤销授权' }).click()
-  await page.getByText('授权已撤销。', { exact: true }).waitFor()
+  await page.getByRole('listitem').filter({ hasText: /· 查看 · 有效/ }).getByRole('button', { name: '撤销授权' }).click()
+  await page.getByRole('button', { name: '确认撤销授权' }).click()
+  await page.getByRole('status').filter({ hasText: '已撤销申请员工的这项授权' }).waitFor()
   await logout()
 
   await login('APPLICANT')
@@ -151,6 +192,13 @@ try {
   await page.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
   await page.getByRole('heading', { name: '申请文件权限' }).waitFor()
+  await page.getByRole('link', { name: '文件工作台' }).click()
+  await page.getByRole('button', { name: '我的申请', exact: true }).click()
+  const withdrawn = page.getByRole('listitem').filter({hasText: syntheticName}).filter({hasText: '此项授权已撤销'})
+  await withdrawn.getByRole('button', { name: '查看进度' }).click()
+  const history = page.getByRole('region', { name: '申请进度' })
+  await history.getByText('已批准', { exact: true }).waitFor()
+  await history.getByText('已撤销', { exact: true }).waitFor()
   await logout()
 
   await login('AUDITOR')
@@ -167,16 +215,47 @@ try {
   await fileNumber.waitFor()
   await trace.getByText('文件编号', { exact: true }).waitFor()
   await trace.locator('summary').click()
+  await page.getByLabel('检索审计记录').fill(syntheticName)
+  const outcome = page.getByRole('combobox', { name: /^处理结果/ })
+  await outcome.selectOption('DENIED')
+  await page.getByRole('button', { name: '检索', exact: true }).click()
+  const deniedTrace = page.getByRole('row').filter({hasText: '授权已撤销'}).first().locator('details')
+  await deniedTrace.locator('summary').click()
+  await deniedTrace.getByRole('button', { name: '查看此文件的事件' }).click()
+  await page.getByText('正在查看此文件的事件').waitFor()
+  for (const action of ['提交权限申请', '批准权限申请', '下载文件', '撤销文件授权']) {
+    await page.getByRole('row').filter({ hasText: action }).first().waitFor()
+  }
+  await page.getByRole('button', { name: '返回原查询' }).click()
+  await deniedTrace.getByText(fileUrl.split('/').at(-1), { exact: true }).waitFor()
+  assert.equal(await outcome.inputValue(), 'DENIED')
+  assert.equal(await page.getByLabel('检索审计记录').inputValue(), syntheticName)
+  await deniedTrace.locator('summary').click()
   if (process.env.MIYU_BROWSER_SCREENSHOT) await page.screenshot({ path: process.env.MIYU_BROWSER_SCREENSHOT, fullPage: true })
   await capture('file-audit')
   await logout()
   console.log('受信 Firefox 已通过 PDF 翻页和 DOCX 上传、仅查看状态、下载审批、附件字节比对、撤权拒绝及审计关联。')
 
+  // 服务端自然到期，保留打开的预览并尝试下载，页面应清正文和旧动作，只反馈一次。
+  await login('APPLICANT')
+  const expiring = JSON.parse(execFileSync('python3', ['frontend/local/prepare-browser-expiry.py'], { cwd: root, encoding: 'utf8' }))
+  await page.goto(`${origin}/files/${expiring.file}`)
+  await page.getByRole('button', { name: '查看正文' }).click()
+  await page.getByText('synthetic-expiry-preview', { exact: true }).waitFor()
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, Date.parse(expiring.expires) - Date.now() + 150)))
+  await page.getByRole('button', { name: '下载文件' }).click()
+  await page.getByRole('heading', { name: '申请文件权限' }).waitFor()
+  assert.equal(await page.getByRole('alert').filter({hasText:'授权已到期'}).count(), 1)
+  assert.equal(await page.locator('.preview-text, .preview-image').count(), 0)
+  assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
+  await logout()
+  console.log('真实短期授权自然到期后，旧预览和下载入口已清除，页面仅显示一次到期原因。')
+
   await login('OWNER')
   await page.goto(pdfUrl)
   const create = page.getByRole('region', { name: '创建指定收件人分享' })
   await create.getByRole('checkbox', { name: '申请员工' }).check()
-  await create.getByLabel('最多兑换次数').fill('2')
+  await create.getByLabel('最多领取次数').fill('2')
   await create.getByRole('button', { name: '创建分享', exact: true }).click()
   await page.getByText('指定收件人分享已创建。', { exact: true }).waitFor()
   const shared = new URL(await page.getByLabel('一次性显示的分享链接').inputValue())
@@ -201,7 +280,8 @@ try {
   await page.getByRole('link', { name: '我的分享', exact: true }).click()
   await page.getByRole('listitem').filter({ hasText: pdfName }).getByRole('button', { name: '管理分享' }).click()
   await page.getByRole('button', { name: '撤销此人邀请' }).click()
-  await page.getByText('该收件人的邀请已撤销。', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '确认撤销邀请' }).click()
+  await page.getByText(/已撤销.*的邀请/).waitFor()
   await logout()
   await openShareLink(shared.hash)
   await login('APPLICANT')
@@ -210,8 +290,7 @@ try {
   console.log('受信 Firefox 已通过指定收件人分享创建、登录后接收、非受邀拒绝、仅预览翻页和撤邀请拒绝。')
 
   await login('OWNER')
-  const navigateToUpload = () => page.getByRole('link', { name: '文件工作台', exact: true }).click()
-  await navigateToUpload()
+  await navigateToUpload(true)
   // 服务器能力随工作台的首批请求返回。等待其渲染后再选择本机或固定模拟验收。
   await page.getByText('DOCX、XLSX、PPTX、ZIP仅在获准后作为附件下载。', { exact: true }).waitFor()
   const modelControls = page.getByRole('group', { name: '本机模型（仅合成 TXT）' })
@@ -258,6 +337,7 @@ async function verifyKnowledgeIfEnabled() {
     { exact: true }).waitFor()
   if (expectedGeneration) {
     const label = expectedGeneration === 'stub' ? '生成适配验收（本机替身）' : '已回退为摘取式答复'
+    await page.locator('summary').filter({ hasText: '答复方式' }).click()
     await page.getByText('本机语义检索 · ' + label, { exact: true }).waitFor()
     console.log('受信 Firefox 已核对语义召回与模式标记，' + label + '。')
   }
@@ -285,13 +365,13 @@ async function verifyKnowledgeIfEnabled() {
   await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
   await page.getByLabel('申请理由').fill('合成知识库浏览器验收')
   await page.getByRole('button', { name: '提交申请' }).click()
-  await page.getByText('申请已提交，等待审批。', { exact: true }).waitFor()
+  await verifyPending()
   await logout()
 
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
-  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: '批准', exact: true }).click()
-  await page.getByText('申请已批准。', { exact: true }).waitFor()
+  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
   await login('APPLICANT')
   await knowledge.click()
@@ -302,9 +382,10 @@ async function verifyKnowledgeIfEnabled() {
 
   await login('OWNER')
   await page.goto(oldCitation)
-  await page.getByRole('listitem').filter({ hasText: /申请员工 · VIEW · ACTIVE/ })
+  await page.getByRole('listitem').filter({ hasText: /申请员工 · 查看 · 有效/ })
     .getByRole('button', { name: '撤销授权' }).click()
-  await page.getByText('授权已撤销。', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '确认撤销授权' }).click()
+  await page.getByRole('status').filter({ hasText: '已撤销申请员工的这项授权' }).waitFor()
   await logout()
   await login('APPLICANT')
   await knowledge.click()
@@ -364,7 +445,7 @@ async function verifyLocalModel() {
   await upload.click()
   await page.getByRole('heading', { name: publicName, exact: true }).waitFor()
 
-  await page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await navigateToUpload(true)
   await load('CONFIDENTIAL_RECORD')
   await analyze.click()
   await page.getByText(/建议密级 机密/).waitFor()
@@ -379,7 +460,7 @@ async function verifyLocalModel() {
   await upload.click()
   await page.getByRole('heading', { name: manualName, exact: true }).waitFor()
 
-  await page.getByRole('link', { name: '文件工作台', exact: true }).click()
+  await navigateToUpload(true)
   await page.clock.install()
   await load('RESTRICTED_POLICY')
   await analyze.click()
@@ -394,7 +475,6 @@ async function verifyLocalModel() {
 }
 
 async function verifyMockClassification() {
-  const navigateToUpload = () => page.getByRole('link', { name: '文件工作台', exact: true }).click()
   const pick = async (suffix) => {
     const name = `browser-classification-${randomUUID().slice(0, 8)}-${suffix}.txt`
     await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('合成验收正文') })
@@ -419,9 +499,9 @@ async function verifyMockClassification() {
   await confirmUpload()
   await uploadButton.click()
   await page.getByRole('heading', { name: adoptedName, exact: true }).waitFor()
-  await page.getByLabel('文件信息').getByText(/· CONFIDENTIAL ·/).waitFor()
+  await page.getByLabel('文件信息').getByText(/· 机密 ·/).waitFor()
 
-  await navigateToUpload()
+  await navigateToUpload(true)
   await pick('discard')
   await chooseSample('CONFIDENTIAL_RECORD')
   let releaseResponse
@@ -460,9 +540,9 @@ async function verifyMockClassification() {
   await confirmUpload('INTERNAL')
   await uploadButton.click()
   await page.getByRole('heading', { name: fallbackName, exact: true }).waitFor()
-  await page.getByLabel('文件信息').getByText(/· INTERNAL ·/).waitFor()
+  await page.getByLabel('文件信息').getByText(/· 内部 ·/).waitFor()
 
-  await navigateToUpload()
+  await navigateToUpload(true)
   const overrideName = await pick('override')
   await chooseSample('PUBLIC_NOTICE')
   await requestSuggestion()
@@ -471,6 +551,6 @@ async function verifyMockClassification() {
   await confirmUpload('RESTRICTED')
   await uploadButton.click()
   await page.getByRole('heading', { name: overrideName, exact: true }).waitFor()
-  await page.getByLabel('文件信息').getByText(/· RESTRICTED ·/).waitFor()
+  await page.getByLabel('文件信息').getByText(/· 高度机密 ·/).waitFor()
   assert.equal(await page.getByRole('heading', { name: '创建指定收件人分享' }).count(), 0)
 }

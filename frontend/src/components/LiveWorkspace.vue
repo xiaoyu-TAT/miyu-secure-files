@@ -159,7 +159,7 @@ function focusContent() {
     <main id="main-content" class="workspace-main" tabindex="-1">
       <div class="workspace-content live-content">
         <p v-if="message" class="notice" role="alert">{{ message }}</p>
-        <FileDetails v-if="fileId" :key="fileId" :id="fileId" @session-expired="sessionExpired" />
+        <FileDetails v-if="fileId" :key="profile.id + fileId" :id="fileId" :account-id="profile.id" @session-expired="sessionExpired" />
         <ShareInbox v-else-if="route.name === 'shared-file'" :key="shareLink" :link-token="shareLink" @session-expired="sessionExpired" />
         <ShareManager v-else-if="route.name === 'shares'" @session-expired="sessionExpired" />
         <HutbKnowledgeSource v-else-if="route.name === 'hutb-source'" :key="profile.id + sourceVersion"
@@ -172,7 +172,7 @@ function focusContent() {
         </template>
         <ReviewRequests v-else-if="route.path === '/admin'" :account-id="profile.id" @session-expired="sessionExpired" />
         <AuditLog v-else-if="route.path === '/auditor'" @session-expired="sessionExpired" />
-        <EmployeeFiles v-else @session-expired="sessionExpired" />
+        <EmployeeFiles v-else :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
       </div>
     </main>
   </div>

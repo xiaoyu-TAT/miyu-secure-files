@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { api, ApiError, createShare, errorMessage } from '../api/workflow'
 import type { Capabilities, FileView, SharePermission, User } from '../api/workflow'
 
+// 本组件只负责当前文件的具名邀请及一次交付。管理页只读内部业务记录。
 const props = defineProps<{ file: FileView }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const limits = ref<Capabilities>()
@@ -18,6 +19,8 @@ const accessCount = ref<number | ''>('')
 const password = ref('')
 const watermark = ref(true)
 const url = ref('')
+const linkField = ref<HTMLInputElement>()
+const recipients = ref('')
 const error = ref('')
 const status = ref('')
 const busy = ref(false)
@@ -27,6 +30,7 @@ function dateInput(date: Date) {
 }
 
 async function run(task: () => Promise<void>) {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try { await task() }
@@ -58,12 +62,14 @@ function create() {
       return
     }
     // 只在当前视图保存一次性显示的链接。后续管理从服务端读取业务编号和邀请状态。
+    const recipientNames = selected.value.map(member => member.name).join('、')
     const result = await createShare({ fileId: props.file.id, audience: 'INVITED',
       inviteeIds: selected.value.map((member) => member.id), permission: permission.value,
       expiresAt: deadline.toISOString(), watermark: watermark.value,
       ...(accessCount.value !== '' ? { maxAccessCount: accessCount.value } : {}),
       ...(password.value ? { password: password.value } : {}) })
     url.value = result.url
+    recipients.value = recipientNames
     password.value = ''
     status.value = '指定收件人分享已创建。'
   })
@@ -71,7 +77,12 @@ function create() {
 
 async function copyLink() {
   try { await navigator.clipboard.writeText(url.value); status.value = '分享链接已复制。' }
-  catch { status.value = '请在链接栏中选中并复制。' }
+  catch {
+    // 系统拒绝剪贴板访问时，选中完整链接，保留系统复制菜单和键盘操作。
+    linkField.value?.focus()
+    linkField.value?.select()
+    status.value = '请手动复制已选中的链接。'
+  }
 }
 </script>
 
@@ -80,7 +91,7 @@ async function copyLink() {
     <h2 id="share-create-title">创建指定收件人分享</h2>
     <RouterLink :to="{ name: 'shares' }">管理我的分享</RouterLink>
     <p v-if="!file.previewAvailable && !canDownload">此文件需要下载权限才能发起分享。</p>
-    <template v-else>
+    <template v-else-if="!url">
       <form class="inline-form" @submit.prevent="run(searchMembers)">
         <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名或企业邮箱" /></label>
         <button class="secondary-button" :disabled="busy">搜索成员</button>
@@ -102,7 +113,8 @@ async function copyLink() {
           </select>
         </label>
         <label>分享截止时间<input v-model="expiry" type="datetime-local" :max="maximumExpiry" required /></label>
-        <label>最多兑换次数<input v-model.number="accessCount" type="number" min="1" max="10000" placeholder="不限次数" /></label>
+        <label>最多领取次数<input v-model.number="accessCount" type="number" min="1" max="10000" placeholder="不限次数" /></label>
+        <small v-if="accessCount !== ''" class="muted">所有收件人共用次数，成功领取一次计一次。预览和下载不另计。</small>
         <label>分享口令（可选）<input v-model="password" type="password" autocomplete="new-password" minlength="6" maxlength="64" /></label>
         <label v-if="file.previewAvailable" class="share-check"><input v-model="watermark" type="checkbox" />在预览中添加访问者水印</label>
         <button class="primary-button" :disabled="busy || !limits || !selected.length">创建分享</button>
@@ -110,9 +122,16 @@ async function copyLink() {
     </template>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="status" class="success-notice" role="status">{{ status }}</p>
-    <div v-if="url">
-      <label>一次性显示的分享链接<input :value="url" readonly /></label>
+    <div v-if="url" class="share-delivery">
+      <p>请自行将链接发给{{ recipients }}。离开此页后无法再查看链接。</p>
+      <label>一次性显示的分享链接<input ref="linkField" :value="url" readonly /></label>
       <button type="button" class="secondary-button" @click="copyLink">复制分享链接</button>
+      <button type="button" class="secondary-button" @click="url = ''; status = ''">创建另一条分享</button>
     </div>
   </section>
 </template>
+
+<style scoped>
+.share-delivery { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.share-delivery button { justify-self: start; }
+</style>

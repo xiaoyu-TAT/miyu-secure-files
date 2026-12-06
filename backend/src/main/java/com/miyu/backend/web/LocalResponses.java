@@ -89,7 +89,7 @@ class LocalResponses {
                 case "EXPIRED" -> "分享已到期";
                 case "REVOKED" -> "CREATOR_PERMISSION_LOST".equals(details.get("reasonCode"))
                         ? "创建者已失去分享所需权限" : "分享已撤销";
-                case "EXHAUSTED" -> "分享访问次数已用尽";
+                case "EXHAUSTED" -> "分享领取次数已用尽";
                 default -> message;
             };
         }

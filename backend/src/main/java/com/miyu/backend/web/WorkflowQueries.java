@@ -137,12 +137,16 @@ class WorkflowQueries {
                 .query(WorkflowQueries::requestRow).optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
 
-    Page<RequestView> requests(UUID actor, boolean review, String status, int page, int size) {
+    Page<RequestView> requests(UUID actor, boolean review, String status, UUID file, int page, int size) {
         var args = new java.util.HashMap<String, Object>();
         args.put("actor", actor.toString());
         args.put("review", review);
         args.put("status", status);
-        return paged(REQUEST_COLUMNS, REQUEST_FROM + "WHERE (:review OR r.applicant_id = :actor) AND (:status IS NULL OR r.status = :status)",
+        args.put("file", file == null ? null : file.toString());
+        return paged(REQUEST_COLUMNS, REQUEST_FROM + """
+                WHERE (:review OR r.applicant_id = :actor) AND (:status IS NULL OR r.status = :status)
+                    AND (:file IS NULL OR r.file_id = :file)
+                """,
                 "r.created_at DESC, r.id", args, page, size, WorkflowQueries::requestRow);
     }
 
@@ -160,25 +164,33 @@ class WorkflowQueries {
                           Instant start, Instant end, int page, int size) {
         String from = """
                 FROM audit_events e LEFT JOIN accounts a ON a.id = e.actor_id LEFT JOIN file_entries f ON f.id = e.target_id
-                WHERE (:q = '' OR :q IN (e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
+                WHERE (:q = '' OR :asciiQuery IN (e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
                     e.classification_request_id)
-                    OR LOCATE(:q, e.action) > 0 OR LOCATE(:q, a.display_name) > 0 OR LOCATE(:q, f.name) > 0)
+                    OR LOCATE(:asciiQuery, e.action) > 0 OR LOCATE(:q, a.display_name) > 0 OR LOCATE(:q, f.name) > 0)
                   AND (:category IS NULL OR e.category = :category) AND (:action IS NULL OR e.action = :action)
                   AND (:outcome IS NULL OR e.outcome = :outcome) AND (:risk IS NULL OR e.risk = :risk)
-                  AND (:actor IS NULL OR :actor = e.actor_id OR LOCATE(:actor, a.display_name) > 0)
+                  AND (:actor IS NULL OR :asciiActor = e.actor_id OR LOCATE(:actor, a.display_name) > 0)
                   AND (:start IS NULL OR e.occurred_at >= :start) AND (:end IS NULL OR e.occurred_at < :end)
                 """;
         var args = new java.util.HashMap<String, Object>();
         args.put("q", query);
+        // 业务编号和动作列使用 ascii_bin。中文只可能命中姓名/文件名；让 MySQL
+        // 把非 ASCII 文本与编号列做 IN 比较，会在分页计数阶段触发排序规则冲突。
+        args.put("asciiQuery", asciiTerm(query));
         args.put("category", category);
         args.put("action", action);
         args.put("outcome", outcome);
         args.put("risk", risk);
         args.put("actor", actor);
+        args.put("asciiActor", asciiTerm(actor));
         args.put("start", start == null ? null : LocalDateTime.ofInstant(start, ZoneOffset.UTC));
         args.put("end", end == null ? null : LocalDateTime.ofInstant(end, ZoneOffset.UTC));
         return paged("SELECT e.*, a.display_name AS actor_name, f.name AS target_name ", from, "e.occurred_at DESC, e.id",
                 args, page, size, WorkflowQueries::auditRow);
+    }
+
+    private static String asciiTerm(String term) {
+        return term != null && term.chars().allMatch(ch -> ch < 128) ? term : null;
     }
 
     private <T> Page<T> paged(String columns, String from, String order, Map<String, Object> args, int page, int size,

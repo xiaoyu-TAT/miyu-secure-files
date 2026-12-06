@@ -59,14 +59,14 @@ class WorkflowController {
 
     record Capabilities(long maxUploadBytes, long quotaBytes, List<String> allowedExtensions,
                         List<String> attachmentOnlyExtensions,
-                        int shareMaxDays, boolean allowPublicLinkForPublicFiles, boolean classificationDemoAvailable,
+                        int shareMaxDays, int approvalDefaultDays, boolean allowPublicLinkForPublicFiles, boolean classificationDemoAvailable,
                         boolean localClassificationEnabled) {}
     record AccessInput(List<String> permissions, String reason) {}
 
     @GetMapping("/file-capabilities")
     Capabilities capabilities() {
         return new Capabilities(policy.maxFileBytes(), policy.quotaBytes(), UploadPolicy.EXTENSIONS,
-                UploadPolicy.ATTACHMENT_EXTENSIONS, ShareWorkflow.MAX_DAYS, false, classificationDemoAvailable,
+                UploadPolicy.ATTACHMENT_EXTENSIONS, ShareWorkflow.MAX_DAYS, FileWorkflow.APPROVAL_DEFAULT_DAYS, false, classificationDemoAvailable,
                 classificationDemoAvailable && localClassification.enabled());
     }
 
@@ -159,14 +159,16 @@ class WorkflowController {
 
     @GetMapping("/access-requests")
     WorkflowQueries.Page<WorkflowQueries.RequestView> requests(@RequestParam(defaultValue = "MINE") String scope,
-            @RequestParam(required = false) String status, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(required = false) String status, @RequestParam(required = false) UUID fileId, @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size, HttpServletRequest request) {
         if (!List.of("MINE", "REVIEW").contains(scope) || (status != null && !List.of("PENDING", "APPROVED", "REJECTED").contains(status))) {
             throw invalid();
         }
         boolean review = "REVIEW".equals(scope);
         if (review && !admin(request)) throw new FileWorkflowException(403, "FORBIDDEN");
-        return queries.requests(call(request).actorId(), review, status, page, size);
+        // 文件入口用于跟进本人申请；先检查队列权限，以免参数错误掩盖越权拒绝。
+        if (review && fileId != null) throw invalid();
+        return queries.requests(call(request).actorId(), review, status, fileId, page, size);
     }
 
     @GetMapping("/access-requests/{requestId}")

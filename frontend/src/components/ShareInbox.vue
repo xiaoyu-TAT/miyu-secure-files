@@ -25,6 +25,7 @@ function clearPreview() {
 onBeforeUnmount(() => { active = false; clearPreview() })
 
 async function run(task: () => Promise<void>) {
+  if (busy.value) return
   busy.value = true
   message.value = ''
   status.value = ''
@@ -90,6 +91,7 @@ function read(mode: 'preview' | 'download', requested = 1) {
     <p v-if="message" class="notice" role="alert">{{ message }}</p>
     <p v-if="status" class="success-notice" role="status">{{ status }}</p>
     <form v-if="entry && !access" @submit.prevent="open">
+      <p>成功领取后即可在此页使用分享。口令错误、预览和下载均不消耗领取次数。</p>
       <label v-if="entry.passwordRequired">分享口令<input v-model="password" type="password" autocomplete="off" maxlength="64" required /></label>
       <button class="primary-button" :disabled="busy">领取访问权限</button>
     </form>

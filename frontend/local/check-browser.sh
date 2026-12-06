@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != '--manual' ) ]]; then
-    printf '用法：./frontend/local/check-browser.sh [--manual]\n' >&2
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != '--manual' && "$1" != '--boundaries' ) ]]; then
+    printf '用法：./frontend/local/check-browser.sh [--manual|--boundaries]\n' >&2
     exit 2
 fi
 docker_endpoint="$(docker context inspect --format '{{ .Endpoints.docker.Host }}')"

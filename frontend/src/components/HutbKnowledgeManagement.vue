@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, updateJson } from '../api/workflow'
 
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -10,12 +10,18 @@ type Imported = { added: number; changed: number; unchanged: number }
 
 const base = '/knowledge-bases/hutb-public/management'
 const catalog = ref<Catalog>()
+const view = ref<'documents' | 'members'>('documents')
 const topic = ref('')
+const state = ref<Status | ''>('')
+const confirmingMember = ref<string>()
+const request = new AbortController()
 const busy = ref(false)
 const message = ref('')
 const failure = ref('')
 const topics = computed(() => [...new Set(catalog.value?.documents.map((entry) => entry.topic))].sort())
-const visible = computed(() => catalog.value?.documents.filter((entry) => !topic.value || entry.topic === topic.value) ?? [])
+// 仅筛选服务端已授权返回的清单；切换视图和筛选条件均不提交发布或成员变更。
+const visible = computed(() => catalog.value?.documents.filter(entry =>
+  (!topic.value || entry.topic === topic.value) && (!state.value || entry.status === state.value)) ?? [])
 const states: Record<Status, string> = { DRAFT: '待发布', PUBLISHED: '已发布', REMOVED: '已移出' }
 
 async function perform(change?: () => Promise<void>) {
@@ -25,9 +31,11 @@ async function perform(change?: () => Promise<void>) {
   failure.value = ''
   try {
     if (change) await change()
-    catalog.value = await api<Catalog>(base)
+    catalog.value = await api<Catalog>(base, { signal: request.signal })
     if (topic.value && !topics.value.includes(topic.value)) topic.value = ''
   } catch (error) {
+    if (request.signal.aborted) return
+    catalog.value = undefined
     if (error instanceof ApiError && error.status === 401) emit('sessionExpired')
     else failure.value = errorMessage(error)
   } finally {
@@ -48,34 +56,52 @@ async function setStatus(entry: DocumentRow) {
   await perform(async () => {
     // 提交当前看到的版本，避免旧管理页面把未审阅的更新直接发布。
     await updateJson(base + '/sources/' + entry.id + '/versions/' + entry.versionId, { published })
-    message.value = published ? '当前版本已发布。' : '资料已从检索移出。'
+    message.value = '《' + entry.title + '》第 ' + entry.revision + ' 版' + (published ? '已发布。' : '已从检索移出。')
   })
 }
 
 async function setMember(account: Catalog['members'][number]) {
   await perform(async () => {
     await updateJson(base + '/members/' + account.id, { enabled: !account.active })
-    message.value = account.active ? '已撤销成员查看权。' : '已授予成员查看权。'
+    confirmingMember.value = undefined
+    message.value = (account.active ? '已撤销' : '已授予') + account.name + '的查看权。'
   })
 }
 
 onMounted(() => perform())
+onBeforeUnmount(() => request.abort())
 </script>
 
 <template>
   <section class="panel workflow-panel" aria-label="校园知识库管理">
-    <h2>资料管理</h2>
-    <p class="muted">同步本机清单。新增和换版需发布，已移出的资料保留原状态。</p>
-    <button type="button" class="primary-button" :disabled="busy" @click="synchronize">同步桌面语料</button>
+    <h2>校园知识库管理</h2>
+    <div role="group" aria-label="管理内容" class="workflow-actions management-nav">
+      <button type="button" class="secondary-button" :aria-pressed="view === 'documents'"
+        @click="view = 'documents'; confirmingMember = undefined">资料</button>
+      <button type="button" class="secondary-button" :aria-pressed="view === 'members'"
+        @click="view = 'members'">阅读成员</button>
+    </div>
     <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="failure" class="notice" role="alert">{{ failure }}</p>
-    <template v-if="catalog">
-      <label>资料分类
-        <select v-model="topic">
-          <option value="">全部分类</option>
-          <option v-for="item in topics" :key="item">{{ item }}</option>
-        </select>
-      </label>
+    <p v-if="failure" class="notice" role="alert">{{ failure }}
+      <button type="button" class="secondary-button" :disabled="busy" @click="perform()">重新读取清单</button>
+    </p>
+    <p v-else-if="busy && !catalog" role="status">正在读取管理清单…</p>
+    <template v-if="catalog && view === 'documents'">
+      <div class="workflow-actions">
+        <label>资料分类
+          <select v-model="topic">
+            <option value="">全部分类</option>
+            <option v-for="item in topics" :key="item">{{ item }}</option>
+          </select>
+        </label>
+        <label>发布状态
+          <select v-model="state">
+            <option value="">全部状态</option>
+            <option v-for="(label, value) in states" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </label>
+        <button type="button" class="secondary-button" :disabled="busy" @click="synchronize">同步桌面语料</button>
+      </div>
       <ul class="workflow-list" aria-label="校园资料">
         <li v-for="entry in visible" :key="entry.id">
           <div><strong>{{ entry.title }}</strong><br><small>{{ entry.topic }} · 第 {{ entry.revision }} 版 · {{ states[entry.status] }}</small></div>
@@ -84,16 +110,31 @@ onMounted(() => perform())
           </button>
         </li>
       </ul>
-      <p v-if="!visible.length" class="muted">当前分类暂无资料。</p>
-      <h2>阅读成员</h2>
+      <p v-if="!visible.length" class="muted">{{ catalog.documents.length ? '没有符合筛选条件的资料。' : '暂无资料。' }}</p>
+    </template>
+    <template v-if="catalog && view === 'members'">
       <ul class="workflow-list" aria-label="阅读成员">
         <li v-for="account in catalog.members" :key="account.id">
-          <strong>{{ account.name }}</strong>
-          <button class="secondary-button" type="button" :disabled="busy" @click="setMember(account)">
+          <div><strong>{{ account.name }}</strong><br><small>{{ account.active ? '可阅读' : '未获阅读权' }}</small></div>
+          <button class="secondary-button" type="button" :disabled="busy" @click="confirmingMember = account.id">
             {{ account.active ? '撤销查看权' : '授予查看权' }}
           </button>
+          <div v-if="confirmingMember === account.id" class="member-confirm">
+            <p>{{ account.active ? '撤销' : '授予' }}{{ account.name }}的校园知识库查看权？</p>
+            <small>成员编号 {{ account.id }}</small>
+            <div class="workflow-actions">
+              <button class="secondary-button" type="button" :disabled="busy" @click="confirmingMember = undefined">取消</button>
+              <button class="secondary-button" type="button" :disabled="busy" @click="setMember(account)">确认{{ account.active ? '撤销' : '授予' }}</button>
+            </div>
+          </div>
         </li>
       </ul>
+      <p v-if="!catalog.members.length" class="muted">暂无阅读成员。</p>
     </template>
   </section>
 </template>
+
+<style scoped>
+.management-nav button[aria-pressed='true'] { border-color: var(--mint); color: var(--mint); }
+.member-confirm { display: grid; gap: 6px; width: 100%; overflow-wrap: anywhere; }
+</style>

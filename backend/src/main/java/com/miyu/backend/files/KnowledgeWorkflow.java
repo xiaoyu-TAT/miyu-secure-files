@@ -4,6 +4,7 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
@@ -29,9 +30,24 @@ public class KnowledgeWorkflow {
     }
 
     public record Subject(FileWorkflow.Call call, UUID sessionId) {}
-    public record Citation(UUID fileId, UUID versionId, String title) {}
+    public record Citation(UUID fileId, UUID versionId, String title,
+                           @JsonInclude(JsonInclude.Include.NON_NULL) String publishedAt) {
+        public Citation(UUID fileId, UUID versionId, String title) { this(fileId, versionId, title, null); }
+    }
+    public record WebCitation(String title, String url, @JsonInclude(JsonInclude.Include.NON_NULL) String publishedAt,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) String snippet) {
+        public WebCitation(String title, String url) { this(title, url, null, null); }
+    }
+    public record WebAnswer(String status, String answer, List<WebCitation> citations) {}
     public record Answer(UUID requestId, String mode, String status, String retrieval, String generation,
-                         List<String> answer, List<Citation> citations) {}
+                         List<String> answer, List<Citation> citations,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) WebAnswer web) {
+        /** 合成报销及纯本机答复沿用既有响应字段。 */
+        public Answer(UUID requestId, String mode, String status, String retrieval, String generation,
+                      List<String> answer, List<Citation> citations) {
+            this(requestId, mode, status, retrieval, generation, answer, citations, null);
+        }
+    }
 
     public boolean canEnter(Subject subject, String scope) { return access.membership(subject, scope); }
 

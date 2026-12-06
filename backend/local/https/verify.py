@@ -213,9 +213,23 @@ def run(small_limits, expanded_limits):
     candidate = expect(applicant.send('/me'), 200)['id']
     raw = b'miyu synthetic verification\n'
     label = 'miyu-' + uuid.uuid4().hex[:12]
-    uploaded = expect(owner.upload(label + '.txt', raw, candidate, 'image/png'), 201)
+    name = '合成-' + label + '.txt'
+    uploaded = expect(owner.upload(name, raw, candidate, 'image/png'), 201)
     check(uploaded['mediaType'] == 'text/plain', '文件媒体类型被浏览器声明覆盖')
     path = '/files/' + uploaded['id']
+    # 用完整中文名称和业务编号核对同一上传；服务失败、权限拒绝和成功空页分别断言。
+    q = urllib.parse.urlencode({'q': name})
+    reopened = expect(owner.send('/files?scope=MINE&' + q), 200)
+    check(reopened['total'] == 1 and reopened['items'][0]['id'] == uploaded['id'], '上传后未在本人文件中精确定位')
+    expect(owner.send(path), 200)
+    check(expect(owner.send(path + '/download', raw=True), 200) == raw, '所有者重开后字节不一致')
+    for query in (q, 'q=' + uploaded['id']):
+        events = expect(auditor.send('/audit-events?' + query), 200)
+        check(any(e['action'] == 'FILE_UPLOAD' and e['targetId'] == uploaded['id'] for e in events['items']),
+              '审计名称或编号未命中同一上传')
+    missing = expect(auditor.send('/audit-events?' + urllib.parse.urlencode({'q': '无匹配-' + label})), 200)
+    check(missing['total'] == 0 and missing['items'] == [], '零结果没有返回成功空页')
+    expect(applicant.send('/audit-events?' + q), 403, 'FORBIDDEN')
     check(not expect(applicant.send('/files?q=' + label), 200)['items'], '未授权文件出现在列表')
     expect(auditor.send(path), 404, 'NOT_FOUND')
     expect(applicant.send(path), 403, 'ACCESS_REQUESTABLE')
@@ -223,9 +237,20 @@ def run(small_limits, expanded_limits):
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         pending = sorted(executor.map(lambda _: request(applicant, path, ['VIEW']), range(2)), key=lambda result: result[0])
     first = expect(pending[0], 201)
+    mine = '/access-requests?scope=MINE&status=PENDING&fileId=' + uploaded['id']
+    check([r['id'] for r in expect(applicant.send(mine), 200)['items']] == [first['id']], '未定位本人待审申请')
+    check(expect(owner.send(mine), 200)['total'] == 0, '文件所有者读到了他人的申请')
+    expect(owner.send('/access-requests/' + first['id']), 404, 'NOT_FOUND')
+    expect(applicant.send('/access-requests?scope=REVIEW&fileId=' + uploaded['id']), 403, 'FORBIDDEN')
+    expect(admin.send('/access-requests?scope=REVIEW&fileId=' + uploaded['id']), 400, 'INVALID_INPUT')
     check(expect(pending[1], 409, 'REQUEST_PENDING')['details']['accessRequestId'] == first['id'], '并发冲突未定位同一申请')
     expect(request(applicant, path, ['VIEW', 'DOWNLOAD']), 409, 'REQUEST_PENDING')
     view = approve(admin, first)
+    days = expect(admin.send('/file-capabilities'), 200)['approvalDefaultDays']
+    expiry = datetime.datetime.fromisoformat(view['expiresAt'].replace('Z', '+00:00'))
+    decided = datetime.datetime.fromisoformat(view['decidedAt'].replace('Z', '+00:00'))
+    duration = expiry - decided
+    check(days == 7 and duration == datetime.timedelta(days=days), '能力响应与审批写入的默认期限不同')
     check(expect(applicant.send(path + '/preview', raw=True), 200) == raw, '查看正文不一致')
     expect(applicant.send(path + '/download'), 403, 'DOWNLOAD_NOT_GRANTED')
 

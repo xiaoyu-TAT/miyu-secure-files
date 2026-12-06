@@ -8,6 +8,8 @@ export interface FileView {
 export interface Capabilities {
   maxUploadBytes: number; quotaBytes: number; allowedExtensions: string[]; attachmentOnlyExtensions: string[];
   shareMaxDays: number;
+  /** 旧服务可能省略该字段，界面相应显示“按服务端默认期限”。 */
+  approvalDefaultDays?: number;
   classificationDemoAvailable: boolean;
   localClassificationEnabled: boolean;
 }
@@ -24,6 +26,8 @@ export interface ClassificationSuggestion {
 export interface AccessRequest {
   id: string; fileId: string; fileName: string | null; applicant: User; permissions: string[];
   status: string; reason: string; grantStatus: string | null;
+  createdAt: string; decidedAt: string | null; decisionReason: string | null; expiresAt: string | null;
+  decidedBy: User | null; aclId: string | null;
 }
 export interface Acl { id: string; subjectName: string; permissions: string[]; status: string; expiresAt: string }
 export interface Audit {
@@ -37,11 +41,17 @@ export interface Audit {
 }
 export interface Page<T> { items: T[]; page: number; size: number; total: number }
 export interface KnowledgeScope { id: string; name: string; mode: 'EXTRACTIVE'; canRead: boolean; manage: boolean }
+export interface CampusWebAnswer {
+  status: 'FOUND' | 'ANSWERED' | 'NO_OFFICIAL_SOURCE' | 'UNAVAILABLE' | 'SKIPPED';
+  answer: string; citations: Array<{ title: string; url: string; publishedAt?: string; snippet?: string }>;
+}
 export interface KnowledgeAnswer {
   requestId: string; mode: 'EXTRACTIVE' | 'GENERATED'; status: 'ANSWERED' | 'INSUFFICIENT_EVIDENCE';
   retrieval: 'NONE' | 'LEXICAL' | 'SEMANTIC';
-  generation: 'NOT_RUN' | 'DISABLED' | 'FALLBACK' | 'LOOPBACK_STUB' | 'DEEPSEEK';
-  answer: string[]; citations: Array<{ fileId: string; versionId: string; title: string }>;
+  generation: 'NOT_RUN' | 'DISABLED' | 'FALLBACK' | 'LOOPBACK_STUB' | 'DEEPSEEK' | 'LOCAL_MODEL';
+  answer: string[]; citations: Array<{ fileId: string; versionId: string; title: string; publishedAt?: string }>;
+  /** 校园联网补充独立返回，顶层状态仍表示知识库检索结果。 */
+  web?: CampusWebAnswer;
 }
 export type SharePermission = 'PREVIEW' | 'DOWNLOAD'
 export type ShareStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'EXHAUSTED' | 'UNAVAILABLE'
@@ -85,6 +95,8 @@ async function request(path: string, init: RequestInit = {}, authenticated = tru
     const error = await response.clone().json().catch(() => null)
     if (error?.code !== 'INVALID_SHARE_TICKET') {
       await refreshSession()
+      // 刷新期间可能退出或切换身份，旧操作不能带着新会话再次提交。
+      if (generation !== sessionGeneration) throw new DOMException('会话已切换', 'AbortError')
       return request(path, init, authenticated, false)
     }
   }
@@ -113,8 +125,18 @@ export function updateJson<T>(path: string, data: unknown): Promise<T> {
 
 /** 一次提问只提交当前问题，不附带历史答复、权限或文件编号。 */
 export function askKnowledge(scope: string, question: string, signal: AbortSignal) {
-  return api<KnowledgeAnswer>(`/knowledge-bases/${encodeURIComponent(scope)}/questions`,
+  const localOnly = scope === 'hutb-public' ? '?localOnly=true' : ''
+  return api<KnowledgeAnswer>(`/knowledge-bases/${encodeURIComponent(scope)}/questions${localOnly}`,
     { ...json('POST', { question }), signal })
+}
+
+/** 公开网页先独立返回，摘要阶段由服务端使用同一批核验过的网页。 */
+export function findCampusWebResults(question: string, signal: AbortSignal) {
+  return api<CampusWebAnswer>('/knowledge-bases/hutb-public/web-results', { ...json('POST', { question }), signal })
+}
+
+export function summarizeCampusWebResults(question: string, signal: AbortSignal) {
+  return api<CampusWebAnswer>('/knowledge-bases/hutb-public/web-summary', { ...json('POST', { question }), signal })
 }
 
 /** 固定模拟和真实模型都只接收合成场景编号，File 对象仍由正式上传接口单独处理。 */

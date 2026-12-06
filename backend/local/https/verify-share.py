@@ -73,8 +73,16 @@ def run():
 
     # 两条分享及一条直接授权互相独立。直接授权走正式申请和管理员批准。
     direct = approve(other, expect(request(invitee, direct_path, ['VIEW', 'DOWNLOAD']), 201))
-    downloadable, download_path = share_fixture(owner, row['id'], [invitee_id], permission='DOWNLOAD')
-    allowed = expect(redeem(invitee, download_path), 201)['accessTicket']
+    downloadable, download_path = share_fixture(owner, row['id'], [invitee_id], permission='DOWNLOAD',
+                                                limit=1, password=fixture_password)
+    # 唯一一次领取仍可用于多次读取。错误口令、预览和下载均不应改变领取计数。
+    expect(redeem(invitee, download_path, 'ordinary-wrong'), 403, 'SHARE_PASSWORD_INVALID')
+    manage_download = '/shares/' + downloadable['id']
+    check(expect(owner.send(manage_download), 200)['usedAccessCount'] == 0, '错误口令消耗了一次领取额度')
+    allowed = expect(redeem(invitee, download_path, fixture_password), 201)['accessTicket']
+    check(expect(owner.send(manage_download), 200)['usedAccessCount'] == 1, '成功领取后次数未更新')
+    expect(content(invitee, download_path, allowed, 'preview', True), 200)
+    expect(redeem(invitee, download_path, fixture_password), 410, 'SHARE_UNAVAILABLE')
     expect(owner.send(manage_preview + '/invitees/' + invitee_id, 'DELETE'), 204)
     expect(owner.send(manage_preview + '/invitees/' + invitee_id, 'DELETE'), 204)
     expect(content(invitee, preview, first, 'preview'), 403, 'SHARE_INVITATION_REVOKED')
@@ -90,6 +98,9 @@ def run():
     expect(invitee.send(direct_path + '/download'), 403, 'ACL_REVOKED')
     result = content(invitee, download_path, allowed, 'download', True)
     check(expect(result, 200) == body and result[2]['Content-Disposition'].startswith('attachment;'), '分享未交付附件原件')
+    check(expect(owner.send(manage_download), 200)['usedAccessCount'] == 1, '预览或下载额外占用了领取次数')
+    expect(owner.send(manage_download, 'DELETE'), 204)
+    expect(content(invitee, download_path, allowed, 'download'), 410, 'SHARE_UNAVAILABLE')
 
     expiring, expiry_path = share_fixture(owner, row['id'], [invitee_id], seconds=3)
     brief = expect(redeem(invitee, expiry_path), 201)['accessTicket']

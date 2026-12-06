@@ -88,6 +88,7 @@ esac
 # package 会先执行启动测试。构建失败时立即退出，避免启动上次留下的 JAR。
 printf '正在构建密屿后端并执行测试…\n'
 mvn -B -ntp -f backend/pom.xml package
+
 if [[ "$mode" == defense ]]; then
     # 真正的 HTTPS 监听配置只给运行进程。Maven 框架测试仍使用自己的临时 HTTP 端口。
     export SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$MIYU_HTTPS_PORT"
@@ -102,6 +103,5 @@ if [[ "$mode" == https || "$mode" == defense ]]; then
 else
     printf '正在启动密屿后端，启动后可检查服务状态：\nhttp://127.0.0.1:8080/actuator/health\n'
 fi
-# JDK 21 的此项包含首次尝试。限定为一次，同时关闭连接重试与 HTTP 调试日志。
-exec "$JAVA_HOME/bin/java" -Djdk.httpclient.redirects.retrylimit=1 -Djdk.httpclient.disableRetryConnect=true \
-    -Djdk.httpclient.HttpClient.log= -jar backend/target/miyu-backend-0.0.1-SNAPSHOT.jar
+# 交给独立启动器固定本进程的 JAR，第二次打包不会影响已启动实例。
+exec /bin/bash backend/local/run-jar.sh "$project_dir/backend/target/miyu-backend-0.0.1-SNAPSHOT.jar"

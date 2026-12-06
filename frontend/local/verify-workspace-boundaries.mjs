@@ -1,0 +1,183 @@
+/** 向真实页面提供受控的合成 API 响应，验证分页边界、并发审批及权限变化期间的迟到结果。 */
+import assert from 'node:assert/strict'
+
+const stamp = '2026-12-05T16:00:00.000Z'
+const actor = { id: 'reviewer', name: '合成审核员' }
+const info = id => ({ id, name: id + '.txt', permissions: ['VIEW', 'DOWNLOAD'], previewAvailable: true,
+  owner: { id: 'owner', name: '合成所有者' }, sizeBytes: 12, securityLevel: 'INTERNAL', requestApplicantId: null })
+
+export async function verifyWorkspaceBoundaries(context, origin) {
+  const page = await context.newPage()
+  const queue = Array.from({ length: 21 }, (_, i) => ({
+    id: 'r' + i, fileId: 'f' + i, fileName: '合成记录-' + i + '.txt', applicant: i ? { id: 'member', name: '合成员工' } : actor,
+    permissions: ['VIEW'], status: 'PENDING', reason: '核对合成数据', createdAt: stamp,
+  }))
+  // 两个同名文件的申请可以有完全相同的展示字段，仍应能在决定前核对两组编号。
+  queue[2].fileName = queue[1].fileName
+  const reviewHistory = new Map()
+  const audit = Array.from({ length: 51 }, (_, i) => ({
+    id: 'audit-' + i, action: 'FILE_VIEW', actorName: actor.name, targetId: 'linked-file', targetName: '合成审计样本',
+    occurredAt: i === 50 ? stamp : '2026-12-06T15:59:59.999Z', outcome: 'DENIED',
+    reasonCode: 'ACL_REVOKED', knowledgeSources: [], requestId: 'read-' + i,
+  }))
+  audit.unshift({ ...audit[0], id: 'next-midnight', occurredAt: '2026-12-06T16:00:00.000Z' })
+  audit.push({ ...audit[0], id: 'earlier', occurredAt: '2026-12-05T15:59:59.999Z' },
+    { ...audit[0], id: 'success', outcome: 'SUCCESS' })
+  const decisionIds = []
+  const auditQueries = []
+  let oldCapabilities = false
+  let failAudit = true
+  let downloads = 0
+  let lateDownload
+  const delayed = new Promise(resolve => { lateDownload = resolve })
+  let application
+  let pendingVisible = false
+  let decidedOnRefresh = false
+  let failed = ''
+  const json = (route, data, status = 200) => route.fulfill({ status, json: data })
+  function paginate(rows, p) {
+    const at = Number(p.get('page') ?? 1), size = Number(p.get('size') ?? 20)
+    return { items: rows.slice((at - 1) * size, at * size), total: rows.length, size, page: at }
+  }
+  try {
+    // 整页 API 全部在内存中处理。未列举的请求使本用例失败，避免意外触及其他账号或服务。
+    await page.route('**/api/v1/**', async route => {
+      const url = new URL(route.request().url())
+      const path = url.pathname.slice('/api/v1'.length), params = url.searchParams
+      if (path === '/auth/refresh') return json(route, { accessToken: 'fixture', mustChangePassword: false })
+      if (path === '/me') return json(route, { ...actor, email: 'fixture@miyu.example', permissions: ['APPROVE_ACCESS','VIEW_AUDIT','MANAGE_FILES'] })
+      if (path === '/knowledge-bases' || path === '/directory/users') return json(route, [])
+      if (path === '/file-capabilities') return json(route, oldCapabilities ? {} : { approvalDefaultDays: 7 })
+      if (path === '/access-requests' && params.get('scope') === 'REVIEW') return json(route, paginate(queue, params))
+      if (path === '/access-requests' && params.get('scope') === 'MINE')
+        return json(route, paginate(pendingVisible ? [application] : [], params))
+      if (path.endsWith('/decisions')) {
+        const id = path.split('/')[2]
+        const index = queue.findIndex(row => row.id === id)
+        assert.ok(index >= 0)
+        const [row] = queue.splice(index, 1)
+        decisionIds.push(id)
+        const result = { ...row, status: id === 'r20' ? 'REJECTED' : 'APPROVED', decidedAt: stamp, decisionReason: id === 'r20' ? '合成批复' : null }
+        reviewHistory.set(id, result)
+        return id === 'r20' ? json(route, { code: 'REQUEST_DECIDED', message: '此申请已处理' }, 409) : json(route, result)
+      }
+      if (path === '/access-requests/duplicate' && decidedOnRefresh)
+        return json(route, { ...application, status: 'REJECTED', decisionReason: '合成刷新批复' })
+      if (path.startsWith('/access-requests/')) return json(route, reviewHistory.get(path.split('/')[2]) ?? application)
+      if (path === '/audit-events') {
+        auditQueries.push(new URLSearchParams(params))
+        const q = params.get('q')
+        if (q === '受控失败' && failAudit) { failAudit = false; return json(route, { message: '暂时不可用' }, 503) }
+        const matches = audit.filter(row => (!q || row.targetName.includes(q) || row.targetId === q) &&
+          (!params.get('outcome') || row.outcome === params.get('outcome')) &&
+          (!params.get('from') || row.occurredAt >= params.get('from')) && (!params.get('to') || row.occurredAt < params.get('to')))
+        if (q === '无关联') matches.push({ ...audit[0], action: 'LOGIN', targetId: null, targetName: null })
+        return json(route, paginate(matches, params))
+      }
+      if (path === '/files/dup')
+        return json(route, { code: 'ACCESS_REQUESTABLE', message: '当前没有查看权限，可提交申请', details: { requestablePermissions: ['VIEW','DOWNLOAD'] } }, 403)
+      if (path === '/files/dup/access-requests') {
+        application = { ...queue[0], id: 'duplicate', fileId: 'dup', applicant: actor }
+        pendingVisible = true
+        return json(route, { code: 'REQUEST_PENDING', details: { accessRequestId: 'duplicate' } }, 409)
+      }
+      if (path === '/files/equivalent' || path === '/files/next') return json(route, info(path.split('/').pop()))
+      if (path.endsWith('/preview')) return route.fulfill({ contentType: 'text/plain', body: '合成旧预览' })
+      if (path.endsWith('/download')) {
+        if (++downloads === 2) await delayed
+        return json(route, { code: 'ACL_REVOKED', message: '授权已撤销' }, 403)
+      }
+      failed = path
+      return json(route, {}, 404)
+    })
+    const btn = name => page.getByRole('button', { name, exact: true })
+
+    await page.goto(origin + '/admin')
+    const own = page.getByRole('listitem').filter({hasText:'本人申请由其他管理员处理'})
+    assert.equal(await own.getByRole('button').count(), 0)
+    await page.getByText('第 1–20 条，共 21 条').waitFor()
+    const similar = page.getByRole('listitem').filter({hasText:'合成记录-1.txt'})
+    assert.equal(await similar.count(), 2)
+    for (const [index, id] of [[0, 1], [1, 2]]) {
+      const row = similar.nth(index)
+      await row.locator('summary').click()
+      await row.getByText('申请编号 r' + id, { exact: true }).waitFor()
+      await row.getByText('文件编号 f' + id, { exact: true }).waitFor()
+    }
+    await btn('下一页').click()
+    await page.getByText('合成记录-20.txt', {exact:true}).waitFor()
+    await btn('批准 7 天').click()
+    await page.getByRole('status').filter({hasText:'这笔申请此前已处理。'}).filter({hasText:'已驳回'}).waitFor()
+    await page.getByText('第 1–20 条，共 20 条').waitFor()
+    assert.deepEqual(decisionIds, ['r20'])
+    oldCapabilities = true
+    await page.reload()
+    await page.getByText('按服务端默认期限授权').first().waitFor()
+    await similar.first().getByRole('button',{name:'批准',exact:true}).click()
+    await page.getByRole('status').filter({hasText:'已批准'}).waitFor()
+    assert.deepEqual(decisionIds, ['r20', 'r1'])
+    await page.goto(origin + '/auditor')
+    const q = page.getByLabel('检索审计记录')
+    await q.fill('合成审计')
+    await page.getByRole('combobox', { name: /^处理结果/ }).selectOption('DENIED')
+    await page.getByLabel('开始日期（上海）').fill('2026-12-06')
+    await page.getByLabel('结束日期（上海）').fill('2026-12-06')
+    await btn('检索').click()
+    await page.getByText('第 1–50 条，共 51 条').waitFor()
+    await btn('下一页').click()
+    await page.getByText('第 51–51 条，共 51 条').waitFor()
+    const last = auditQueries.at(-1)
+    assert.deepEqual([last.get('page'),last.get('from'),last.get('to')], ['2',stamp,'2026-12-06T16:00:00.000Z'])
+    await page.locator('summary').click()
+    await btn('查看此文件的事件').click()
+    await page.getByText('第 1–50 条，共 54 条').waitFor()
+    await btn('返回原查询').click()
+    await page.getByText('第 51–51 条，共 51 条').waitFor()
+    assert.equal(await q.inputValue(),'合成审计')
+    assert.ok(await page.locator('details').evaluate(el => el.open))
+    await q.fill('受控失败')
+    await btn('检索').click()
+    await page.getByRole('alert').filter({hasText:'审计记录读取失败'}).waitFor()
+    assert.equal(await page.getByText('未找到审计记录。').count(),0)
+    await btn('重试').click()
+    await page.getByText('未找到审计记录。').waitFor()
+    await q.fill('无关联')
+    await btn('检索').click()
+    await page.locator('summary').click()
+    assert.equal(await page.getByRole('button',{name:/查看此.+的事件/}).count(),0)
+
+    await page.goto(origin + '/files/dup')
+    await page.getByLabel('申请理由').fill('合成并发申请')
+    await btn('提交申请').click()
+    const progress = page.getByRole('region',{name:'申请进度'})
+    await progress.getByRole('status').filter({hasText:'待审批'}).waitFor()
+    assert.ok((await progress.getByRole('link').getAttribute('href')).includes('request=duplicate'))
+    await page.reload()
+    await progress.getByRole('status').filter({hasText:'待审批'}).waitFor()
+
+    decidedOnRefresh = true
+    await btn('刷新进度').click()
+    await progress.getByRole('status').filter({hasText:'已驳回'}).waitFor()
+    await btn('提交申请').waitFor()
+    await page.goto(origin + '/files/equivalent')
+    await btn('查看正文').click()
+    await page.getByText('合成旧预览').waitFor()
+    await btn('下载文件').click()
+    await page.getByRole('alert').filter({hasText:'授权已撤销'}).waitFor()
+    await btn('刷新权限').waitFor()
+    assert.equal(await page.getByText('合成旧预览').count(),0)
+    assert.equal(await btn('下载文件').isEnabled(),true)
+    const requested = page.waitForRequest('**/files/equivalent/download')
+    await btn('下载文件').click()
+    await requested
+    // 同一 Vue 工作台换文件，保留正在途中返回的旧请求。
+    await page.evaluate(() => { history.pushState({}, '', '/files/next'); dispatchEvent(new PopStateEvent('popstate')) })
+    await page.getByRole('heading',{name:'next.txt'}).waitFor()
+    const replied = page.waitForResponse('**/files/equivalent/download')
+    lateDownload()
+    await replied
+    assert.equal(await page.getByRole('alert').count(),0)
+    assert.equal(failed,'')
+    console.log('受控 Firefox 回归通过：21 笔审批、并发回执、旧能力、自审、51 条上海日期筛选、联查返回、失败重试、重复申请、等效权限和切换文件。')
+  } finally { lateDownload(); await page.close() }
+}

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -34,9 +35,21 @@ class HutbKnowledgeController {
     }
 
     @PostMapping("/questions")
-    KnowledgeWorkflow.Answer ask(@RequestBody JsonNode input, HttpServletRequest request) {
-        if (input == null || !input.isObject() || input.size() != 1 || !input.path("question").isString()) throw invalid();
-        return service.ask(KnowledgeController.subject(request), input.path("question").asString());
+    KnowledgeWorkflow.Answer ask(@RequestBody JsonNode input, @RequestParam(defaultValue = "false") boolean localOnly,
+                                 HttpServletRequest request) {
+        return service.ask(KnowledgeController.subject(request), question(input), localOnly);
+    }
+
+    /** 先返回已核验的网页，不等待摘要生成。 */
+    @PostMapping("/web-results")
+    KnowledgeWorkflow.WebAnswer webResults(@RequestBody JsonNode input, HttpServletRequest request) {
+        return service.findWeb(KnowledgeController.subject(request), question(input));
+    }
+
+    /** 只整理服务器已核验的短期搜索结果，客户端不能提交替换的摘要和引用。 */
+    @PostMapping("/web-summary")
+    KnowledgeWorkflow.WebAnswer webSummary(@RequestBody JsonNode input, HttpServletRequest request) {
+        return service.summarizeWeb(KnowledgeController.subject(request), question(input));
     }
 
     @GetMapping("/sources/{documentId}/versions/{versionId}")
@@ -68,6 +81,11 @@ class HutbKnowledgeController {
     }
 
     record Membership(boolean enabled) {}
+
+    private static String question(JsonNode input) {
+        if (input == null || !input.isObject() || input.size() != 1 || !input.path("question").isString()) throw invalid();
+        return input.path("question").asString();
+    }
 
     private static boolean flag(JsonNode input, String property) {
         if (input == null || !input.isObject() || input.size() != 1 || !input.path(property).isBoolean()) throw invalid();

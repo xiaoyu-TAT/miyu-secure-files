@@ -107,6 +107,7 @@ public class HutbCorpus {
             if (!"https".equals(uri.getScheme()) || uri.getUserInfo() != null || uri.getPort() != -1
                     || host == null || !(host.equals("hutb.edu.cn") || host.endsWith(".hutb.edu.cn"))) throw invalid();
         }
+        if (HutbFacultyProfile.isProfile(doc) && HutbFacultyProfile.name(doc).isEmpty()) throw invalid();
     }
 
     private static boolean bounded(List<?> value, int limit) {
