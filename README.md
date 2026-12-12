@@ -31,7 +31,11 @@
 
 ## 本机 HTTPS 工作台
 
-macOS 启动环境需要 JDK 21、Maven、Node.js 20.19+（20.x）或 22.12+、npm、OpenSSL，以及已运行的 Docker Desktop 和 Docker Compose。从仓库根目录启动工作台。
+**在 Mac 上双击项目根目录的 [启动密屿.command](./启动密屿.command)。** 脚本会在需要时打开 Docker Desktop，启动数据库与应用，等工作台就绪后打开登录页。工作台已经运行时，双击会直接打开页面。冷启动时请保留显示启动日志的终端窗口，按 `Control+C` 可停止本次启动的应用。
+
+浏览器使用本机项目证书校验 HTTPS。系统信任项目 CA 时打开默认浏览器，其他情况使用只导入该 CA 的独立 Firefox 配置。首次准备可能需要联网下载 Firefox 或证书工具，后续双击会复用本机缓存。工作台地址为 [https://localhost:8443/](https://localhost:8443/)。
+
+Mac 需要 JDK 21、Maven、Node.js 20.19+（20.x）或 22.12+、npm、OpenSSL，以及带 Compose 的 Docker Desktop。需要只启动服务时，在项目目录运行 `./启动密屿.command --no-open`。开发时也可以从项目根目录沿用原来的前台命令。
 
 ```sh
 ./start.sh https
@@ -44,11 +48,46 @@ curl --fail --cacert backend/.local/https/ca.pem https://localhost:8443/actuator
 ./frontend/local/check-browser.sh --manual
 ```
 
-工作台地址为 [https://localhost:8443/](https://localhost:8443/)。本地测试账号分别为 `owner@miyu.example`、`applicant@miyu.example`、`admin@miyu.example` 和 `auditor@miyu.example`，对应上传、申请、审批和审计。随机密码保存在本机生成的 `backend/.local/https/demo.env`。`backend/.local/` 存放运行凭据、证书和私有文件。保留其中的运行密钥才能继续读取已有文件。
+工作台地址为 [https://localhost:8443/](https://localhost:8443/)。密码登录时填写图中的四位字母和数字，点击图片可换一张，验证码有效期为两分钟。真实接口验收脚本和浏览器跨账号验收也需人工读图。当前演示账号凭据保存在本机生成的 `backend/.local/https/demo.env`。升级已有环境时，启动脚本会单独补齐平台管理员的凭据。
 
-如需体验团队资料问答，在启动前设置 `MIYU_KNOWLEDGE_DEMO=true`。接口与浏览器的复验步骤见[本地验收记录](docs/security-acceptance.md)。
+### 合成演示账号
+
+| 登录账号 | 岗位 | 默认首页 | 常用操作 |
+| --- | --- | --- | --- |
+| `jw` | 教务资料员 | 文件工作台 | 按密级查找资料，区分本人上传和他人授权，管理分享 |
+| `js` | 商科任课教师 | 我的申请 | 按状态跟进申请，核对驳回理由或授权有效期 |
+| `sp` | 学院审批员 | 审批工作台 | 处理待审申请，查阅已批准和已驳回的记录 |
+| `sj` | 校务审计员 | 审计概览 | 按日期和结果查看近七天趋势，追溯失败、拒绝和权限变更 |
+| `gl` | 校园平台管理员 | 角色与权限 | 在权限矩阵对照各角色已保存的配置，编辑业务权限和菜单 |
+
+直接输入两位账号即可登录，也可使用对应的合成邮箱，例如 `jw@hutb.example`。
+
+上表以默认配置从工作台首页登录为例。侧栏按任务分组，超过 10 个入口时可以搜索菜单。快捷入口随所属主菜单一起启用和关闭。例如只启用审批菜单，仍可直接进入待审、已批准和已驳回列表。点击文件或申请分布图的图例可筛选下方列表，再点一次取消筛选。
+
+演示脚本可以生成 12 个校园主题、36 个场景、144 份合成资料。可从「跨班选课容量核对」或「零售订单对账」开始，每个场景都配有 TXT 操作指引、PDF 研判案例、DOCX 交接底稿和带公式的 XLSX 核对台账。各账号可在自己的工作范围内查看、申请或处理资料。场景、数字及编号均为练习设定。
+
+[场景原稿](backend/local/campus/scenarios.tsv)与[资料生成脚本](backend/local/campus/generate_materials.py)可用于复建。安装脚本列出的三个 Python 库后，运行 `python3 backend/local/campus/generate_materials.py 输出目录` 可生成全部材料和 SHA-256 清单。
+
+`backend/.local/` 存放运行凭据、证书和私有文件。保留其中的运行密钥才能继续读取已有文件。日常工作台与 Maven 导入程序默认都使用项目下的 `backend/.local/files`。自定义存储目录时，在启动和导入环境中将 `MIYU_FILE_STORAGE_DIRECTORY` 指向同一个绝对路径。团队资料导入会从该目录逐份解密校验，重复导入也会检查已登记的原件。
+
+团队知识库支持导入 144 份校园演练文件和 24 份企业协作资料。目录、示例问题和答案均使用当前账号有查看权的原件。校园公开知识库需另行准备已核验的资料清单。角色的可见菜单决定侧栏入口。校园阅读成员、管理权限和文件查看权分别控制进入后可做的操作。
+
+重建知识库时，先准备原校园文件及生成清单。用 `python3 backend/local/knowledge/enterprise/generate.py 输出目录` 生成企业原件。加载目标校园工作台的本机数据库和存储配置后，将两份清单完整路径分别设为 `MIYU_CAMPUS_MANIFEST`、`MIYU_ENTERPRISE_MANIFEST`，执行 `mvn -f backend/pom.xml -Dtest=TeamKnowledgeImport test`。校园公开资料使用已核验清单及 `HutbCampusImport`。启用两类知识库时使用本机配置 `MIYU_KNOWLEDGE_DEMO=true` 和 `MIYU_HUTB_KNOWLEDGE=true`。复验记录见[本地验收](docs/security-acceptance.md)。
 
 ## 开发与测试
+
+### 隔离安全验收与恢复演练
+
+在项目根目录执行。需本机 Docker Desktop、Compose、JDK 21、Maven、Python 3.12 与 OpenSSL。先使用常规构建准备 Maven 本地依赖和项目 MySQL 8.4 镜像。验收在临时源码副本中离线运行 Maven，自行创建随机数据库项目、临时证书及合成数据，无须载入日常库凭据。结束后回收本轮资源。
+
+```sh
+python3 backend/local/security_check.py --json
+python3 backend/local/recovery/drill.py
+```
+
+第一条执行数据库回归和真实 HTTPS 交付测试，标准输出为脱敏计数和后端源码指纹。第二条用两套一次性实例验证加密快照、恢复、历史权限和审计。它不为日常工作台创建持久备份。前端复验沿用下方的 Playwright 依赖目录。
+
+[安全需求](docs/business-analysis.md#6-安全需求与验收) · [安全设计与合规对照](docs/security-design.md) · [专项测评报告](docs/security-assessment.md) · [恢复演练](docs/recovery-drill.md)
 
 ### 在 Mac 上启动后端
 
@@ -56,7 +95,7 @@ curl --fail --cacert backend/.local/https/ca.pem https://localhost:8443/actuator
 
 ### 在 Mac 上启动前端
 
-先启动 HTTP 后端，再运行以下命令。Vite 开发服务在 `127.0.0.1:5173` 提供未登录的角色页面预览和后端连通检查。
+先启动 HTTP 后端，再运行以下命令。Vite 开发服务在 `127.0.0.1:5173` 首页提供 HTTPS 登录入口、五个岗位的未登录预览和后端连通检查。预览的图表和明细只使用合成示例。
 
 ```sh
 npm --prefix frontend ci
@@ -64,6 +103,19 @@ npm --prefix frontend run dev
 ```
 
 使用 `npm --prefix frontend run build` 执行类型检查并构建前端资源。
+
+构建后可在隔离的 Firefox 中复验各岗位的首页、侧栏、权限收窄及窄屏布局。下列命令把测试依赖放在临时目录，浏览器只读取本机构建和合成接口响应。设置 `MIYU_BROWSER_EVIDENCE_DIRECTORY` 到项目的 `.local/` 子目录可以另存布局截图。
+
+```sh
+test_dir="$(mktemp -d)"
+npm --prefix "$test_dir" install --no-save --no-package-lock --no-audit --no-fund playwright@1.65.2
+"$test_dir/node_modules/.bin/playwright" install firefox
+export MIYU_PLAYWRIGHT_DIR="$test_dir"
+node frontend/local/verify-role-workspaces.mjs
+node frontend/local/verify-sharing-knowledge.mjs
+node frontend/local/verify-file-workspace.mjs
+node frontend/local/verify-homepage.mjs
+```
 
 ### 在 Mac 上启动 MySQL 模式
 

@@ -50,6 +50,9 @@ class KnowledgeController {
                         rights.canRead(), rights.manage()));
             }
         }
+        if (enabled && workflow.canEnter(subject, KnowledgeWorkflow.TEAM_SCOPE)) {
+            available.add(new Scope(KnowledgeWorkflow.TEAM_SCOPE, KnowledgeWorkflow.TEAM_NAME, "EXTRACTIVE", true, false));
+        }
         if (enabled && workflow.canEnter(subject, KnowledgeWorkflow.DEMO_SCOPE)) {
             available.add(new Scope(KnowledgeWorkflow.DEMO_SCOPE, KnowledgeWorkflow.DEMO_NAME, "EXTRACTIVE", true, false));
         }
@@ -58,7 +61,7 @@ class KnowledgeController {
 
     @PostMapping("/{scopeId}/questions")
     KnowledgeWorkflow.Answer ask(@PathVariable String scopeId, @RequestBody JsonNode input, HttpServletRequest request) {
-        if (!enabled || !KnowledgeWorkflow.DEMO_SCOPE.equals(scopeId)) throw new FileWorkflowException(404, "NOT_FOUND");
+        if (!enabled || !(KnowledgeWorkflow.DEMO_SCOPE.equals(scopeId) || KnowledgeWorkflow.TEAM_SCOPE.equals(scopeId))) throw new FileWorkflowException(404, "NOT_FOUND");
         if (input == null || !input.isObject() || input.size() != 1 || !input.path("question").isTextual()) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }

@@ -13,6 +13,10 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("mysql")
 public class KnowledgeWorkflow {
+    public static final String TEAM_SCOPE = "campus-team";
+    public static final String TEAM_NAME = "团队协作资料库";
+    public record Topic(String topic, String title, String question, UUID fileId, UUID versionId) {}
+
     public static final String DEMO_SCOPE = "reimbursement-demo";
     public static final String DEMO_NAME = "合成报销知识库";
     private static final int MAX_QUESTION = 160;
@@ -51,12 +55,22 @@ public class KnowledgeWorkflow {
 
     public boolean canEnter(Subject subject, String scope) { return access.membership(subject, scope); }
 
+    /** 面向目录的投影只含当前成员获准查看的文件与版本，不透露其他资料的标题和数量。 */
+    public List<Topic> topics(Subject subject, String scope) { return access.topics(subject, scope); }
+
     public Answer ask(Subject subject, String scope, String question) {
         if (question == null || question.isBlank() || question.length() > MAX_QUESTION * 2
                 || question.codePointCount(0, question.length()) > MAX_QUESTION) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
         try {
+            if (TEAM_SCOPE.equals(scope)) {
+                var best = access.teamMatch(subject, scope, question);
+                if (best == null) return access.insufficient(subject, scope, "KNOWLEDGE_NO_EVIDENCE");
+                // 企业与校园文件都仅在本机摘取；发布事务重新检查来源版本、密级与权限。
+                return access.publish(subject, scope, best.source(), best.answer(), KnowledgeRetrieval.Method.LEXICAL,
+                        new DeepSeekKnowledgeGenerator.Result(DeepSeekKnowledgeGenerator.State.NOT_RUN, List.of()));
+            }
             // 先读已获准正文再排序。检索组件始终看不到被剔除的源、名称和版本。
             var best = retrieval.find(question, access.readable(subject, scope));
             if (best == null) return access.insufficient(subject, scope, "KNOWLEDGE_NO_EVIDENCE");
@@ -68,14 +82,14 @@ public class KnowledgeWorkflow {
             var generated = generator.generate(question, best);
             var result = generated.generated() ? generated.answer() : extractor.answer(best.passage());
             return access.publish(subject, scope, source, result, best.method(), generated);
-        } catch (FileWorkflowException error) {
-            access.refused(subject, error.status() == 401 ? "KNOWLEDGE_SESSION_ENDED" : "KNOWLEDGE_SCOPE_DENIED");
-            throw error;
-        } catch (DataAccessException | UncheckedIOException | IllegalStateException error) {
+        } catch (PrivateFileStorage.ReadFailure | DataAccessException | UncheckedIOException | IllegalStateException error) {
             // 数据源或权限判定失败时不返回部分答案。错误响应也不包含候选信息。
             try { access.unavailable(subject); }
             catch (DataAccessException auditUnavailable) { /* 审计库同样不可用时，保留原有的空结果错误。 */ }
             throw new FileWorkflowException(503, "KNOWLEDGE_UNAVAILABLE");
+        } catch (FileWorkflowException error) {
+            access.refused(subject, error.status() == 401 ? "KNOWLEDGE_SESSION_ENDED" : "KNOWLEDGE_SCOPE_DENIED");
+            throw error;
         }
     }
 }

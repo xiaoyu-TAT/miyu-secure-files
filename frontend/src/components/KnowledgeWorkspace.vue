@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { ApiError, askKnowledge, errorMessage, findCampusWebResults, summarizeCampusWebResults } from '../api/workflow'
 import type { CampusWebAnswer, KnowledgeAnswer, KnowledgeScope } from '../api/workflow'
 import HutbKnowledgeManagement from './HutbKnowledgeManagement.vue'
+import KnowledgeDirectory from './KnowledgeDirectory.vue'
 
 const props = defineProps<{ scope: KnowledgeScope }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const campus = computed(() => props.scope.id === 'hutb-public')
+// 阅读和维护有各自入口。只具备管理资格时入口直接展示管理工具，不加载问答和目录。
+const route = useRoute()
+const management = computed(() => campus.value && props.scope.manage && (!props.scope.canRead || route.query.view === 'manage'))
 const question = ref('')
 const questionField = ref<HTMLTextAreaElement>()
 const submittedQuestion = ref('')
@@ -53,6 +57,13 @@ function reviseQuestion() {
   questionField.value?.select()
 }
 
+/** 先让读者复核或编辑示例，点击提问时才按当前知识库的规则进行检索。 */
+async function useExample(value: string) {
+  question.value = value
+  await nextTick()
+  questionField.value?.focus()
+}
+
 // 分开显示检索与答复模式。本机 AI 只整理资料条目，答复仍使用可核对的原句。
 function answerMode(result: KnowledgeAnswer) {
   if (result.generation === 'LOCAL_MODEL') return '本机 AI 整理'
@@ -77,7 +88,8 @@ function resetAnswer() {
 watch(question, value => {
   if (submittedQuestion.value && value.trim() !== submittedQuestion.value) resetAnswer()
 }, { flush: 'sync' })
-watch(() => [props.scope.id, props.scope.canRead], resetAnswer, { flush: 'sync' })
+// 从引用标签页切回会重新获取范围对象；仅当范围或可读资格改变时清除本轮结果。
+watch([() => props.scope.id, () => props.scope.canRead], resetAnswer, { flush: 'sync' })
 // 上层按账号和知识库范围挂载工作台，切换会话或范围时不保留旧答复。
 onBeforeUnmount(resetAnswer)
 
@@ -148,17 +160,32 @@ async function submit() {
 </script>
 
 <template>
-  <header class="page-intro"><h1>{{ scope.name }}</h1></header>
-  <HutbKnowledgeManagement v-if="campus && scope.manage" @session-expired="emit('sessionExpired')" />
-  <section v-if="scope.canRead" class="panel workflow-panel" aria-label="知识库问答">
-    <p class="muted" id="search-scope">{{ campus ? '提问会查询校园资料，也会将清洗后的问题用于公开网页搜索。' : '仅在你有权查看的团队资料中查找答案。' }}</p>
+  <header class="page-intro knowledge-heading">
+    <h1>{{ management ? '校园资料管理' : scope.name }}</h1>
+    <RouterLink v-if="campus && scope.manage && scope.canRead" class="secondary-button"
+      :to="{ path: route.path, query: management ? {} : { view: 'manage' } }">{{ management ? '返回问答' : '管理校园资料' }}</RouterLink>
+  </header>
+  <HutbKnowledgeManagement v-if="management" @session-expired="emit('sessionExpired')" />
+  <section v-show="!management" v-if="scope.canRead" class="panel workflow-panel" aria-label="知识库问答">
+    <h2>资料问答</h2>
+    <!-- 输入前说明数据去向，用同一个描述关联问题框。清洗仅覆盖可识别的模式，不能承诺匿名。
+         日常团队库只在本机检索，单独启用的合成报销库则沿用其自身的生成配置。 -->
+    <p class="muted" id="search-scope">
+      <template v-if="campus">
+        提问时，密屿会查询校园资料，并自动将清洗后的搜索词发送给 DeepSeek 搜索公开网页。知识库原文和账号资料留在本机。
+        <strong>清洗可能有遗漏，请勿输入个人信息、内部资料或密码等凭据。</strong>
+      </template>
+      <template v-else-if="scope.id === 'campus-team'">密屿仅在本机查询你有权查看的团队资料。</template>
+      <template v-else>仅在你有权查看的团队资料中查找答案。</template>
+    </p>
     <form @submit.prevent="submit">
       <label>问题
-        <textarea ref="questionField" v-model="question" :placeholder="campus ? '例如：校园网怎么连接？' : '例如：报销需要哪些材料？'"
+        <textarea ref="questionField" v-model="question" :placeholder="campus ? '例如：校园网怎么连接？' : scope.id === 'campus-team' ? '输入与可查资料有关的问题' : '例如：报销需要哪些材料？'"
           rows="3" maxlength="160" aria-describedby="search-scope" required />
       </label>
       <button class="primary-button" :disabled="pending || !!webPhase || !question.trim()">提问</button>
     </form>
+    <!-- 本地答复和外部网页返回的标题、摘录与摘要均按纯文本展示，保留原文中的标记和特殊字符。 -->
     <div v-if="pending || message || response" class="knowledge-result">
       <h2 v-if="campus">知识库答复</h2>
       <p v-if="pending" role="status">{{ campus ? '正在查询知识库…' : '正在查找可用依据…' }}</p>
@@ -181,7 +208,7 @@ async function submit() {
                 target="_blank" rel="noopener">
                 {{ cite.title }}
               </RouterLink>
-              <RouterLink v-else :to="{ name: 'file', params: { fileId: cite.fileId } }" target="_blank" rel="noopener">
+              <RouterLink v-else :to="{ name: 'file', params: { fileId: cite.fileId }, query: scope.id === 'campus-team' ? { version: cite.versionId } : {} }" target="_blank" rel="noopener">
                 {{ cite.title }}
               </RouterLink>
               <small v-if="cite.publishedAt">发布于 {{ publishedDate(cite.publishedAt) }}</small>
@@ -217,9 +244,14 @@ async function submit() {
       </template>
     </section>
   </section>
+  <p v-if="!management && !scope.canRead" class="notice">暂无阅读权限，请联系平台管理员核对成员资格。</p>
+  <KnowledgeDirectory v-if="!management && scope.canRead && (campus || scope.id === 'campus-team')" :scope-id="scope.id"
+    @example="useExample" @session-expired="emit('sessionExpired')" />
 </template>
 
 <style scoped>
+.knowledge-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+#search-scope strong { display: block; color: var(--text); font-weight: 600; }
 .campus-web-answer { border-top: 1px solid var(--border); padding-top: 14px; }
 .campus-web-answer h2, .knowledge-result h2 { margin-bottom: 8px; }
 .campus-web-answer h3, .knowledge-result h3 { font-size: 14px; margin: 8px 0 4px; }

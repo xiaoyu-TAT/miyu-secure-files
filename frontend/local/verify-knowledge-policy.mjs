@@ -1,0 +1,173 @@
+/** 使用合成会话检查浏览器中的角色配置、菜单和授权目录；两种身份共用一份内存策略。 */
+import assert from 'node:assert/strict'
+
+export async function verifyKnowledgePolicy(context, origin) {
+  const manager = await context.newPage()
+  const member = await context.newPage()
+  const unexpected = []
+  const writes = []
+  let hasScope = true
+  let currentMember = 'js'
+  let topicsAvailable = true
+  let questionCount = 0
+  const scopeId = 'campus-team'
+  const permissions = [
+    ['USE_KNOWLEDGE', '使用知识库'], ['MANAGE_KNOWLEDGE', '管理校园资料库'],
+    ['MANAGE_FILES', '文件与分享'], ['UPLOAD_FILES', '上传文件'], ['MANAGE_ROLES', '管理角色配置'],
+  ].map(([code, name]) => ({ code, name }))
+  const menus = [
+    { code: 'TEAM_KNOWLEDGE', name: '团队知识库', permission: 'USE_KNOWLEDGE' },
+    { code: 'CAMPUS_KNOWLEDGE', name: '湖南工商大学知识库', permission: 'USE_KNOWLEDGE' },
+    { code: 'ROLE_SETTINGS', name: '角色与权限', permission: 'MANAGE_ROLES' },
+  ]
+  const platform = { code: 'SUPER_ADMIN', name: '校园平台管理员', editable: false, version: 1,
+    permissions: ['MANAGE_ROLES'], menus: ['ROLE_SETTINGS'] }
+  let employee = { code: 'COLLABORATOR', name: '商科任课教师', editable: true, version: 1, permissions: [], menus: [] }
+  const sources = Array.from({ length: 7 }, (_, index) => ({
+    topic: index < 5 ? '采购' : '客户支持', title: '协作指引 ' + (index + 1), question: '怎样核对第 ' + (index + 1) + ' 项材料？',
+    fileId: 'source-' + index, versionId: 'version-' + index,
+  }))
+
+  // HTML 与静态资源仍由外层加载实际 Vue 产物；本用例的业务接口全部在内存响应。
+  async function intercept(page, managerPage) {
+    await page.route('**/api/v1/**', async route => {
+      const path = new URL(route.request().url()).pathname.slice('/api/v1'.length)
+      const send = (data, status = 200) => route.fulfill({ status, json: data })
+      if (path === '/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
+      if (path === '/me') {
+        const role = managerPage ? platform : employee
+        return send({ id: managerPage ? 'gl' : currentMember, name: managerPage ? platform.name : currentMember,
+          email: 'member@example.invalid', roleCodes: [role.code], roleNames: [role.name], menus: role.menus, permissions: role.permissions })
+      }
+      if (managerPage && path === '/role-policies') return send({ roles: [platform, employee], permissions, menus })
+      if (managerPage && path === '/role-policies/COLLABORATOR' && route.request().method() === 'PUT') {
+        const update = route.request().postDataJSON()
+        writes.push(update)
+        if (update.version !== employee.version) return send({ code: 'CONFLICT' }, 409)
+        employee = { ...employee, permissions: update.permissions, menus: update.menus, version: employee.version + 1 }
+        return send(employee)
+      }
+      if (!managerPage && path === '/knowledge-bases') return send(hasScope
+        ? [{ id: scopeId, name: '协作资料库', mode: 'EXTRACTIVE', canRead: true, manage: false }] : [])
+      if (!managerPage && hasScope && path === '/knowledge-bases/' + scopeId + '/topics')
+        return send(topicsAvailable ? sources : [])
+      if (!managerPage && hasScope && path === '/knowledge-bases/' + scopeId + '/questions') {
+        questionCount++
+        const entry = sources.find(item => item.question === route.request().postDataJSON().question)
+        assert(entry)
+        return send({ status: 'ANSWERED', retrieval: 'LEXICAL', generation: 'DISABLED', answer: ['按演练清单核对。'], citations: [entry] })
+      }
+      unexpected.push(path)
+      return route.abort()
+    })
+  }
+  try {
+    await intercept(manager, true)
+    await intercept(member, false)
+    manager.setDefaultTimeout(6500)
+    member.setDefaultTimeout(6500)
+    await manager.goto(origin + '/settings/roles')
+    await manager.getByText(/拥有固定的管理权限/).waitFor()
+    assert.equal(await manager.getByRole('checkbox').count(), 0)
+    assert.equal(await manager.getByRole('button', { name: '保存配置' }).count(), 0)
+    await manager.getByRole('button', { name: /商科任课教师/ }).click()
+    const permission = name => manager.getByRole('group', { name: '业务权限' }).getByRole('checkbox', { name })
+    const menu = name => manager.getByRole('group', { name: '可见菜单' }).getByRole('checkbox', { name, exact: true })
+    const save = manager.getByRole('button', { name: '保存配置' })
+    const saved = manager.getByText('商科任课教师的配置已保存。', { exact: true })
+    const teamMenu = menu('团队知识库')
+    const campusMenu = menu('湖南工商大学知识库')
+    const use = permission(/^使用知识库/)
+    const manage = permission(/^管理校园资料库/)
+    await permission(/^上传文件/).check()
+    await manager.getByRole('status').filter({ hasText: /还需.*文件与分享/ }).waitFor()
+    assert(await save.isDisabled())
+    await permission(/^上传文件/).uncheck()
+    await manage.check()
+    await manager.getByRole('status').filter({ hasText: /还需.*使用知识库/ }).waitFor()
+    await manage.uncheck()
+    await teamMenu.check()
+    await manager.getByRole('status').filter({ hasText: /还需.*使用知识库/ }).waitFor()
+    await campusMenu.check()
+    await manage.check()
+    assert(await teamMenu.isChecked() && await campusMenu.isChecked() && await manage.isChecked())
+    assert.equal(await use.isChecked(), false)
+    await manager.getByRole('status').filter({ hasText: /还需.*使用知识库/ }).waitFor()
+    assert(await save.isDisabled())
+    assert.equal(writes.length, 0)
+    await use.check()
+    await save.click()
+    await saved.waitFor()
+    assert.deepEqual(new Set(writes[0].permissions), new Set(['MANAGE_KNOWLEDGE', 'USE_KNOWLEDGE']))
+    assert.deepEqual(new Set(writes[0].menus), new Set(['TEAM_KNOWLEDGE', 'CAMPUS_KNOWLEDGE']))
+    await manager.reload()
+    await manager.getByRole('button', { name: /商科任课教师/ }).click()
+    assert(await teamMenu.isChecked() && await use.isChecked() && await manage.isChecked())
+    console.log('通过：固定管理员只读、菜单与子权限可先勾选、提示缺少父权限、管理员明确授权后可保存，刷新保留。')
+
+    await member.goto(origin + '/knowledge/' + scopeId)
+    await member.getByRole('link', { name: '团队知识库', exact: true }).waitFor()
+    // 日常团队库有独立的本机检索规则。成员不应看到校园问答的外部搜索提示。
+    const scopeNotice = member.locator('#search-scope')
+    await scopeNotice.waitFor()
+    assert.match(await scopeNotice.innerText(), /本机.*有权查看的团队资料/)
+    assert.doesNotMatch(await scopeNotice.innerText(), /DeepSeek|公开网页搜索/)
+    const directory = member.getByRole('region', { name: '可查资料' })
+    await directory.getByText('7 份资料 · 2 个主题').waitFor()
+    assert.equal(await directory.getByRole('listitem').count(), 5)
+    await directory.getByRole('button', { name: '下一页' }).click()
+    await directory.getByRole('link', { name: sources[6].title }).waitFor()
+    assert.equal(await directory.getByRole('listitem').count(), 2)
+    await directory.getByLabel('资料主题').selectOption('客户支持')
+    await directory.getByLabel('查找资料').fill('不存在的题名')
+    await directory.getByText('没有符合条件的资料。').waitFor()
+    await directory.getByLabel('查找资料').fill(sources[6].title)
+    const source = directory.getByRole('link', { name: sources[6].title })
+    assert.equal(await source.getAttribute('target'), '_blank')
+    assert.equal(await source.getAttribute('href'), '/files/' + sources[6].fileId + '?version=' + sources[6].versionId)
+    await directory.getByRole('button', { name: '填入示例问题：' + sources[6].question }).click()
+    const input = member.getByLabel('问题', { exact: true })
+    assert.equal(await input.inputValue(), sources[6].question)
+    assert.equal(questionCount, 0)
+    await member.getByRole('button', { name: '提问' }).click()
+    await member.getByRole('list', { name: '来源引用' }).getByRole('link', { name: sources[6].title }).waitFor()
+    assert.equal(questionCount, 1)
+    topicsAvailable = false
+    await member.reload()
+    await directory.getByText('当前账号暂无可查资料。').waitFor()
+    // 切换至另一个有同一角色但无资料库成员范围的模拟账号，目录和问答都须消失。
+    hasScope = false
+    currentMember = 'jg'
+    await member.reload()
+    await member.getByText(/当前账号暂无可用的知识库范围/).waitFor()
+    assert.equal(await directory.count(), 0)
+    assert.equal(await input.count(), 0)
+    await member.getByRole('link', { name: '湖南工商大学知识库' }).click()
+    await member.getByRole('heading', { name: '湖南工商大学知识库' }).waitFor()
+    await member.getByText(/当前账号暂无可用的知识库范围/).waitFor()
+    // 只取消一个菜单时，保留原作用域权限及另一个知识库入口。
+    await teamMenu.uncheck()
+    await save.click()
+    await saved.waitFor()
+    assert.deepEqual(writes[1].menus, ['CAMPUS_KNOWLEDGE'])
+    assert.deepEqual(new Set(writes[1].permissions), new Set(['MANAGE_KNOWLEDGE', 'USE_KNOWLEDGE']))
+    await member.reload()
+    await member.getByRole('heading', { name: '湖南工商大学知识库' }).waitFor()
+    assert.equal(await member.getByRole('link', { name: '团队知识库', exact: true }).count(), 0)
+    await member.getByRole('link', { name: '湖南工商大学知识库' }).waitFor()
+    await use.uncheck()
+    assert.equal(await manage.isChecked(), false)
+    assert.equal(await teamMenu.isChecked(), false)
+    assert.equal(await campusMenu.isChecked(), false)
+    await save.click()
+    await saved.waitFor()
+    assert.deepEqual(writes[2], { permissions: [], menus: [], version: 3 })
+    await member.reload()
+    await member.getByRole('heading', { name: '暂无可用菜单' }).waitFor()
+    assert.equal(await member.getByRole('link', { name: /知识库/ }).count(), 0)
+    assert.deepEqual(unexpected, [])
+    console.log('通过：团队目录分页、主题与标题筛选、示例填入后手动提交、来源链接、无资料及无范围提示、撤权后移除菜单。')
+  } finally {
+    await Promise.all([member.close(), manager.close()])
+  }
+}

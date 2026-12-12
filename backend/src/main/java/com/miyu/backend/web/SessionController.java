@@ -24,18 +24,31 @@ class SessionController {
 
     private static final String COOKIE = "refreshToken";
     private final LocalSessions sessions;
+    private final LoginCaptchas captchas;
+    private final MinuteLimit captchaLimit = new MinuteLimit(60);
     private final MinuteLimit loginLimit = new MinuteLimit(40);
     private final MinuteLimit refreshLimit = new MinuteLimit(100);
 
-    SessionController(LocalSessions sessions) { this.sessions = sessions; }
+    SessionController(LocalSessions sessions, LoginCaptchas captchas) {
+        this.sessions = sessions;
+        this.captchas = captchas;
+    }
 
-    record Login(String email, String password, Boolean rememberMe) {}
+    record Login(String loginName, String email, String password, Boolean rememberMe, String captchaId, String captchaAnswer) {}
     record PasswordChange(String currentPassword, String newPassword) {}
+
+    /** 匿名浏览器经同源 POST 领取新题；单独限流，发题不会用掉已有账号的登录名额。 */
+    @PostMapping("/auth/captcha")
+    LoginCaptchas.Challenge captcha() {
+        captchaLimit.take();
+        return captchas.issue();
+    }
 
     @PostMapping("/auth/login")
     ResponseEntity<LocalSessions.SessionView> login(@RequestBody Login input, HttpServletRequest request) {
         loginLimit.take();
-        return issued(sessions.login(input.email(), input.password(), Boolean.TRUE.equals(input.rememberMe()),
+        captchas.consume(input.captchaId(), input.captchaAnswer());
+        return issued(sessions.login(input.loginName(), input.email(), input.password(), Boolean.TRUE.equals(input.rememberMe()),
                 LocalWebConfiguration.trace(request), request.getRemoteAddr()));
     }
 

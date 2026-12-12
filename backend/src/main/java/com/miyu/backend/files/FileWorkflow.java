@@ -59,7 +59,7 @@ public class FileWorkflow {
 
     public record FileInfo(UUID id, UUID versionId, String name, UUID owner, String securityLevel) {}
     public record FilePayload(String name, String mediaType, byte[] body, Integer previewPage, Integer previewPages) {}
-    private record ContentVersion(PrivateFileStorage.Stored metadata, String mediaType, long size, String integrity) {}
+    private record ContentVersion(PrivateFileStorage.Stored metadata, String mediaType, String integrity) {}
     private record ClassificationAudit(String status, String confirmedLevel, UUID suggestionRequest,
                                        LocalTextClassification.Fixture fixture, LocalDateTime expiresAt) {}
 
@@ -67,9 +67,9 @@ public class FileWorkflow {
 
     public record Audit(UUID requestId, String action, String outcome, String reasonCode, UUID accessRequestId, UUID grantId) {}
 
-    private record Account(UUID id, UUID department, List<String> roles) {
+    private record Account(UUID id, UUID department, List<String> permissions) {
         boolean mayWorkWithFiles() {
-            return roles.contains("EMPLOYEE") || roles.contains("ADMIN");
+            return permissions.contains("MANAGE_FILES");
         }
     }
 
@@ -106,7 +106,7 @@ public class FileWorkflow {
         if (securityLevel == null || !List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED").contains(securityLevel)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
-        if (applicantId != null && (applicantId.equals(owner.id()) || !eligibleApplicant(applicantId))) {
+        if (applicantId != null && (applicantId.equals(owner.id()) || !RolePermissions.permissions(db, applicantId).containsAll(List.of("MANAGE_FILES", "REQUEST_ACCESS")))) {
             throw new FileWorkflowException(422, "POLICY_BLOCKED");
         }
 
@@ -153,7 +153,7 @@ public class FileWorkflow {
                     size_bytes, sha256, cipher_nonce, integrity_status, created_at)
                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 'VERIFIED', ?)
                 """).params(version.toString(), file.toString(), owner.id().toString(), stored.key().toString(),
-                        mediaType, body.length, stored.digest(), stored.nonce(), now).update();
+                        mediaType, stored.size(), stored.digest(), stored.nonce(), now).update();
         db.sql("UPDATE file_entries SET current_version_id = ? WHERE id = ?")
                 .params(version.toString(), file.toString()).update();
         audit(call, "FILE_UPLOAD", "SUCCESS", file, applicantId, null, null, null, classification);
@@ -219,7 +219,7 @@ public class FileWorkflow {
 
     private Account requireUploadActor(Call call, String action) {
         Account owner = actor(call);
-        if (!owner.mayWorkWithFiles()) {
+        if (!owner.mayWorkWithFiles() || !owner.permissions().contains("UPLOAD_FILES")) {
             throw deny(call, action, null, owner.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
         }
         return owner;
@@ -254,7 +254,15 @@ public class FileWorkflow {
             throw deny(call, action, fileId, caller.id(), source == null ? null : source.request(),
                     source == null ? null : source.id(), 415, "PREVIEW_UNSUPPORTED", "PREVIEW_UNSUPPORTED");
         }
-        byte[] content = storage.read(version.metadata());
+        byte[] content;
+        try {
+            content = storage.read(version.metadata());
+        } catch (PrivateFileStorage.ReadFailure failure) {
+            // 文件和授权已核对，正文故障单列为失败；保留实际授权和申请关联，便于区分撤权与原件故障。
+            audit(call, action, "FAILURE", fileId, caller.id(), source == null ? null : source.request(),
+                    source == null ? null : source.id(), failure.code());
+            throw failure;
+        }
         FilePayload payload;
         if (!download && "application/pdf".equals(version.mediaType())) {
             PdfPreview.Page preview = PdfPreview.render(content, page);
@@ -291,7 +299,7 @@ public class FileWorkflow {
                 FROM file_versions WHERE id = ? AND file_id = ?
                 """ + (lock ? " FOR SHARE" : "")).params(version.toString(), file.toString()).query((row, index) ->
                         new ContentVersion(new PrivateFileStorage.Stored(uuid(row, "storage_key"), row.getBytes("cipher_nonce"),
-                                row.getBytes("sha256")), row.getString("media_type"), row.getLong("size_bytes"),
+                                row.getBytes("sha256"), row.getLong("size_bytes")), row.getString("media_type"),
                                 row.getString("integrity_status"))).single();
     }
 
@@ -309,14 +317,31 @@ public class FileWorkflow {
         if (!file.owner().equals(actor) && activeView(grants(id, actor), now()).isEmpty()) return Optional.empty();
         var version = contentVersion(id, versionId, true);
         if (!"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
-                || version.size() < 1 || version.size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
+                || version.metadata().size() < 1 || version.metadata().size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
         return Optional.of(new KnowledgeText(file, read ? new String(storage.read(version.metadata()), StandardCharsets.UTF_8) : null));
+    }
+
+    /** 团队目录只登记已核验的具体版本。发布前按原文件行锁复核，并认证磁盘正文。 */
+    Optional<FileInfo> verifyTeamSource(UUID actor, UUID id, UUID versionId, String approvedLevel) {
+        var selected = findLockedFile(id);
+        if (selected.isEmpty()) return Optional.empty();
+        FileInfo file = selected.orElseThrow().info();
+        if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
+        if (!file.owner().equals(actor) && activeView(grants(id, actor), now()).isEmpty()) return Optional.empty();
+        var version = contentVersion(id, versionId, true);
+        if (!"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
+        storage.read(version.metadata());
+        return Optional.of(file);
     }
 
     /** 首次查看来自指定员工。已有查看权可另申请下载；唯一索引按单项权限处理并发待审。 */
     public UUID request(Call call, UUID fileId, boolean view, boolean download, String reason) {
         if (!view && !download) throw new FileWorkflowException(400, "INVALID_INPUT");
         Account caller = actor(call);
+        if (!caller.mayWorkWithFiles()) throw deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(),
+                null, null, 404, "NOT_FOUND", "NOT_FOUND");
+        if (!caller.permissions().contains("REQUEST_ACCESS")) throw deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(),
+                null, null, 403, "FORBIDDEN", "NO_GRANT");
         FileRow file = lockedFile(call, fileId, "ACCESS_REQUEST_SUBMITTED");
         LocalDateTime observedAt = now();
         List<Grant> current = grants(fileId, caller.id()).stream().filter(grant -> grant.activeAt(observedAt)).toList();
@@ -358,7 +383,7 @@ public class FileWorkflow {
      */
     public Decision decide(Call call, UUID requestId, boolean approve, Instant expiresAt, String reason) {
         Account admin = actor(call);
-        if (!admin.roles().contains("ADMIN")) {
+        if (!admin.permissions().contains("APPROVE_ACCESS")) {
             throw deny(call, "ACCESS_DECISION", null, admin.id(), requestId, null, 403, "FORBIDDEN", "NO_GRANT");
         }
         RequestRow initial = findRequest(call, requestId);
@@ -373,8 +398,9 @@ public class FileWorkflow {
                     null, 409, "REQUEST_DECIDED", "REQUEST_DECIDED");
         }
         LocalDateTime now = now();
-        boolean eligible = request.view() ? request.applicant().equals(file.applicant()) && eligibleApplicant(request.applicant())
-                : active(request.applicant()) && grants(request.file(), request.applicant()).stream()
+        // REQUEST_ACCESS 约束新的提交。待审申请已经登记，只在批准时复核在职、文件功能及对应文件范围。
+        boolean eligible = request.view() ? request.applicant().equals(file.applicant()) && canReceiveGrant(request.applicant())
+                : canReceiveGrant(request.applicant()) && active(request.applicant()) && grants(request.file(), request.applicant()).stream()
                         .anyMatch(grant -> grant.view() && grant.activeAt(now));
         if (approve && !eligible) {
             throw deny(call, "ACCESS_DECISION", request.file(), request.applicant(), requestId,
@@ -408,7 +434,7 @@ public class FileWorkflow {
         Account caller = actor(call);
         FileRow file = lockedFile(call, fileId, "ACL_REVOKED");
         LocalDateTime observedAt = now();
-        if (!canManage(caller, file, observedAt)) {
+        if (!caller.mayWorkWithFiles() || !canManage(caller, file, observedAt)) {
             throw deny(call, "ACL_REVOKED", fileId, caller.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
         }
         record Target(UUID subject, UUID request, LocalDateTime revokedAt) {}
@@ -428,7 +454,7 @@ public class FileWorkflow {
     /** ACL 管理权不附带查看正文。查询和撤权共用所有者或显式 MANAGE_ACL 判断。 */
     public void requireAclManagement(Call call, UUID fileId) {
         Account caller = actor(call);
-        if (!canManage(caller, lockedFile(call, fileId, "ACL_VIEW"), now())) {
+        if (!caller.mayWorkWithFiles() || !canManage(caller, lockedFile(call, fileId, "ACL_VIEW"), now())) {
             throw deny(call, "ACL_VIEW", fileId, caller.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
         }
     }
@@ -441,7 +467,7 @@ public class FileWorkflow {
     /** 只向已授权的审计员或管理员返回同一文件的审计轨迹，不联查或交付文件内容。 */
     public List<Audit> auditTrail(Call call, UUID fileId) {
         Account caller = actor(call);
-        if (!caller.roles().contains("AUDITOR") && !caller.roles().contains("ADMIN")) {
+        if (!caller.permissions().contains("VIEW_AUDIT")) {
             throw new FileWorkflowException(403, "FORBIDDEN");
         }
         return db.sql("""
@@ -453,6 +479,9 @@ public class FileWorkflow {
     }
 
     private Grant checkRead(Call call, Account caller, FileRow file, boolean download) {
+        // 角色失去文件功能后，旧所有权与 ACL 继续保存，但本次访问与原先无可见范围时同样返回 404。
+        if (!caller.mayWorkWithFiles()) throw deny(call, download ? "FILE_DOWNLOAD" : "FILE_VIEW",
+                file.info().id(), caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
         if (file.info().owner().equals(caller.id())) return null;
         LocalDateTime now = now();
         UUID fileId = file.info().id();
@@ -474,8 +503,16 @@ public class FileWorkflow {
             Grant grant = historical.get();
             String reason = grant.deniedReason();
             audit(call, action, "DENIED", fileId, caller.id(), grant.request(), grant.id(), reason);
+            if (!caller.permissions().contains("REQUEST_ACCESS")) {
+                throw new FileWorkflowException(403, reason, Map.of("reasonCode", reason));
+            }
             throw new FileWorkflowException(403, reason, Map.of("reasonCode", reason, "requestablePermissions",
                     missingDownload ? List.of("DOWNLOAD") : List.of("VIEW", "DOWNLOAD")));
+        }
+        if (missingDownload && caller.permissions().contains("REQUEST_ACCESS")) {
+            audit(call, action, "DENIED", fileId, caller.id(), null, null, "DOWNLOAD_NOT_GRANTED");
+            throw new FileWorkflowException(403, "DOWNLOAD_NOT_GRANTED",
+                    Map.of("reasonCode", "DOWNLOAD_NOT_GRANTED", "requestablePermissions", List.of("DOWNLOAD")));
         }
         throw deny(call, action, fileId, caller.id(), null, null, 403,
                 missingDownload ? "DOWNLOAD_NOT_GRANTED" : "ACCESS_REQUESTABLE",
@@ -503,16 +540,11 @@ public class FileWorkflow {
         UUID department = db.sql("SELECT department_id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password")
                 .param(call.actorId().toString()).query(String.class).optional().map(UUID::fromString)
                 .orElseThrow(() -> new FileWorkflowException(401, "UNAUTHENTICATED"));
-        List<String> roles = db.sql("SELECT role_id FROM account_roles WHERE account_id = ?")
-                .param(call.actorId().toString()).query(String.class).list();
-        return new Account(call.actorId(), department, roles);
+        return new Account(call.actorId(), department, RolePermissions.permissions(db, call.actorId()));
     }
 
-    private boolean eligibleApplicant(UUID account) {
-        return db.sql("""
-                SELECT EXISTS(SELECT 1 FROM accounts a JOIN account_roles r ON r.account_id = a.id
-                    WHERE a.id = ? AND a.status = 'ACTIVE' AND r.role_id IN ('EMPLOYEE', 'ADMIN'))
-                """).param(account.toString()).query(Boolean.class).single();
+    private boolean canReceiveGrant(UUID account) {
+        return RolePermissions.has(db, account, "MANAGE_FILES");
     }
 
     private boolean active(UUID account) {
@@ -587,7 +619,7 @@ public class FileWorkflow {
     }
 
     private static boolean isDesignated(Account caller, FileRow file) {
-        return caller.mayWorkWithFiles() && caller.id().equals(file.applicant());
+        return caller.mayWorkWithFiles() && caller.permissions().contains("REQUEST_ACCESS") && caller.id().equals(file.applicant());
     }
 
     private static Instant calculateExpiry(Instant requested, Instant now) {

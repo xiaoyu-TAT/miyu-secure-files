@@ -21,7 +21,7 @@ class WorkspaceEntry {
         index = new FileSystemResource(frontend.resolve("index.html").toAbsolutePath());
     }
 
-    @GetMapping({"/", "/employee", "/admin", "/auditor", "/files/{id}", "/login", "/shares", "/s", "/knowledge/{scope}",
+    @GetMapping({"/", "/employee", "/admin", "/auditor", "/files/{id}", "/login", "/shares", "/s", "/settings/roles", "/audit/overview", "/audit/denied", "/knowledge/{scope}",
             "/knowledge/hutb-public/source/{documentId}/{versionId}"})
     ResponseEntity<Resource> index() {
         if (!index.exists()) return ResponseEntity.notFound().build();

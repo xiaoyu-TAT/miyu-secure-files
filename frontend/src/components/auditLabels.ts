@@ -3,6 +3,7 @@ import type { Audit } from '../api/workflow'
 // 列表文案与审计事件码分开维护。历史记录和接口仍使用原码，新增事件漏配时可在追踪详情核对原码。
 export const actionLabels: Readonly<Record<string, string>> = {
   LOGIN: '登录',
+  ROLE_POLICY_UPDATED: '更新角色权限与菜单',
   FILE_UPLOAD: '上传文件',
   FILE_VIEW: '查看文件',
   FILE_DOWNLOAD: '下载文件',
@@ -37,8 +38,21 @@ export const outcomeLabels: Readonly<Record<string, string>> = {
   FAILURE: '失败',
 }
 
+/** 审计详情使用事件保存时的代码。新版本增加的权限或菜单仍显示原码，便于核查历史记录。 */
+const policyLabels: Readonly<Record<string, string>> = {
+  MANAGE_FILES: '文件与分享', UPLOAD_FILES: '上传文件', REQUEST_ACCESS: '提交访问申请',
+  APPROVE_ACCESS: '审批访问申请', VIEW_AUDIT: '查阅审计', USE_KNOWLEDGE: '使用知识库',
+  MANAGE_KNOWLEDGE: '管理校园资料库', MANAGE_ROLES: '管理角色配置',
+  FILES: '文件工作台', SHARES: '我的分享', APPROVALS: '审批工作台', AUDIT_OVERVIEW: '审计概览',
+  AUDIT_EVENTS: '事件检索', AUDIT_DENIED: '拒绝事件', TEAM_KNOWLEDGE: '团队知识库',
+  CAMPUS_KNOWLEDGE: '湖南工商大学知识库', ROLE_SETTINGS: '角色与权限',
+}
+export function policyText(codes: readonly string[]) {
+  return codes.map(code => policyLabels[code] ?? code).join('、') || '无'
+}
+
 export const reasonLabels: Readonly<Record<string, string>> = {
-  INVALID_CREDENTIALS: '邮箱或密码有误',
+  INVALID_CREDENTIALS: '账号或密码有误',
   QUOTA_EXCEEDED: '超出账号存储配额',
   BASE_ACCESS: '使用已有访问权限',
   ACL_ACTIVE: '使用有效授权',
@@ -48,6 +62,9 @@ export const reasonLabels: Readonly<Record<string, string>> = {
   NO_GRANT: '没有所需权限',
   NOT_FOUND: '找不到涉及对象',
   PREVIEW_UNSUPPORTED: '文件格式不支持预览',
+  FILE_CONTENT_MISSING: '找不到文件原件',
+  FILE_CONTENT_UNREADABLE: '读取文件原件失败',
+  FILE_INTEGRITY_FAILED: '原件未通过完整性校验',
   ALREADY_AUTHORIZED: '已拥有申请的权限',
   REQUEST_PENDING: '已有同类申请待审批',
   REQUEST_DECIDED: '该申请已审批',

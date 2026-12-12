@@ -2,9 +2,12 @@ package com.miyu.backend.web;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
+import com.miyu.backend.files.FileWorkflowException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +19,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 在 MySQL 8.4 的真实排序规则、身份范围及时间边界下核对工作台分页投影。 */
 @EnabledIfEnvironmentVariable(named = "MIYU_TEST_MYSQL", matches = "true")
@@ -25,6 +29,43 @@ class WorkflowQueriesTests {
     @Autowired JdbcClient db;
     @Autowired Environment environment;
     @Autowired TransactionTemplate transaction;
+
+    /** 带标点的业务名称只能按字面值查找。相同名称出现在两个账号时，查询结果仍限当前所有者。 */
+    @Test
+    void bindsPunctuationAsTextAndRestrictsQueryOptions() {
+        var queries = new WorkflowQueries(db);
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), colleague = UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        String name = "合成 A&B's_50% 报表.txt";
+        try {
+            fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成检索组')").param(department.toString()).update();
+            for (UUID account : List.of(owner, colleague)) {
+                fixtures.sql("""
+                        INSERT INTO accounts (id, department_id, username, display_name, email, password_hash, status)
+                        VALUES (?, ?, ?, '合成检索员工', ?, 'fixture-no-login', 'ACTIVE')
+                        """).params(account.toString(), department.toString(), account.toString(), account + "@example.invalid").update();
+            }
+            transaction.executeWithoutResult(tx -> {
+                UUID visible = UUID.randomUUID();
+                file(visible, owner, department, name);
+                file(UUID.randomUUID(), colleague, department, name);
+                file(UUID.randomUUID(), owner, department, "合成 A&B's 500 报表.txt");
+                var page = queries.files(owner, "B's_50%", "ALL", null, null, null, null, null, "NAME_ASC", 1, 10);
+                assertThat(page.total()).isOne();
+                assertThat(page.items()).extracting(WorkflowQueries.FileView::id).containsExactly(visible);
+                // 范围和排序只能从已有选项选择，不允许把请求值拼入 SQL 结构。
+                assertThatThrownBy(() -> queries.files(owner, "", "ALL", null, null, null, null, null, "UNLISTED", 1, 10))
+                        .isInstanceOfSatisfying(FileWorkflowException.class, error -> assertThat(error.status()).isEqualTo(400));
+                assertThatThrownBy(() -> queries.files(owner, "", "UNLISTED", null, null, null, null, null, "NAME_ASC", 1, 10))
+                        .isInstanceOfSatisfying(FileWorkflowException.class, error -> assertThat(error.status()).isEqualTo(400));
+                tx.setRollbackOnly();
+            });
+        } finally {
+            fixtures.sql("DELETE FROM accounts WHERE department_id = ?").param(department.toString()).update();
+            fixtures.sql("DELETE FROM departments WHERE id = ?").param(department.toString()).update();
+        }
+    }
 
     @Test
     void auditTextAndIdsUseTheirOwnCharacterSetsAndMineStaysWithinApplicant() {
@@ -90,6 +131,73 @@ class WorkflowQueriesTests {
             fixtures.sql("DELETE FROM accounts WHERE id IN (?, ?)").params(owner.toString(), applicant.toString()).update();
             fixtures.sql("DELETE FROM departments WHERE id = ?").param(department.toString()).update();
         }
+    }
+
+    @Test
+    void directoryUsesCurrentFileCapabilityForEveryRoleAndOmitsTheCaller() {
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        var queries = new WorkflowQueries(db);
+        String marker = UUID.randomUUID().toString();
+        UUID caller = UUID.randomUUID(), manager = UUID.randomUUID(), platform = UUID.randomUUID(), custom = UUID.randomUUID();
+        try {
+            fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成目录组')").param(marker).update();
+            fixtures.sql("INSERT INTO roles (id, name) VALUES (?, '合成目录角色')").param(marker).update();
+            for (var entry : java.util.Map.of(caller, "COLLABORATOR", manager, "ADMIN", platform, "SUPER_ADMIN", custom, marker).entrySet()) {
+                String id = entry.getKey().toString();
+                fixtures.sql("""
+                        INSERT INTO accounts (id, department_id, username, display_name, email, password_hash, status)
+                        VALUES (?, ?, ?, ?, ?, 'fixture-no-login', 'ACTIVE')
+                        """).params(id, marker, id, marker, id + "@example.invalid").update();
+                fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, ?)").params(id, entry.getValue()).update();
+            }
+            assertThat(queries.people(caller, marker, false)).extracting(WorkflowQueries.User::id).containsExactlyInAnyOrder(manager, platform);
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'MANAGE_FILES')").param(marker).update();
+            assertThat(queries.people(caller, marker, false)).extracting(WorkflowQueries.User::id).containsExactlyInAnyOrder(manager, platform, custom);
+            assertThat(queries.people(caller, marker, true)).extracting(WorkflowQueries.User::id).containsExactlyInAnyOrder(manager, platform);
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'REQUEST_ACCESS')").param(marker).update();
+            assertThat(queries.people(caller, marker, true)).extracting(WorkflowQueries.User::id).containsExactlyInAnyOrder(manager, platform, custom);
+            fixtures.sql("UPDATE accounts SET status = 'DISABLED' WHERE id = ?").param(custom.toString()).update();
+            assertThat(queries.people(caller, marker, false)).extracting(WorkflowQueries.User::id).containsExactlyInAnyOrder(manager, platform);
+        } finally {
+            fixtures.sql("DELETE r FROM account_roles r JOIN accounts a ON a.id = r.account_id WHERE a.department_id = ?")
+                    .param(marker).update();
+            fixtures.sql("DELETE FROM accounts WHERE department_id = ?").param(marker).update();
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(marker).update();
+            fixtures.sql("DELETE FROM roles WHERE id = ?").param(marker).update();
+            fixtures.sql("DELETE FROM departments WHERE id = ?").param(marker).update();
+        }
+    }
+
+    @Test
+    void auditSummaryIncludesSevenShanghaiDatesWithMidnightBoundariesAndEmptyDays() {
+        var queries = new WorkflowQueries(db);
+        // 远离演示数据时间且全部回滚，避免测试与本机正常审计互相计数。
+        LocalDate through = LocalDate.of(2055, 3, 1);
+        LocalDate first = through.minusDays(6);
+        Instant start = first.atStartOfDay(WorkflowQueries.AUDIT_ZONE).toInstant();
+        Instant end = through.plusDays(1).atStartOfDay(WorkflowQueries.AUDIT_ZONE).toInstant();
+        UUID file = UUID.randomUUID(), actor = UUID.randomUUID();
+        transaction.executeWithoutResult(tx -> {
+            auditEvent(file, actor, start.minusSeconds(1));
+            auditEvent(file, actor, start);
+            auditEvent(file, actor, start, "DENIED");
+            auditEvent(file, actor, end.minusSeconds(1), "FAILURE");
+            auditEvent(file, actor, end, "DENIED");
+            var summary = queries.auditSummary(through);
+            assertThat(summary.timeZone()).isEqualTo("Asia/Shanghai");
+            assertThat(summary.from()).isEqualTo(first);
+            assertThat(summary.through()).isEqualTo(through);
+            assertThat(summary.todayOperations()).isOne();
+            assertThat(summary.activeActors()).isOne();
+            assertThat(summary.blockedOperations()).isZero();
+            assertThat(summary.days()).hasSize(7);
+            assertThat(summary.days().getFirst()).isEqualTo(new WorkflowQueries.AuditDay(first, 1, 1, 0));
+            assertThat(summary.days().get(1)).isEqualTo(new WorkflowQueries.AuditDay(first.plusDays(1), 0, 0, 0));
+            assertThat(summary.days().getLast()).isEqualTo(new WorkflowQueries.AuditDay(through, 0, 0, 1));
+            tx.setRollbackOnly();
+        });
     }
 
     private void file(UUID id, UUID owner, UUID department, String name) {

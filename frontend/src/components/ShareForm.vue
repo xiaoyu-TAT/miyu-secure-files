@@ -5,7 +5,7 @@ import { api, ApiError, createShare, errorMessage } from '../api/workflow'
 import type { Capabilities, FileView, SharePermission, User } from '../api/workflow'
 
 // 本组件只负责当前文件的具名邀请及一次交付。管理页只读内部业务记录。
-const props = defineProps<{ file: FileView }>()
+const props = defineProps<{ file: FileView; showShares: boolean }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const limits = ref<Capabilities>()
 const members = ref<User[]>([])
@@ -89,11 +89,11 @@ async function copyLink() {
 <template>
   <section id="share-create" class="panel workflow-panel" aria-labelledby="share-create-title" tabindex="-1">
     <h2 id="share-create-title">创建指定收件人分享</h2>
-    <RouterLink :to="{ name: 'shares' }">管理我的分享</RouterLink>
+    <RouterLink v-if="showShares" :to="{ name: 'shares' }">管理我的分享</RouterLink>
     <p v-if="!file.previewAvailable && !canDownload">此文件需要下载权限才能发起分享。</p>
     <template v-else-if="!url">
       <form class="inline-form" @submit.prevent="run(searchMembers)">
-        <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名或企业邮箱" /></label>
+        <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名或邮箱" /></label>
         <button class="secondary-button" :disabled="busy">搜索成员</button>
       </form>
       <form @submit.prevent="create">

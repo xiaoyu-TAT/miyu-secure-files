@@ -40,9 +40,23 @@ function deferred() {
 }
 
 async function prepare(context) {
-  const state = { person: owner, uploadPosts: 0, refreshExpired: false, directoryDown: false, policyDown: false,
-    fileFailure: false, requestFailure: false, uploadMode: 'ok', unknownName: '', delayedSearch: undefined }
+  const state = { person: owner, features: ['MANAGE_FILES', 'UPLOAD_FILES', 'REQUEST_ACCESS'], uploadPosts: 0, refreshExpired: false, directoryDown: false, policyDown: false,
+    fileFailure: false, requestFailure: false, uploadMode: 'ok', unknownName: '', delayedSearch: undefined, captchaCount: 0 }
   const routes = []
+  const page = context.pages()[0] ?? await context.newPage()
+  // 这个 .test 域的接口全部由本文件模拟，用可见的合成 PNG 检查表单收发字段与失败后换图。
+  const fixtureImage = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 112
+    canvas.height = 36
+    const pen = canvas.getContext('2d')
+    pen.fillStyle = '#202124'
+    pen.fillRect(0, 0, 112, 36)
+    pen.font = 'bold 24px monospace'
+    pen.fillStyle = '#eeeeef'
+    pen.fillText('A2B6', 18, 27)
+    return canvas.toDataURL('image/png')
+  })
   await context.route('**/*', async route => {
     const req = route.request()
     const url = new URL(req.url())
@@ -59,14 +73,42 @@ async function prepare(context) {
       state.lateRefresh.started.release()
       await state.lateRefresh.done.wait
     }
-    if (path === '/auth/refresh' || path === '/auth/login') return state.refreshExpired && path === '/auth/refresh'
+    if (path === '/auth/captcha') {
+      state.captchaCount++
+      if (state.failNextImage) {
+        state.failNextImage = false
+        return json({ message: '合成图片暂不可用' }, 503)
+      }
+      const challengeId = uuid(state.captchaCount)
+      state.challenge = challengeId
+      const expiresIn = state.nextLifetime ?? 120
+      state.nextLifetime = undefined
+      const slow = state.slowImage
+      if (slow) {
+        state.slowImage = undefined
+        slow.started.release()
+        await slow.done.wait
+      }
+      await json({ challengeId, image: fixtureImage, expiresIn })
+      slow?.finished.release()
+      return
+    }
+    if (path === '/auth/login') {
+      const proof = req.postDataJSON()
+      const ok = !!proof.loginName && proof.captchaId === state.challenge && proof.captchaAnswer?.toUpperCase() === 'A2B6'
+      state.challenge = undefined
+      return ok ? json({ accessToken: 'synthetic-workspace-session', mustChangePassword: false })
+        : json({ code: 'INVALID_CAPTCHA', message: '验证码无效，请重新填写。' }, 400)
+    }
+    if (path === '/auth/refresh') return state.refreshExpired
       ? json({code: 'UNAUTHENTICATED', message: '会话失效'}, 401)
       : json({ accessToken: 'synthetic-workspace-session', mustChangePassword: false })
     if (path === '/auth/logout') return json({})
-    if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: ['MANAGE_FILES'], roleCodes: [] })
+    if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES'] })
     if (path === '/knowledge-bases') return json([{ id: 'hutb-public', name: '校园知识库', manage: false, canRead: true },
       { id: 'team', name: '团队知识库', manage: false, canRead: true }])
-    if (path === '/access-requests') return state.requestFailure ? json({message:'合成申请查询故障'}, 503) : json(paginate(url, state.person === owner ? requests : []))
+    if (path === '/access-requests') return state.requestFailure ? json({message:'合成申请查询故障'}, 503) : json(paginate(url, state.person === owner
+      ? requests.filter(row => !url.searchParams.has('status') || row.status === url.searchParams.get('status')) : []))
     if (path.startsWith('/access-requests/')) {
       const row = requests.find(item => path.endsWith(item.id))
       return row && row.applicant.id === state.person.id ? json(row) : json({code: 'NOT_FOUND',message: '资源不可用'}, 404)
@@ -89,7 +131,16 @@ async function prepare(context) {
       const term = url.searchParams.get('q') ?? ''
       if (term === '过期') return json({code:'UNAUTHENTICATED',message:'会话失效'}, 401)
       if (state.fileFailure) return json({message:'合成查询故障'}, 503)
-      const rows = (state.person === owner ? files : [memberFile]).filter(file => file.name.includes(term))
+      const level = url.searchParams.get('securityLevel')
+      if (state.partialFailure && level === 'PUBLIC' && url.searchParams.get('size') === '1') {
+        return json({message:'合成单项统计故障'}, 503)
+      }
+      if (state.largeTotals && level && url.searchParams.get('size') === '1') {
+        return json({ page: 1, size: 1, items: [], total: { PUBLIC: 1, INTERNAL: 100000 }[level] ?? 0 })
+      }
+      const scope = url.searchParams.get('scope')
+      const rows = (state.person === owner ? files : [memberFile]).filter(file => file.name.includes(term) &&
+        (!level || file.securityLevel === level) && (scope === 'ALL' || (scope === 'MINE') === (file.owner.id === state.person.id)))
       if (state.delayedSearch?.term === term) {
         const barrier = state.delayedSearch
         barrier.started.release()
@@ -98,16 +149,67 @@ async function prepare(context) {
       return json(paginate(url, rows))
     }
     if (path.startsWith('/files/')) {
+      const target = '/files/' + files[0].id
+      if (state.bodyTest && path === target) {
+        if (state.bodyTest.denied) return json({ code:'FORBIDDEN', message:'当前账号无权执行此操作' }, 403)
+        return json({ ...files[0], previewAvailable:true, currentVersionId:uuid(800) })
+      }
+      if (state.bodyTest && [target + '/preview', target + '/download'].includes(path)) {
+        const mode = path.endsWith('/preview') ? state.bodyTest.preview : state.bodyTest.download
+        if (mode === 'missing') return json({code:'FILE_CONTENT_MISSING', message:'工作台找不到这份文件的原件。请联系平台管理员恢复原件。', requestId:uuid(700)}, 503)
+        if (mode === 'integrity') return route.fulfill({status:500, headers:{'X-Request-Id':uuid(701)}, json:{code:'FILE_INTEGRITY_FAILED', message:'文件原件未通过完整性校验。请联系平台管理员核对原件。'}})
+        if (mode === 'network') return route.abort('connectionreset')
+        if (mode === 'denied') {
+          state.bodyTest.denied = true
+          return json({code:'FORBIDDEN', message:'当前账号无权执行此操作'}, 403)
+        }
+        return route.fulfill({body:'合成正文', contentType:'text/plain;charset=utf-8'})
+      }
       const file = [...files, memberFile].find(f => path === '/files/' + f.id)
       if (file) return json(file)
     }
     return json({code:'NOT_FOUND',message:'资源不可用'}, 404)
   })
-  const page = context.pages()[0] ?? await context.newPage()
   page.setDefaultTimeout(5000)
   await page.goto(origin + '/employee')
   await page.getByRole('link', { name: files[0].name }).waitFor()
   return { state, page, routes }
+}
+
+/** 文件目录可读时，按正文请求的实际错误提示；重试成功、切换版本或失权后清除旧提示及正文。 */
+async function exerciseFileDetails(page, state) {
+  state.bodyTest = { preview:'missing', download:'integrity' }
+  await page.goto(origin + '/files/' + files[0].id + '?version=' + uuid(800))
+  const panel = page.getByRole('region', { name:'文件信息', exact:true })
+  const open = panel.getByRole('button', {name:'查看正文'})
+  const notice = panel.getByRole('alert')
+  await open.click()
+  await notice.getByText('预览未打开。工作台找不到这份文件的原件。请联系平台管理员恢复原件。',{exact:true}).waitFor()
+  await notice.getByText(uuid(700),{exact:true}).waitFor()
+  state.bodyTest.preview = 'ok'
+  await open.click()
+  await panel.getByText('合成正文',{exact:true}).waitFor()
+  assert.equal(await notice.count(), 0)
+  await panel.getByRole('button',{name:'下载文件'}).click()
+  await notice.getByText('下载未开始。文件原件未通过完整性校验。请联系平台管理员核对原件。',{exact:true}).waitFor()
+  await notice.getByText(uuid(701),{exact:true}).waitFor()
+  state.bodyTest.preview = 'network'
+  await open.click()
+  await notice.getByText('预览未打开。请检查与工作台的连接后再试。',{exact:true}).waitFor()
+  assert.equal(await notice.locator('code').count(), 0)
+  assert.equal(await panel.locator('pre').count(), 0)
+  state.bodyTest.preview = 'denied'
+  await open.click()
+  await page.getByRole('alert').filter({hasText:'当前账号无权打开这个文件入口。请联系文件所有者核对访问权限。'}).waitFor()
+  assert.equal(await panel.count(), 0)
+  state.bodyTest.denied = false
+  await page.goto(origin + '/files/' + files[0].id + '?version=' + uuid(799))
+  await page.getByRole('alert').getByText('这份知识库引用的文件版本已更新，请返回知识库重新查询。',{exact:true}).waitFor()
+  assert.equal(await panel.count(), 0)
+  state.bodyTest = undefined
+  await page.goto(origin + '/employee')
+  await page.getByRole('link', {name:files[0].name}).waitFor()
+  console.log('通过文件详情的原件缺失、完整性校验、断线、恢复预览、版本变更、收回权限及错误请求号校验。')
 }
 
 async function exercise(page, state, routes) {
@@ -123,6 +225,42 @@ async function exercise(page, state, routes) {
     console.log(width + '×' + height, positions)
   }
   await page.setViewportSize({width:1280,height:800})
+  // 统计有 21 项，但列表只返回 20。图表下钻和侧栏快捷入口复用服务端筛选。
+  const nav = page.getByRole('navigation', { name: '可用工作台' })
+  // 任意密级读取失败时，隐藏不完整的占比并允许单独重试，正常列表继续可用。
+  const total = page.getByRole('img', { name: '可访问文件共 21 份' })
+  await total.waitFor()
+  state.partialFailure = true
+  await button('刷新可访问文件的密级分布').click()
+  await button('重试统计').waitFor()
+  assert.equal(await total.count(), 0)
+  await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
+  state.partialFailure = false
+  // 大量文件中仅有一份公开时，窄屏也要能区分「少于千分之一」和零。
+  state.largeTotals = true
+  await page.setViewportSize({width:320, height:740})
+  await button('重试统计').click()
+  await button('筛选公开，1 份，占<0.1%').waitFor()
+  await button('筛选内部，100000 份，占>99.9%').waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  await page.setViewportSize({width:1280,height:800})
+  state.largeTotals = false
+  await button('刷新可访问文件的密级分布').click()
+  await total.waitFor()
+  await page.getByRole('button', { name: '筛选内部，21 份，占100%' }).click()
+  assert.equal(await page.getByLabel('按密级筛选').inputValue(), 'INTERNAL')
+  await page.getByLabel('文件排序').selectOption('SIZE_DESC')
+  await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
+  assert(routes.some(r => r.path === '/files' && r.query.includes('sort=SIZE_DESC') && r.query.includes('securityLevel=INTERNAL')))
+  await nav.getByRole('link', { name: '授权给我的' }).click()
+  await page.getByText(/暂无他人授权的文件/).waitFor()
+  await nav.getByRole('link', { name: '我上传的' }).click()
+  await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
+  await nav.getByRole('link', { name: '我的申请' }).click()
+  await page.getByRole('button', { name: /^筛选已驳回，1 份/ }).click()
+  await requestRegion.getByText('第 1–1 条，共 1 条').waitFor()
+  await nav.getByRole('link', { name: '文件工作台' }).click()
+  await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
   // 长列表底部进入详情，再返回原行。验证实际滚动距离与键盘焦点。
   const bottom = page.getByRole('link',{name:files[19].name})
   await bottom.scrollIntoViewIfNeeded()
@@ -160,6 +298,18 @@ async function exercise(page, state, routes) {
   await button('查看进度').click()
   await text('请补充合成项目编号').waitFor()
   await text('决定时间').waitFor()
+  assert(routes.some(r => r.path === '/directory/users' && new URLSearchParams(r.query).get('purpose') === 'REQUEST_APPLICANT'))
+  state.features = ['MANAGE_FILES']
+  const directoryRequests = routes.filter(r => r.path === '/directory/users').length
+  await page.reload()
+  await text('请补充合成项目编号').waitFor()
+  assert.equal(await button('上传文件').count(), 0)
+  assert.equal(await page.getByRole('link',{name:'前往文件查看能否重新申请'}).count(), 0)
+  await page.getByRole('link',{name:'前往文件', exact:true}).waitFor()
+  assert.equal(routes.filter(r => r.path === '/directory/users').length, directoryRequests)
+  state.features = ['MANAGE_FILES', 'UPLOAD_FILES', 'REQUEST_ACCESS']
+  await page.reload()
+  await page.getByRole('link',{name:'前往文件查看能否重新申请'}).waitFor()
   requests[20].status = 'APPROVED'
   requests[20].decisionReason = null
   requests[20].grantStatus = 'EXPIRED'
@@ -261,10 +411,23 @@ async function exercise(page, state, routes) {
   await late.started.wait
   await text('正在读取文件…').waitFor()
   await button('退出登录').click()
-  await page.getByLabel('企业邮箱').waitFor()
+  await page.getByLabel('账号或邮箱').waitFor()
   state.person = other
-  await page.getByLabel('企业邮箱').fill('other@example.test')
+  await page.getByLabel('账号或邮箱').fill('js')
   await page.getByLabel('密码',{exact:true}).fill('synthetic-only')
+  const captcha = page.getByLabel('图片验证码', { exact: true })
+  await captcha.fill('A')
+  const priorLogins = routes.filter(item => item.path === '/auth/login').length
+  await button('登录').click()
+  await text('请输入图中的 4 位字母和数字。').waitFor()
+  assert.equal(routes.filter(item => item.path === '/auth/login').length, priorLogins)
+  const priorImages = state.captchaCount
+  await captcha.fill('C2B6')
+  await button('登录').click()
+  await text('验证码无效，请重新填写。').waitFor()
+  await captcha.fill('a2b6')
+  assert.equal(state.captchaCount, priorImages + 1)
+  assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'synthetic-only')
   await button('登录').click()
   await page.getByRole('link',{name:memberFile.name}).waitFor()
   late.done.release()
@@ -287,10 +450,11 @@ async function exercise(page, state, routes) {
   await button('上传').click()
   await refresh.started.wait
   await button('退出登录').click()
-  await page.getByLabel('企业邮箱').waitFor()
+  await page.getByLabel('账号或邮箱').waitFor()
   state.person = owner
-  await page.getByLabel('企业邮箱').fill('owner@example.test')
+  await page.getByLabel('账号或邮箱').fill('owner@example.test')
   await page.getByLabel('密码',{exact:true}).fill('synthetic-only')
+  await captcha.fill('A2B6')
   await button('登录').click()
   await button('可访问的文件').click()
   await page.getByRole('link',{name:files[0].name}).waitFor()
@@ -304,8 +468,36 @@ async function exercise(page, state, routes) {
   state.refreshExpired = true
   await search.fill('过期')
   await search.press('Enter')
-  await page.getByRole('heading',{name:'登录企业工作台'}).waitFor()
+  await page.getByRole('heading',{name:'登录工作台'}).waitFor()
   await text('会话已失效，请重新登录。').waitFor()
+
+  const refreshImage = button('换一张验证码')
+  await captcha.fill('A2B6')
+  state.failNextImage = true
+  await refreshImage.focus()
+  await refreshImage.press('Enter')
+  await text('图片未能加载，请换一张重试。').waitFor()
+  assert(await captcha.isDisabled())
+  assert.equal(await captcha.inputValue(), '')
+  state.nextLifetime = 1
+  await refreshImage.click()
+  await text('验证码已过期，请换一张。').waitFor()
+  assert(await captcha.isDisabled())
+
+  // 换图尚未完成时重载登录页。上一页迟到的挑战不得替换新页面取得的编号。
+  const slow = { started: deferred(), done: deferred(), finished: deferred() }
+  state.slowImage = slow
+  await refreshImage.click()
+  await slow.started.wait
+  assert(await refreshImage.isDisabled())
+  await page.reload()
+  await captcha.fill('A2B6')
+  slow.done.release()
+  await slow.finished.wait
+  await page.getByLabel('账号或邮箱').fill('owner@example.test')
+  await page.getByLabel('密码',{exact:true}).fill('synthetic-only')
+  await button('登录').click()
+  await page.getByRole('link',{name:files[0].name}).waitFor()
 }
 
 async function taskPositions(page) {
@@ -321,8 +513,9 @@ const browser = await firefox.launch()
 try {
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)
+  await exerciseFileDetails(page, state)
   await exercise(page, state, routes)
-  console.log('通过文件及本人申请第 21 项、返回位置与焦点、地区化结果、两条上传恢复路径、局部 503、迟到回包和 401 登录恢复。')
+  console.log('通过文件及本人申请第 21 项、返回位置与焦点、两条上传恢复路径、局部 503、验证码错误/换图/到期/迟到响应及 401 登录恢复。')
 } finally { await browser.close() }
 
 // Firefox 的站点 full zoom 持久保存在独立配置的 content-prefs。这里仅创建夹具专用域名的临时数据库。

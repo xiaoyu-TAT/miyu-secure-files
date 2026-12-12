@@ -19,7 +19,7 @@ if [[ ! -f "$directory/server.pem" ]]; then
     printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' \
         'extendedKeyUsage=serverAuth' 'subjectAltName=DNS:localhost,IP:127.0.0.1' >"$directory/server.ext"
     openssl x509 -req -in "$directory/server.csr" -CA "$directory/ca.pem" -CAkey "$directory/ca.key" \
-        -CAcreateserial -days 180 -sha256 -extfile "$directory/server.ext" -out "$directory/server.pem" \
+        -CAserial "$directory/ca.srl" -CAcreateserial -days 180 -sha256 -extfile "$directory/server.ext" -out "$directory/server.pem" \
         >>"$directory/cert-generation.log" 2>&1
 fi
 openssl verify -CAfile "$directory/ca.pem" "$directory/server.pem"
@@ -40,3 +40,15 @@ if [[ ! -f "$directory/demo.env" ]]; then
     (set -o noclobber; printf 'MIYU_DEMO_OWNER=%s\nMIYU_DEMO_APPLICANT=%s\nMIYU_DEMO_ADMIN=%s\nMIYU_DEMO_AUDITOR=%s\n' \
         "$owner" "$applicant" "$admin" "$auditor" >"$directory/demo.env")
 fi
+
+# 已有演示库升级时只补平台账号。独占同一文件，避免并发启动分别加载两个新口令。
+perl -MFcntl=:flock -e '
+    open my $envfile, "+<", $ARGV[0] or die "无法打开本机演示账号文件\n";
+    flock($envfile, LOCK_EX) or die "无法锁定本机演示账号文件\n";
+    while (<$envfile>) { exit 0 if /^MIYU_DEMO_SUPERADMIN=/; }
+    my $password = qx(openssl rand -hex 16);
+    die "无法生成平台账号口令\n" unless $? == 0 && $password =~ /^[0-9a-f]{32}\n$/;
+    seek($envfile, 0, 2) or die "无法定位演示账号文件\n";
+    print {$envfile} "MIYU_DEMO_SUPERADMIN=$password" or die "无法保存平台账号口令\n";
+    close $envfile or die "无法写入演示账号文件\n";
+' "$directory/demo.env"

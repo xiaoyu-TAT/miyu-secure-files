@@ -25,6 +25,15 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     { ...audit[0], id: 'success', outcome: 'SUCCESS' })
   const decisionIds = []
   const auditQueries = []
+  const summary = {
+    timeZone: 'Asia/Shanghai', from: '2026-11-30', through: '2026-12-06',
+    todayOperations: 51, activeActors: 1, blockedOperations: 51,
+    days: ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']
+      .map(date => ({ date, success: 0, denied: date === '2026-12-06' ? 51 : date === '2026-12-05' ? 1 : 0, failure: 0 })),
+  }
+  let summaryUnavailable = false
+  let onlyOverview = false
+  let canRequestAccess = true
   let oldCapabilities = false
   let failAudit = true
   let downloads = 0
@@ -45,10 +54,18 @@ export async function verifyWorkspaceBoundaries(context, origin) {
       const url = new URL(route.request().url())
       const path = url.pathname.slice('/api/v1'.length), params = url.searchParams
       if (path === '/auth/refresh') return json(route, { accessToken: 'fixture', mustChangePassword: false })
-      if (path === '/me') return json(route, { ...actor, email: 'fixture@miyu.example', permissions: ['APPROVE_ACCESS','VIEW_AUDIT','MANAGE_FILES'] })
+      if (path === '/me') return json(route, { ...actor, email: 'fixture@miyu.example', roleCodes: ['AUDITOR'], roleNames: ['审计分析员'],
+        permissions: ['APPROVE_ACCESS','VIEW_AUDIT','MANAGE_FILES','UPLOAD_FILES', ...(canRequestAccess ? ['REQUEST_ACCESS'] : [])],
+        menus: onlyOverview ? ['AUDIT_OVERVIEW'] : ['FILES','APPROVALS','AUDIT_OVERVIEW','AUDIT_EVENTS','AUDIT_DENIED'] })
+      if (path === '/audit-summary') return summaryUnavailable
+        ? json(route, { message: '暂时不可用' }, 503) : json(route, summary)
       if (path === '/knowledge-bases' || path === '/directory/users') return json(route, [])
       if (path === '/file-capabilities') return json(route, oldCapabilities ? {} : { approvalDefaultDays: 7 })
-      if (path === '/access-requests' && params.get('scope') === 'REVIEW') return json(route, paginate(queue, params))
+      if (path === '/access-requests' && params.get('scope') === 'REVIEW') {
+        const state = params.get('status')
+        const rows = [...queue, ...reviewHistory.values()].filter(row => !state || row.status === state)
+        return json(route, paginate(rows, params))
+      }
       if (path === '/access-requests' && params.get('scope') === 'MINE')
         return json(route, paginate(pendingVisible ? [application] : [], params))
       if (path.endsWith('/decisions')) {
@@ -116,6 +133,17 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await similar.first().getByRole('button',{name:'批准',exact:true}).click()
     await page.getByRole('status').filter({hasText:'已批准'}).waitFor()
     assert.deepEqual(decisionIds, ['r20', 'r1'])
+    // 总量使用分页 total，已批准和已驳回都按服务端结果展示，历史中不能再次审批。
+    await page.getByRole('link', { name: '查看待审申请，19 份' }).waitFor()
+    await page.getByRole('link', { name: '查看已驳回，1 份' }).click()
+    await page.getByText('驳回理由 · 合成批复').waitFor()
+    const rail = page.getByRole('navigation', { name: '可用工作台' })
+    await rail.getByRole('link', { name: '已批准', exact: true }).click()
+    await page.getByText('合成记录-1.txt', { exact: true }).waitFor()
+    assert.equal(await btn('批准').count(), 0)
+    await rail.getByRole('link', { name: '待审申请' }).click()
+    await page.getByText('第 1–19 条，共 19 条').waitFor()
+    assert.equal(await rail.locator('[aria-current=page]').innerText(), '待审申请')
     await page.goto(origin + '/auditor')
     const q = page.getByLabel('检索审计记录')
     await q.fill('合成审计')
@@ -146,6 +174,39 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await page.locator('summary').click()
     assert.equal(await page.getByRole('button',{name:/查看此.+的事件/}).count(),0)
 
+    // 七天统计由独立的聚合接口驱动。明细按当前有效菜单和上海自然日查询，不使用日志第一页求和。
+    await page.goto(origin + '/audit/overview')
+    const activity = page.getByRole('region', {name: '每日事件量'})
+    await activity.getByText('52', {exact:true}).waitFor()
+    await page.getByRole('region',{name:'今日动态'}).getByRole('link',{name:'查看今日 51 起拒绝事件'}).waitFor()
+    await activity.getByRole('link', {name:/^2026-12-06，/}).click()
+    await page.getByText('第 1–50 条，共 51 条').waitFor()
+    assert.equal(await page.getByLabel('开始日期（上海）').inputValue(),'2026-12-06')
+    assert.equal(await page.getByLabel('结束日期（上海）').inputValue(),'2026-12-06')
+    await page.goBack()
+    await page.getByRole('region',{name:'处理结果分布'}).getByRole('link',{name:/已拒绝/}).click()
+    await page.getByRole('heading',{name:'拒绝事件'}).waitFor()
+    await page.getByText('第 1–50 条，共 52 条').waitFor()
+    assert.equal(auditQueries.at(-1).get('outcome'),'DENIED')
+    assert.equal(await page.getByRole('combobox',{name:/处理结果/}).count(),0)
+    await page.goBack()
+    summaryUnavailable = true
+    await btn('刷新统计').click()
+    await page.getByRole('alert').filter({hasText:'无法读取审计概览'}).waitFor()
+    assert.equal(await activity.count(),0)
+    summaryUnavailable = false
+    onlyOverview = true
+    await page.reload()
+    await activity.getByText('52', {exact:true}).waitFor()
+    assert.equal(await activity.getByRole('link').count(),0)
+    assert.equal(await page.getByRole('region',{name:'今日动态'}).getByRole('link').count(),0)
+    assert.equal(await page.getByRole('region',{name:'处理结果分布'}).getByRole('link').count(),0)
+    for (const day of summary.days) day.denied = 0
+    Object.assign(summary, {todayOperations:0, activeActors:0, blockedOperations:0})
+    await btn('刷新统计').click()
+    await activity.getByText('这七天内没有审计事件。').waitFor()
+    onlyOverview = false
+
     await page.goto(origin + '/files/dup')
     await page.getByLabel('申请理由').fill('合成并发申请')
     await btn('提交申请').click()
@@ -159,6 +220,17 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await btn('刷新进度').click()
     await progress.getByRole('status').filter({hasText:'已驳回'}).waitFor()
     await btn('提交申请').waitFor()
+    // 关闭新建申请后仍能读取既有待审记录；较早服务端返回的申请提示也不能恢复表单。
+    canRequestAccess = false
+    decidedOnRefresh = false
+    await page.reload()
+    await progress.getByRole('status').filter({hasText:'待审批'}).waitFor()
+    assert.equal(await btn('提交申请').count(), 0)
+    decidedOnRefresh = true
+    await btn('刷新进度').click()
+    await progress.getByRole('status').filter({hasText:'已驳回'}).waitFor()
+    assert.equal(await btn('提交申请').count(), 0)
+    canRequestAccess = true
     await page.goto(origin + '/files/equivalent')
     await btn('查看正文').click()
     await page.getByText('合成旧预览').waitFor()

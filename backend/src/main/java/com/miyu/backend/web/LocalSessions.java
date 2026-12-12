@@ -8,13 +8,14 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
-import java.util.ArrayList;
+import java.util.regex.Pattern;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import javax.crypto.spec.SecretKeySpec;
 
 import com.miyu.backend.files.FileWorkflowException;
+import com.miyu.backend.files.RolePermissions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,7 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 邮箱密码登录、短期 JWT 与可撤销的数据库会话。JWT 只携带账号和会话编号，
+ * 账号或邮箱登录、短期 JWT 与可撤销的数据库会话。JWT 只携带账号和会话编号，
  * 每个受保护请求都复查会话和账号状态，文件服务另按当前权限表决定是否授权。
  */
 @Service
@@ -64,18 +65,23 @@ class LocalSessions {
     record SessionView(String accessToken, String tokenType, long expiresIn, boolean mustChangePassword) {}
     record Issued(SessionView body, String refreshToken, Duration cookieLifetime) {}
     record ProfileView(UUID id, String name, String email, UUID departmentId, String departmentName,
-                       List<String> roleCodes, List<String> permissions, String theme) {}
+                       List<String> roleCodes, List<String> roleNames, List<String> permissions, List<String> menus, String theme) {}
     private record LoginAccount(UUID id, String passwordHash, String status, boolean mustChangePassword) {}
     private record RefreshSession(UUID id, UUID account, LocalDateTime createdAt, LocalDateTime expiresAt, boolean mustChange) {}
 
     /** 正确密码才暴露锁定状态。不存在的账户走相同的哈希检查，失败不返回账户详情。 */
     @Transactional(noRollbackFor = FileWorkflowException.class)
-    public Issued login(String email, String password, boolean remember, UUID trace, String ip) {
-        if (email == null || email.isBlank() || email.length() > 254 || !validPasswordInput(password)) {
+    public Issued login(String loginName, String email, String password, boolean remember, UUID trace, String ip) {
+        if ((loginName == null) == (email == null) || !validPasswordInput(password)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
-        LoginAccount account = db.sql("SELECT id, password_hash, status, must_change_password FROM accounts WHERE email = ?")
-                .param(email.strip().toLowerCase(Locale.ROOT)).query((row, index) -> new LoginAccount(
+        String identifier = (loginName == null ? email : loginName).strip();
+        // 旧 email 字段继续严格要求邮箱。新字段按有无 @ 区分邮箱和用户名，避免跨列歧义。
+        boolean byEmail = email != null || identifier.contains("@");
+        if (byEmail ? !validEmail(identifier) : !validUsername(identifier)) throw new FileWorkflowException(400, "INVALID_INPUT");
+        String column = byEmail ? "email" : "username";
+        LoginAccount account = db.sql("SELECT id, password_hash, status, must_change_password FROM accounts WHERE " + column + " = ?")
+                .param(identifier.toLowerCase(Locale.ROOT)).query((row, index) -> new LoginAccount(
                         UUID.fromString(row.getString("id")), row.getString("password_hash"), row.getString("status"),
                         row.getBoolean("must_change_password"))).optional().orElse(null);
         String hash = account == null || !account.passwordHash().startsWith("$2") ? dummyHash : account.passwordHash();
@@ -189,21 +195,27 @@ class LocalSessions {
                 .params(now(), identity.account().toString()).update();
     }
 
-    ProfileView profile(Identity identity) {
-        List<String> roles = db.sql("SELECT role_id FROM account_roles WHERE account_id = ? ORDER BY role_id")
-                .param(identity.account().toString()).query(String.class).list();
-        // 角色可以叠加，导航能力取当前数据库所授角色的并集。
-        var permissions = new ArrayList<String>();
-        boolean admin = roles.contains("ADMIN");
-        if (admin || roles.contains("EMPLOYEE")) permissions.add("MANAGE_FILES");
-        if (admin) permissions.add("APPROVE_ACCESS");
-        if (admin || roles.contains("AUDITOR")) permissions.add("VIEW_AUDIT");
+    /** 会话恢复和工作台刷新使用同一个已提交的角色配置快照。角色代码、名称按相同顺序对应。 */
+    @Transactional(readOnly = true)
+    public ProfileView profile(Identity identity) {
+        record Membership(String code, String name) {}
+        var memberships = db.sql("""
+                SELECT r.id, r.name FROM account_roles ar JOIN roles r ON r.id = ar.role_id
+                WHERE ar.account_id = ? ORDER BY r.id
+                """).param(identity.account().toString()).query((r, i) -> new Membership(r.getString(1), r.getString(2))).list();
+        var roles = memberships.stream().map(Membership::code).toList();
+        var names = memberships.stream().map(Membership::name).toList();
+        var permissions = RolePermissions.permissions(db, identity.account());
+        var menus = db.sql("""
+                SELECT DISTINCT rm.menu_code FROM account_roles ar JOIN role_menus rm ON rm.role_id = ar.role_id
+                WHERE ar.account_id = ? ORDER BY rm.menu_code
+                """).param(identity.account().toString()).query(String.class).list();
         return db.sql("""
                 SELECT a.display_name, a.email, d.id, d.name FROM accounts a JOIN departments d ON d.id = a.department_id
                 WHERE a.id = ?
                 """).param(identity.account().toString()).query((row, index) -> new ProfileView(identity.account(),
                 row.getString("display_name"), row.getString("email"), UUID.fromString(row.getString("id")),
-                row.getString("name"), roles, permissions, "SYSTEM")).single();
+                row.getString("name"), roles, names, permissions, menus, "SYSTEM")).single();
     }
 
     private Issued issue(UUID id, UUID session, boolean mustChange, String refresh, Duration lifetime) {
@@ -237,7 +249,22 @@ class LocalSessions {
         }
     }
 
-    private static boolean validPasswordInput(String password) {
+    // 对齐浏览器 email 控件的 ASCII 邮箱语法，域标每段最多 63 字符；数据库字段为 254 字符。
+    private static final String DOMAIN_LABEL = "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
+    private static final Pattern EMAIL = Pattern.compile("[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@" + DOMAIN_LABEL
+            + "(?:[.]" + DOMAIN_LABEL + ")*");
+
+    private static final Pattern USERNAME = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}");
+
+    static boolean validUsername(String username) {
+        return username != null && USERNAME.matcher(username).matches();
+    }
+
+    static boolean validEmail(String email) {
+        return email != null && email.length() <= 254 && EMAIL.matcher(email).matches();
+    }
+
+    static boolean validPasswordInput(String password) {
         return password != null && !password.isEmpty() && password.getBytes(StandardCharsets.UTF_8).length <= 72;
     }
 

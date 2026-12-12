@@ -1,0 +1,42 @@
+{
+  "backendSha256": "35be7c76805c678eb52e7151b82877417862b562c218905919a36ff13b15cfe7",
+  "https": {
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "suites": {
+      "SecurityTransportDrill": 2
+    },
+    "tests": 2
+  },
+  "mysql": "8.4.13",
+  "regression": {
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "suites": {
+      "ArchiveUploadFormatTests": 3,
+      "CampusDeepSeekSearchTests": 38,
+      "CampusKnowledgeModelTests": 18,
+      "CampusSearchTermsTests": 11,
+      "ContentSecurityTests": 1,
+      "DeepSeekKnowledgeGeneratorTests": 10,
+      "FileErrorResponseTests": 7,
+      "FileWorkflowTests": 8,
+      "HutbFacultyDirectoryTests": 4,
+      "HutbFacultyProfileTests": 27,
+      "HutbKnowledgeServiceTests": 36,
+      "HutbOrganizationDirectoryTests": 3,
+      "LocalClassificationDemoTests": 2,
+      "LoginCaptchasTests": 4,
+      "MiyuApplicationTests": 2,
+      "MySqlFoundationTests": 2,
+      "RolePolicyHttpTests": 5,
+      "RolePolicyRulesTests": 4,
+      "UploadPolicyTests": 2,
+      "WorkflowQueriesTests": 4
+    },
+    "tests": 191
+  },
+  "startedAt": "2026-12-12T12:02:31+00:00"
+}

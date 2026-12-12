@@ -2,6 +2,8 @@
 defense_project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
 export MIYU_LOCAL_STATE_DIRECTORY="$defense_project/backend/.local/defense"
 export MIYU_COMPOSE_PROJECT=miyu-defense
+# 此独立实例保留合成邮箱登录，以兼容原有验收脚本。
+export MIYU_CAMPUS_ACCOUNTS=false
 export MIYU_DB_PORT=13406
 export MIYU_HTTPS_PORT=18443
 export MIYU_HTTPS_ORIGIN=https://localhost:18443

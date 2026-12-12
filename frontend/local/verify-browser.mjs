@@ -34,23 +34,31 @@ if (process.argv.includes('--boundaries')) {
 }
 const environment = await readFile(resolve(httpsDirectory, 'demo.env'), 'utf8')
 const passwords = Object.fromEntries(environment.trim().split('\n').map((line) => line.split('=')))
-const context = await firefox.launchPersistentContext(profile, { headless: true, acceptDownloads: true })
+// 真实密码登录含随机图形验证码。正常验收在可见的隔离窗口继续，合成边界用例仍可无头运行。
+const context = await firefox.launchPersistentContext(profile, { headless: false, acceptDownloads: true })
 const page = context.pages()[0] ?? await context.newPage()
 const syntheticName = `browser-${randomUUID().slice(0, 8)}.docx`
 const attachment = execFileSync('python3', ['-c',
   'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["archive_fixture"]("docx"))'], { cwd: root })
 
+// 两套本机演示环境可以分别保留校园短账号和合成邮箱。显式开关优先。
+const campus = process.env.MIYU_CAMPUS_ACCOUNTS === undefined ? new URL(origin).port === '8443'
+  : process.env.MIYU_CAMPUS_ACCOUNTS === 'true'
+const shortAccounts = { OWNER: 'jw', APPLICANT: 'js', ADMIN: 'sp', AUDITOR: 'sj', SUPERADMIN: 'gl' }
+const applicantName = campus ? '商科任课教师' : '协作成员'
+
 async function login(role) {
-  await page.getByRole('heading', { name: '登录企业工作台' }).waitFor()
-  await page.getByLabel('企业邮箱').fill(`${role.toLowerCase()}@miyu.example`)
+  await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
+  await page.getByLabel(/^(账号或邮箱|企业邮箱)$/).fill(campus ? shortAccounts[role] : `${role.toLowerCase()}@miyu.example`)
   await page.getByLabel('密码', { exact: true }).fill(passwords[`MIYU_DEMO_${role}`])
-  await page.getByRole('button', { name: '登录', exact: true }).click()
-  await page.getByRole('button', { name: '退出登录' }).waitFor()
+  await page.getByLabel('图片验证码', { exact: true }).focus()
+  console.log(`请在 Firefox 窗口填写 ${role} 的图片验证码并登录，成功后自动继续验收。`)
+  await page.getByRole('button', { name: '退出登录' }).waitFor({ timeout: 0 })
 }
 
 async function logout() {
   await page.getByRole('button', { name: '退出登录' }).click()
-  await page.getByRole('heading', { name: '登录企业工作台' }).waitFor()
+  await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
 }
 
 async function capture(name) {
@@ -86,7 +94,7 @@ try {
   const document = await page.goto(`${origin}/`)
   assert.equal(document.status(), 200)
   const signedIn = page.getByRole('button', { name: '退出登录' })
-  await page.getByLabel('企业邮箱').or(signedIn).first().waitFor()
+  await page.getByLabel(/^(账号或邮箱|企业邮箱)$/).or(signedIn).first().waitFor()
   if (await signedIn.isVisible()) await logout()
   await login('OWNER')
   await navigateToUpload()
@@ -107,7 +115,7 @@ try {
   // 浏览器以通用 MIME 上传，页面仍应根据服务端检测结果展示 Office 的附件行为。
   await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name: syntheticName, mimeType: 'application/octet-stream', buffer: attachment })
   await confirmUpload('INTERNAL')
-  await page.getByRole('combobox', { name: /^指定申请人/ }).selectOption({ label: '申请员工' })
+  await page.getByRole('combobox', { name: /^指定申请人/ }).selectOption({ label: applicantName })
   await page.getByRole('button', { name: '上传', exact: true }).click()
   await page.getByRole('heading', { name: syntheticName, exact: true }).waitFor()
   const fileUrl = await page.getByLabel('申请入口链接').inputValue()
@@ -184,7 +192,7 @@ try {
   await page.goto(fileUrl)
   await page.getByRole('listitem').filter({ hasText: /· 查看 · 有效/ }).getByRole('button', { name: '撤销授权' }).click()
   await page.getByRole('button', { name: '确认撤销授权' }).click()
-  await page.getByRole('status').filter({ hasText: '已撤销申请员工的这项授权' }).waitFor()
+  await page.getByRole('status').filter({ hasText: `已撤销${applicantName}的这项授权` }).waitFor()
   await logout()
 
   await login('APPLICANT')
@@ -202,7 +210,7 @@ try {
   await logout()
 
   await login('AUDITOR')
-  await page.getByRole('link', { name: '审计工作台' }).click()
+  await page.getByRole('navigation', { name: '可用工作台' }).locator('a[href="/auditor"]').click()
   await page.getByLabel('检索审计记录').fill(fileUrl.split('/').at(-1))
   await page.getByRole('button', { name: '检索' }).click()
   const downloaded = page.getByRole('row').filter({ hasText: '下载文件' }).filter({ hasText: '成功' }).first()
@@ -254,7 +262,7 @@ try {
   await login('OWNER')
   await page.goto(pdfUrl)
   const create = page.getByRole('region', { name: '创建指定收件人分享' })
-  await create.getByRole('checkbox', { name: '申请员工' }).check()
+  await create.getByRole('checkbox', { name: applicantName }).check()
   await create.getByLabel('最多领取次数').fill('2')
   await create.getByRole('button', { name: '创建分享', exact: true }).click()
   await page.getByText('指定收件人分享已创建。', { exact: true }).waitFor()
@@ -317,6 +325,23 @@ async function verifyKnowledgeIfEnabled() {
     return
   }
   const knowledge = page.getByRole('link', { name: '团队知识库', exact: true })
+  // 两套实例的资料与成员范围不同。日常工作台从本人目录取样，再核对答复引用的版本。
+  if (ranges.some(item => item.id === 'campus-team' && item.canRead)) {
+    await knowledge.click()
+    const directory = page.getByRole('region', { name: '可查资料' })
+    const first = directory.getByRole('listitem').first()
+    const link = first.getByRole('link')
+    await link.waitFor()
+    const expected = await link.getAttribute('href')
+    await first.getByRole('button').click()
+    await page.getByRole('button', { name: '提问', exact: true }).click()
+    const citation = page.getByRole('list', { name: '来源引用' }).getByRole('link')
+    await citation.waitFor()
+    assert.equal(await citation.getAttribute('href'), expected)
+    await logout()
+    return
+  }
+  if (!ranges.some(item => item.id === 'reimbursement-demo' && item.canRead)) { await logout(); return }
   const title = '合成报销材料清单.txt'
   const expectedGeneration = process.env.MIYU_VERIFY_SEMANTIC_GENERATION
   const question = expectedGeneration ? '垫付费用后要准备什么凭证？' : '报销需要哪些材料？'
@@ -344,7 +369,7 @@ async function verifyKnowledgeIfEnabled() {
   await capture('knowledge-authorized')
   const oldCitation = new URL(await ref.getAttribute('href'), origin).href
   await page.goto(`${origin}/knowledge/another-scope`)
-  await page.getByRole('alert').filter({ hasText: '知识库不可用' }).waitFor()
+  await page.waitForURL(url => url.pathname !== '/knowledge/another-scope')
   assert.equal(await sources.count(), 0)
   assert.equal(await answer.count(), 0)
   await knowledge.click()
@@ -382,10 +407,10 @@ async function verifyKnowledgeIfEnabled() {
 
   await login('OWNER')
   await page.goto(oldCitation)
-  await page.getByRole('listitem').filter({ hasText: /申请员工 · 查看 · 有效/ })
+  await page.getByRole('listitem').filter({ hasText: `${applicantName} · 查看 · 有效` })
     .getByRole('button', { name: '撤销授权' }).click()
   await page.getByRole('button', { name: '确认撤销授权' }).click()
-  await page.getByRole('status').filter({ hasText: '已撤销申请员工的这项授权' }).waitFor()
+  await page.getByRole('status').filter({ hasText: `已撤销${applicantName}的这项授权` }).waitFor()
   await logout()
   await login('APPLICANT')
   await knowledge.click()
@@ -401,7 +426,7 @@ async function verifyKnowledgeIfEnabled() {
   await logout()
 
   await login('AUDITOR')
-  await page.getByRole('link', { name: '审计工作台' }).click()
+  await page.getByRole('navigation', { name: '可用工作台' }).locator('a[href="/auditor"]').click()
   await page.getByLabel('检索审计记录').fill(denied.requestId)
   await page.getByRole('button', { name: '检索' }).click()
   const audited = page.getByRole('row').filter({ hasText: '知识库提问' }).filter({ hasText: '未找到可用于回答的资料' })

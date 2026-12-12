@@ -18,4 +18,4 @@ miyu:
     account-quota-bytes: ${MIYU_ACCOUNT_QUOTA_BYTES:200000000}
   storage:
     # 原文件目录独立于数据库、前端和静态资源，文件服务接入时使用存储键定位内容。
-    directory: ${MIYU_FILE_STORAGE_DIRECTORY:backend/.local/files}
+    directory: ${MIYU_FILE_STORAGE_DIRECTORY:${miyu.default-file-storage-directory:backend/.local/files}}

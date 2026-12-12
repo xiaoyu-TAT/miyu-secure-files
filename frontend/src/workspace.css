@@ -1,0 +1,118 @@
+/* 登录页保持原有岛屿插画和配色。已登录工作台和 HTTP 岗位预览共用石墨底色、
+   海绿色选中态和统一的操作尺寸。告警、成功、失败保留可独立辨认的文字。 */
+.workspace-shell {
+  --canvas: #111315;
+  --sidebar: #171a1c;
+  --surface: #1b1e21;
+  --field: #131618;
+  --raised: #292e32;
+  --border: #303539;
+  --control-border: #41484e;
+  --muted: #b6bfc5;
+  --quiet: #98a3ac;
+  --text: #f1f4f5;
+  --accent: #86e0ca;
+  --accent-bg: #203b37;
+  --link: #abdcd3;
+  --focus: #8ce9d4;
+  --success: #87ddbd;
+  --amber: #f2c587;
+  --danger: #f0a0a0;
+  --blue: #87b6ee;
+  --edge: none;
+  background: var(--canvas);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+.workspace-shell ::selection { background: var(--accent); color: var(--field); }
+.workspace-shell :is(input, textarea) { caret-color: var(--accent); }
+.workspace-shell :is(time, .workflow-actions, table) { font-variant-numeric: tabular-nums; }
+.workspace-shell .sidebar { padding: 22px 14px 16px; min-width: 0; }
+.workspace-shell .brand { margin: 0 10px 26px; }
+.workspace-shell .brand-title { font-size: 1.22rem; gap: 10px; }
+.workspace-shell .brand-mark { width: 34px; height: 34px; border: 0; background: #295349; border-radius: 10px; }
+.workspace-shell .brand-mark img { width: 24px; height: 24px; }
+.workspace-shell .rail-heading .brand p { font-size: 1rem; padding: 0; border: 0; letter-spacing: -.02em; }
+.workspace-shell .workspace-nav {
+  min-width: 0; min-height: 0; align-content: start; grid-template-columns: minmax(0, 1fr);
+  gap: 16px; padding-bottom: 20px;
+}
+.nav-group, .workspace-shell .nav-links { min-width: 0; }
+.workspace-shell .nav-label { font-size: .76rem; letter-spacing: .02em; margin: 0 0 4px; }
+.nav-label button {
+  font: inherit; color: inherit; cursor: pointer; width: 100%; padding: 5px 12px; background: transparent;
+  border: 0; display: flex; align-items: center; justify-content: space-between;
+}
+.nav-label button:hover { color: var(--text); }
+.nav-label button:disabled { cursor: default; }
+.nav-label button .workspace-glyph { width: 14px; height: 14px; flex-basis: 14px; transition: transform 160ms var(--ease-out); }
+.nav-label button[aria-expanded=true] .workspace-glyph { transform: rotate(90deg); }
+.workspace-shell .nav-links a { min-height: 39px; padding: 8px 12px; gap: 12px; font-size: .89rem; border: 0; border-radius: 8px; overflow-wrap: anywhere; }
+.workspace-shell .nav-links a:hover { background: var(--raised); }
+.workspace-shell .nav-links a[aria-current='page'] { color: var(--accent); background: var(--accent-bg); box-shadow: none; }
+.workspace-shell .nav-links a[aria-current='page'] .workspace-glyph { color: inherit; }
+.menu-filter {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px;
+  background: var(--field); color: var(--quiet); border: 1px solid var(--border); border-radius: 8px;
+}
+.menu-filter input { flex: 1; min-width: 0; background: transparent; border: 0; color: var(--text); height: 36px; padding: 0; font-size: .83rem; }
+.menu-filter input::placeholder { color: var(--quiet); }
+.menu-filter:focus-within { border-color: var(--focus); }
+.menu-filter input:focus-visible { outline: none; }
+.workspace-shell .account-footer { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 4px; gap: 10px; }
+.account-initial { display: grid; place-items: center; width: 32px; height: 32px; background: #354149; color: #dbe5ef; border-radius: 50%; font-size: .9rem; font-weight: 580; }
+.account-footer .account-exit { background: transparent; border-color: transparent; }
+.workspace-shell .page-intro h1 { font-size: 1.75rem; letter-spacing: -.025em; line-height: 1.35; }
+.live-content { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.live-content .page-intro { margin: 0 0 4px; padding: 0; border: 0; }
+.live-content .page-intro p { font-size: .875rem; margin-top: 6px; }
+.live-content .workflow-panel { gap: 16px; padding: 22px 24px; font-size: .9rem; }
+.live-content .panel { border-radius: 14px; }
+.live-content .primary-button {
+  background: var(--accent); border-color: transparent; color: #0d2b24; font-weight: 610; box-shadow: none;
+}
+.live-content .primary-button:hover:not(:disabled) { background: #a4ecd9; }
+.workspace-shell .secondary-button { background: var(--raised); border-color: var(--control-border); }
+.workspace-shell .secondary-button:hover:not(:disabled) { background: #32393e; border-color: #636c72; }
+.workspace-shell .secondary-button.account-exit { border-color: transparent; background: transparent; }
+.live-content .workflow-panel :is(input, select, textarea) { border-radius: 8px; }
+.live-content .workflow-actions[aria-label='分页'] { font-size: .84rem; color: var(--muted); gap: 12px; }
+.live-content .workflow-actions[aria-label='分页'] > :first-child { margin-right: auto; }
+.live-content a:not([class]):hover, .live-content summary:hover { color: var(--accent); }
+@media (min-width: 731px) {
+  .workspace-shell { grid-template-columns: 236px minmax(0, 1fr); }
+  .live-shell .workspace-nav { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control-border) transparent; padding: 4px 5px 20px; margin-inline: -5px; }
+  .workspace-shell .workspace-main { padding: 34px 4vw 60px; }
+}
+@media (min-width: 731px) and (max-width: 1000px) {
+  .workspace-shell { grid-template-columns: 206px minmax(0, 1fr); }
+  .workspace-shell .sidebar { padding-inline: 10px; }
+  .workspace-shell .nav-links a { gap: 9px; padding-inline: 9px; }
+  .workspace-shell .workspace-main { padding: 26px 22px 40px; }
+  .account-initial { display: none; }
+  .workspace-shell .account-footer { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@media (max-width: 730px) {
+  .workspace-shell .sidebar { padding: 10px 16px; }
+  .workspace-shell .rail-heading .brand { margin: 0; }
+  .workspace-shell .workspace-nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); padding: 0 4px; margin-inline: -4px; gap: 12px; }
+  .menu-filter { grid-column: 1 / -1; }
+  .menu-filter input { height: 42px; }
+  .workspace-shell .nav-links a { min-height: 44px; gap: 8px; padding-inline: 8px; }
+  .workspace-shell .nav-label button { min-height: 36px; padding-inline: 8px; }
+  .workspace-shell .page-intro h1 { font-size: 1.5rem; }
+  .live-content { gap: 16px; }
+  .live-content .workflow-panel { padding: 16px; }
+  .live-content .workflow-panel select { min-width: 0; max-width: 100%; }
+}
+.account-email { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 长菜单将不常用的分组保留在首屏。选中分组后可滚动菜单，不挤走账号区。 */
+.nav-label button[aria-expanded=false] { min-height: 38px; color: var(--muted); font-size: .84rem; border-radius: 8px; }
+.nav-label button[aria-expanded=false]:hover { color: var(--text); background: var(--raised); }
+.group-count { margin-left: auto; margin-right: 10px; font-size: .75rem; color: var(--quiet); }
+.workspace-nav .nav-group:has(button[aria-expanded=false]) + .nav-group:has(button[aria-expanded=false]) { margin-top: -12px; }
+@media (max-width: 730px) {
+  .workspace-nav .nav-group:has(button[aria-expanded=false]) + .nav-group:has(button[aria-expanded=false]) { margin-top: 0; }
+  .nav-label button[aria-expanded=false] { min-height: 44px; }
+}

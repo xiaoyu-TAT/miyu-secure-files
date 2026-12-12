@@ -1,16 +1,29 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import PaginationControls from './PaginationControls.vue'
 import { api, ApiError, errorMessage, securityLevelNames } from '../api/workflow'
 import type { Audit, Page } from '../api/workflow'
-import { actionLabels, auditObjectName, auditSearchIds, outcomeLabels, reasonLabels } from './auditLabels'
+import { actionLabels, auditObjectName, auditSearchIds, outcomeLabels, policyText, reasonLabels } from './auditLabels'
 
 // 审计页只负责呈现和检索已有事件。编号保留给追踪使用，列表优先展示操作和涉及的业务对象。
 const emit = defineEmits<{ sessionExpired: [] }>()
-interface Filters { q: string; outcome: string; from: string; to: string }
-const emptyFilters = (): Filters => ({ q: '', outcome: '', from: '', to: '' })
+const props = defineProps<{ deniedOnly?: boolean }>()
+const route = useRoute()
+const router = useRouter()
+interface Filters { q: string; action: string; outcome: string; from: string; to: string }
+const emptyFilters = (): Filters => ({ q: '', action: '', outcome: props.deniedOnly ? 'DENIED' : '', from: '', to: '' })
 const filters = ref(emptyFilters())
-let applied = emptyFilters()
+const applied = ref(emptyFilters())
+// 仅把公开的筛选维度带到地址栏，检索词可能包含文件名或追踪编号，留在当前页。
+let submitted: Filters | undefined
+const filterDescription = computed(() => {
+  const { action, outcome, from, to, q } = applied.value
+  const range = from === to ? from : [from || '不限起始', to || '不限结束'].join(' 至 ')
+  return [actionLabels[action], outcomeLabels[outcome], range, q.trim() && '已按关键词筛选'].filter(Boolean).join(' · ')
+})
+const canClear = computed(() => [applied.value, filters.value].some(item =>
+  item.q || item.action || item.from || item.to || (!props.deniedOnly && item.outcome)))
 const size = 50
 const page = ref(1)
 const total = ref(0)
@@ -46,10 +59,12 @@ async function find(at = page.value) {
   entries.value = []
   page.value = at
   try {
-    const params = new URLSearchParams({ page: String(at), size: String(size), q: applied.q.trim() })
-    if (applied.outcome) params.set('outcome', applied.outcome)
-    if (applied.from) params.set('from', boundary(applied.from))
-    if (applied.to) params.set('to', boundary(applied.to, true))
+    const { action, outcome, from, to, q } = applied.value
+    const params = new URLSearchParams({ page: String(at), size: String(size), q: q.trim() })
+    if (action) params.set('action', action)
+    if (outcome) params.set('outcome', outcome)
+    if (from) params.set('from', boundary(from))
+    if (to) params.set('to', boundary(to, true))
     const result = await api<Page<Audit>>(`/audit-events?${params}`)
     if (ticket !== generation) return
     const last = Math.max(1, Math.ceil(result.total / size))
@@ -63,19 +78,38 @@ async function find(at = page.value) {
   } finally { if (ticket === generation) loading.value = false }
 }
 
-function search() {
+function applyFilters(next: Filters) {
   related.value = undefined
   original = undefined
-  applied = { ...filters.value }
+  filters.value = { ...next }
+  applied.value = next
   void find(1)
+}
+
+/**
+ * 日期、操作或结果改变时同步工作区快捷入口，重载也能复现这些公开条件。
+ * 只改变关键词时地址没有变化，直接检索；其他情况由下方路由监听统一加载一次。
+ */
+async function search(clear = false) {
+  const next = clear ? emptyFilters() : { ...filters.value }
+  const { action, outcome, from, to } = next
+  const query = { action: action || undefined, outcome: props.deniedOnly ? undefined : outcome || undefined,
+    from: from || undefined, to: to || undefined }
+  if (Object.entries(query).every(([key, value]) => route.query[key] === value)) {
+    applyFilters(next)
+    return
+  }
+  submitted = next
+  try { await router.replace({ path: route.path, query }) }
+  finally { if (submitted === next) submitted = undefined }
 }
 
 /** 联查以服务端已给出的业务编号单独检索；保留原结果位置和已展开的行。 */
 async function follow(kind: string, id: string, rowId: string) {
-  original ??= { filters: { ...applied }, draft: { ...filters.value }, page: page.value, scroll: window.scrollY, rowId }
+  original ??= { filters: { ...applied.value }, draft: { ...filters.value }, page: page.value, scroll: window.scrollY, rowId }
   related.value = { kind, id }
-  applied = { ...emptyFilters(), q: id }
-  filters.value = { ...applied }
+  applied.value = { ...emptyFilters(), q: id }
+  filters.value = { ...applied.value }
   await find(1)
   if (active) document.getElementById('audit-title')?.focus()
 }
@@ -85,7 +119,7 @@ async function back() {
   const previous = original
   original = undefined
   related.value = undefined
-  applied = previous.filters
+  applied.value = previous.filters
   filters.value = previous.draft
   await find(previous.page)
   await nextTick()
@@ -97,24 +131,62 @@ async function back() {
   }
   window.scrollTo(0, previous.scroll)
 }
-onMounted(() => find())
+/** 下钻链接只接受真实日历日期和已定义的处理结果、操作类型。 */
+function calendarDate(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const timestamp = Date.parse(value + 'T00:00:00Z')
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(value) ? value : ''
+}
+
+watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
+  if (route.path !== '/auditor' && route.path !== '/audit/denied') return
+  const preset = emptyFilters()
+  preset.from = calendarDate(route.query.from)
+  preset.to = calendarDate(route.query.to)
+  if (preset.from && preset.to && preset.from > preset.to) preset.from = preset.to = ''
+  const outcome = route.query.outcome
+  if (!props.deniedOnly && typeof outcome === 'string' && Object.hasOwn(outcomeLabels, outcome)) preset.outcome = outcome
+  const action = route.query.action
+  if (typeof action === 'string' && Object.hasOwn(actionLabels, action)) preset.action = action
+  // 从侧栏切换同一路径下的预设时清空旧关键词，避免误将原条件带入新页面。
+  if (submitted && submitted.action === preset.action && submitted.outcome === preset.outcome &&
+      submitted.from === preset.from && submitted.to === preset.to) preset.q = submitted.q
+  applyFilters(preset)
+}, { immediate: true })
 </script>
 
 <template>
-  <header class="page-intro"><h1>审计工作台</h1></header>
-  <section class="panel workflow-panel" aria-labelledby="audit-title">
-    <h2 id="audit-title" tabindex="-1">审计记录</h2>
-    <form class="inline-form" @submit.prevent="search">
+  <header class="page-intro">
+    <h1>{{ deniedOnly ? '拒绝事件' : '事件检索' }}</h1>
+    <p v-if="deniedOnly">按操作者、文件或追踪编号查找被拒绝的操作，展开记录查看原因。</p>
+    <p v-else-if="applied.action === 'ROLE_POLICY_UPDATED'">权限变更记录按生效时间排列。展开追踪详情，核对角色版本、功能权限和可见菜单。</p>
+    <p v-else-if="applied.outcome === 'FAILURE'">当前只显示失败事件。展开追踪详情，核对原因代码和请求编号。</p>
+    <p v-else>按操作、处理结果或日期查找记录，展开追踪详情可联查相关事件。</p>
+  </header>
+  <section class="panel workflow-panel audit-panel" aria-labelledby="audit-title">
+    <form class="inline-form audit-filters" :class="{ 'denied-only': deniedOnly }" @submit.prevent="search()">
       <label>检索审计记录<input v-model="filters.q" type="search" maxlength="180" placeholder="文件名、操作者或追踪编号" /></label>
-      <label>处理结果<select v-model="filters.outcome"><option value="">全部结果</option><option v-for="(label, code) in outcomeLabels" :key="code" :value="code">{{ label }}</option></select></label>
+      <label>操作类型<select v-model="filters.action"><option value="">全部操作</option><option v-for="(label, code) in actionLabels" :key="code" :value="code">{{ label }}</option></select></label>
+      <label v-if="!deniedOnly">处理结果<select v-model="filters.outcome"><option value="">全部结果</option><option v-for="(label, code) in outcomeLabels" :key="code" :value="code">{{ label }}</option></select></label>
       <label>开始日期（上海）<input v-model="filters.from" type="date" :max="filters.to || undefined" /></label>
       <label>结束日期（上海）<input v-model="filters.to" type="date" :min="filters.from || undefined" /></label>
-      <button class="secondary-button" :disabled="loading">检索</button>
+      <button class="primary-button" :disabled="loading">检索</button>
     </form>
-    <div v-if="related" class="workflow-actions"><span>正在查看此{{ related.kind }}的事件</span><button class="secondary-button" :disabled="loading" @click="back">返回原查询</button></div>
+    <div class="audit-heading">
+      <h2 id="audit-title" tabindex="-1">审计记录</h2>
+      <span v-if="!loading && !message" class="audit-count">{{ total.toLocaleString('zh-CN') }} 条</span>
+      <template v-if="related">
+        <span>正在查看此{{ related.kind }}的事件</span>
+        <button type="button" class="secondary-button" :disabled="loading" @click="back">返回原查询</button>
+      </template>
+      <template v-else>
+        <span v-if="filterDescription" class="applied-filters">{{ filterDescription }}</span>
+        <button v-if="canClear" type="button" class="reset-filters" :disabled="loading" @click="search(true)">清除筛选</button>
+      </template>
+    </div>
     <p v-if="message" class="notice" role="alert">审计记录读取失败。{{ message }} <button class="secondary-button" @click="find()">重试</button></p>
     <div v-if="entries.length" class="table-scroll">
-      <table class="audit-table">
+      <table class="audit-table" aria-label="审计记录">
         <thead><tr><th scope="col">操作</th><th scope="col">操作者</th><th scope="col">处理结果</th><th scope="col">涉及对象</th></tr></thead>
         <tbody>
           <tr v-for="entry in entries" :key="entry.id">
@@ -122,11 +194,11 @@ onMounted(() => find())
               {{ actionLabels[entry.action] ?? '其他操作' }}
               <small><time :datetime="entry.occurredAt">{{ auditTime.format(new Date(entry.occurredAt)) }}</time></small>
             </td>
-            <td>{{ entry.actorName ?? '—' }}</td>
+            <td class="actor"><span class="mobile-label" aria-hidden="true">操作者</span>{{ entry.actorName ?? '—' }}</td>
             <td>
               <template v-if="entry.reasonCode && isCompletedQuestion(entry)">{{ reasonLabels[entry.reasonCode] }}</template>
               <template v-else>
-                {{ outcomeLabels[entry.outcome] ?? '其他结果' }}
+                <span class="outcome" :data-value="entry.outcome">{{ outcomeLabels[entry.outcome] ?? '其他结果' }}</span>
                 <small v-if="entry.reasonCode">{{ reasonLabels[entry.reasonCode] ?? '原因见追踪详情' }}</small>
               </template>
               <small v-if="entry.classificationStatus">{{ classificationLabels[entry.classificationStatus] }}</small>
@@ -140,11 +212,17 @@ onMounted(() => find())
               <details :id="'trace-' + entry.id">
                 <summary>查看追踪详情</summary>
                 <div class="workflow-actions">
-                  <button v-if="entry.targetId" class="secondary-button" @click="follow('文件', entry.targetId, entry.id)">查看此文件的事件</button>
-                  <button v-if="entry.accessRequestId" class="secondary-button" @click="follow('申请', entry.accessRequestId, entry.id)">查看此申请的事件</button>
-                  <button v-if="entry.shareId" class="secondary-button" @click="follow('分享', entry.shareId, entry.id)">查看此分享的事件</button>
+                  <button v-if="entry.targetId" class="secondary-button" @click="follow('文件', entry.targetId, entry.id)">查看此文件的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
+                  <button v-if="entry.accessRequestId" class="secondary-button" @click="follow('申请', entry.accessRequestId, entry.id)">查看此申请的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
+                  <button v-if="entry.shareId" class="secondary-button" @click="follow('分享', entry.shareId, entry.id)">查看此分享的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
                 </div>
                 <dl class="audit-details">
+                  <template v-if="entry.action === 'ROLE_POLICY_UPDATED'">
+                    <div v-if="entry.policyRoleId"><dt>角色编号</dt><dd><code>{{ entry.policyRoleId }}</code></dd></div>
+                    <div v-if="entry.policyVersion != null"><dt>生效版本</dt><dd>{{ entry.policyVersion }}</dd></div>
+                    <div v-if="entry.permissions"><dt>保存的功能权限</dt><dd>{{ policyText(entry.permissions) }}</dd></div>
+                    <div v-if="entry.policyMenus"><dt>保存的菜单</dt><dd>{{ policyText(entry.policyMenus) }}</dd></div>
+                  </template>
                   <template v-for="[label, id] in auditSearchIds(entry)" :key="label">
                     <div v-if="id"><dt>{{ label }}</dt><dd><code>{{ id }}</code></dd></div>
                   </template>
@@ -163,28 +241,55 @@ onMounted(() => find())
         </tbody>
       </table>
     </div>
-    <p v-else-if="!message" role="status">{{ loading ? '正在检索…' : '未找到审计记录。' }}</p>
-    <PaginationControls v-if="!loading && !message" :page="page" :size="size" :total="total" @change="find" />
+    <div v-else-if="!message" role="status" class="audit-empty">
+      <p>{{ loading ? '正在检索…' : deniedOnly ? '未找到符合条件的拒绝事件。' : '未找到审计记录。' }}</p>
+      <p v-if="!loading && canClear && !related">可调整关键词、日期，或清除筛选条件后重试。</p>
+    </div>
+    <PaginationControls v-if="entries.length" :page="page" :size="size" :total="total" @change="find" />
   </section>
 </template>
 
 <style scoped>
-.audit-table {
-  min-width: 34rem;
-  table-layout: fixed;
+.audit-panel { container-type: inline-size; gap: 12px; }
+.audit-filters {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.5fr) minmax(146px, 1fr) minmax(100px, .65fr) repeat(2, minmax(146px, .9fr)) auto;
+  gap: 12px;
 }
-
-.audit-table th:nth-child(1),
-.audit-table th:nth-child(3) { width: 26%; }
+.audit-filters.denied-only { grid-template-columns: 1.5fr 1fr repeat(2, minmax(146px, .9fr)) auto; }
+.audit-filters label { min-width: 0; }
+.audit-heading { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-top: 4px; min-height: 36px; }
+.audit-heading span, .audit-empty p + p { color: var(--muted); font-size: .8125rem; }
+.audit-heading .applied-filters { color: var(--text); }
+.audit-count { font-variant-numeric: tabular-nums; }
+.audit-heading button { margin-left: auto; }
+.reset-filters { min-height: 36px; padding: 4px 8px; font-size: .8125rem; border: 0; background: transparent; color: var(--accent); border-radius: 6px; cursor: pointer; }
+.reset-filters:hover { background: var(--raised); }
+.reset-filters:disabled { color: var(--quiet); cursor: default; }
+.audit-empty { padding: 36px 8px; text-align: center; border-top: 1px solid var(--border); }
+.audit-empty p:first-child { color: var(--text); }
+.audit-empty p + p { margin-top: 8px; }
+.audit-table { table-layout: fixed; overflow-wrap: anywhere; }
+.audit-table th:nth-child(1), .audit-table th:nth-child(3) { width: 23%; }
 .audit-table th:nth-child(2) { width: 16%; }
-.audit-object { overflow-wrap: anywhere; }
-.audit-object details { margin-block: 3px; }
+.audit-table tbody tr:hover, .audit-table tbody tr:has(details[open]) { background: color-mix(in srgb, var(--surface) 54%, var(--raised)); }
+.audit-table time { font-variant-numeric: tabular-nums; }
+.mobile-label { display: none; }
+.outcome { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; }
+.outcome::before { content: ''; inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; }
+.outcome[data-value="SUCCESS"] { color: var(--success); }
+.outcome[data-value="DENIED"] { color: var(--amber); }
+.outcome[data-value="FAILURE"] { color: var(--danger); }
+.audit-object details { margin-top: 2px; }
+.audit-object .workflow-actions:not(:empty) { margin-top: 8px; }
+.audit-object .workflow-actions .secondary-button { padding: 8px 10px; min-height: 36px; font-size: .8125rem; }
 
 .audit-object summary {
   width: fit-content;
-  color: var(--muted);
+  color: var(--accent);
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: .8125rem;
+  padding: 4px 0;
 }
 
 .audit-object summary:hover,
@@ -192,13 +297,39 @@ onMounted(() => find())
 
 .audit-details {
   margin: 8px 0 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
   font-size: 0.8rem;
 }
 
 .audit-details > div + div { margin-top: 6px; }
 .audit-details dt { color: var(--muted); }
 .audit-details dd { margin: 2px 0 0; }
+.audit-details code { user-select: all; }
+
+/* 根据审计面板的实际宽度调整，不让侧栏展开后仍按整屏宽度排列日期与长编号。 */
+@container (max-width: 900px) {
+  .audit-filters, .audit-filters.denied-only { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+  .audit-filters.denied-only label:first-child { grid-column: span 2; }
+}
+@container (max-width: 640px) {
+  .audit-filters, .audit-filters.denied-only { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .audit-filters label:first-child, .audit-filters.denied-only label:nth-child(2), .audit-filters button { grid-column: 1 / -1; }
+  .audit-filters :is(input, select) { padding-inline: 6px; }
+  .audit-heading button, .audit-object .workflow-actions .secondary-button { min-height: 44px; }
+  .audit-table, .audit-table tbody { display: block; }
+  .audit-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .audit-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .84fr); gap: 4px 12px; border-top: 1px solid var(--border); padding: 14px 0 6px; }
+  .audit-table td { border: none; padding: 0; min-width: 0; }
+  .audit-table td:first-child { font-weight: 600; }
+  .audit-table td:first-child small { font-weight: 400; }
+  .audit-table td:nth-child(3) { grid-column: 2; grid-row: 1; text-align: right; }
+  .audit-table .actor, .audit-table .audit-object { grid-column: 1 / -1; }
+  .audit-table .actor { display: flex; gap: 8px; font-size: .8125rem; color: var(--muted); }
+  .mobile-label { display: inline; flex: none; }
+  .audit-object summary { padding: 10px 0; min-height: 44px; }
+}
+@container (max-width: 295px) {
+  .audit-filters label:has(input[type="date"]) { grid-column: 1 / -1; }
+}
 </style>

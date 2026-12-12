@@ -91,6 +91,8 @@ public class ShareWorkflow {
         boolean download = "DOWNLOAD".equals(input.permission());
         if (!"INVITED".equals(input.audience())) throw error(422, "POLICY_BLOCKED");
         if (input.password() != null && !validPassword(input.password())) throw error(400, "INVALID_INPUT");
+        // 与角色撤权使用同一账号锁，防止撤权已扫描完旧分享后又提交一个先前获准的新分享。
+        db.sql("SELECT id FROM accounts WHERE id = ? FOR SHARE").param(call.actorId().toString()).query(String.class).single();
         var target = lockFile(input.fileId());
         var now = now();
         if (!authority.continuous(input.fileId(), target.info().owner(), call.actorId(), download, now, now)) {
@@ -98,7 +100,7 @@ public class ShareWorkflow {
                     null, "NO_GRANT", download, null, now);
             throw error(403, "FORBIDDEN");
         }
-        if (!target.allowed() || input.inviteeIds().stream().anyMatch(id -> id.equals(call.actorId()) || !authority.employee(id))) {
+        if (!target.allowed() || input.inviteeIds().stream().anyMatch(id -> id.equals(call.actorId()) || !authority.canWorkWithFiles(id))) {
             throw error(422, "POLICY_BLOCKED");
         }
         if (!download && !UploadPolicy.canPreview(target.mediaType())) throw error(415, "PREVIEW_UNSUPPORTED");
@@ -124,6 +126,7 @@ public class ShareWorkflow {
 
     public Page list(FileWorkflow.Call call, String status, int page, int size) {
         if (page < 1 || size < 1 || size > 100 || (status != null && !STATUSES.contains(status))) throw error(400, "INVALID_INPUT");
+        requireFilePermission(call);
         var observed = now();
         var mine = db.sql("SELECT * FROM file_shares WHERE creator_id = ? ORDER BY created_at DESC, id")
                 .param(call.actorId().toString()).query(ShareWorkflow::row).list();
@@ -217,6 +220,10 @@ public class ShareWorkflow {
         try {
             String watermark = share.watermark() ? "Miyu  |  " + call.actorId() : null;
             payload = files.readSharedContent(locked.file().info(), download, page, watermark);
+        } catch (PrivateFileStorage.ReadFailure failure) {
+            // 邀请和领取凭证均已通过；磁盘交付失败不会伪装成拒绝访问，也不改变已授予的分享权限。
+            audit(call, share, action, "FAILURE", call.actorId(), failure.code(), now);
+            throw failure;
         } catch (FileWorkflowException error) {
             throw deny(call, share, action, error.status(), error.code(), null, now);
         }
@@ -227,7 +234,7 @@ public class ShareWorkflow {
     private void checkRecipient(FileWorkflow.Call call, Locked locked, String action, LocalDateTime now, boolean newTicket) {
         var share = locked.share();
         var invitation = invitation(share.id(), call.actorId());
-        if (invitation == null || !authority.employee(call.actorId())) {
+        if (invitation == null || !authority.canWorkWithFiles(call.actorId())) {
             throw deny(call, share, action, 403, "SHARE_AUDIENCE_DENIED", null, now);
         }
         String status = reconcile(call, locked, now, !newTicket);
@@ -262,6 +269,38 @@ public class ShareWorkflow {
         return "ACTIVE";
     }
 
+    /**
+     * 角色配置事务删除文件能力后执行。按账号加锁可串行化同一创建者多个角色的并发撤权，
+     * 同时与创建分享互斥。只终止已失去最后一份文件能力的创建者所发出的有效分享。
+     */
+    public void terminateAfterRoleChange(FileWorkflow.Call call, String roleId) {
+        var members = db.sql("""
+                SELECT a.id FROM accounts a JOIN account_roles r ON r.account_id = a.id
+                WHERE r.role_id = ? ORDER BY a.id FOR UPDATE OF a
+                """).param(roleId).query(String.class).list();
+        var at = now();
+        for (String account : members) {
+            UUID creator = UUID.fromString(account);
+            if (authority.canWorkWithFiles(creator)) continue;
+            var active = db.sql("""
+                    SELECT id, file_id FROM file_shares
+                    WHERE creator_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY file_id, id
+                    """).params(account, at).query(ShareWorkflow::locator).list();
+            for (Locator locator : active) {
+                // 与手动撤销及凭证兑换统一先锁文件再锁分享。重新取得的记录可能已被其他事务终止。
+                var share = locked(locator).share();
+                if (share.revokedReason() == null) {
+                    authority.terminate(call, share.file(), share.id(), creator, null, share.download(), at);
+                    invalidateTickets(share.id(), null);
+                }
+            }
+        }
+    }
+
+    private void requireFilePermission(FileWorkflow.Call call) {
+        if (!authority.canWorkWithFiles(call.actorId())) throw error(403, "FORBIDDEN");
+    }
+
     private void invalidateTickets(UUID id, UUID recipient) {
         if (recipient == null) db.sql("DELETE FROM file_share_sessions WHERE share_id = ?").param(id.toString()).update();
         else db.sql("DELETE FROM file_share_sessions WHERE share_id = ? AND invitee_id = ?")
@@ -269,6 +308,7 @@ public class ShareWorkflow {
     }
 
     private Locked owned(FileWorkflow.Call call, UUID id) {
+        requireFilePermission(call);
         var locator = db.sql("SELECT id, file_id FROM file_shares WHERE id = ? AND creator_id = ?")
                 .params(id.toString(), call.actorId().toString()).query(ShareWorkflow::locator).optional()
                 .orElseThrow(() -> error(404, "NOT_FOUND"));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用合成文件在受信 HTTPS 验证单一知识库、文件 ACL 及审计边界。"""
+"""用合成文件在受信 HTTPS 验证日常团队知识库或原报销小样的资料与权限。"""
 
 import json
 import sys
@@ -32,6 +32,27 @@ def run():
     for role, client in clients.items():
         client.login(role, credentials['MIYU_DEMO_' + role])
     owner, applicant, admin, auditor = clients.values()
+    # 日常团队资料读取本人目录中的示例；受限账号、文件版本和原件仍走真实 HTTPS 接口。
+    if any(scope['id'] == 'campus-team' for scope in expect(owner.send('/knowledge-bases'), 200)):
+        base = '/knowledge-bases/campus-team'
+        try:
+            for member in (owner, applicant):
+                catalogue = expect(member.send(base + '/topics'), 200)
+                check(bool(catalogue), '当前演示成员未见可查资料')
+                source = catalogue[0]
+                result = expect(member.send(base + '/questions', 'POST', {'question': source['question']}), 200)
+                check(result['status'] == 'ANSWERED' and len(result['citations']) == 1, '示例问题未命中')
+                reference = result['citations'][0]
+                check(reference['fileId'] == source['fileId'] and reference['versionId'] == source['versionId'],
+                      '答复引用与登记原件不一致')
+                check(expect(member.send('/files/' + source['fileId']), 200)['currentVersionId'] == source['versionId'],
+                      '引用文件已换版')
+            expect(auditor.send(base + '/topics'), 404)
+            print('日常团队知识库 HTTPS 通过：成员目录、示例问答、原件版本和审计账号拒绝。')
+        finally:
+            for client in clients.values():
+                expect(client.send('/auth/logout', 'POST'), 204)
+        return
     for member in (owner, applicant):
         scopes = expect(member.send('/knowledge-bases'), 200)
         demo_scope = [scope for scope in scopes if scope['id'] == SCOPE]

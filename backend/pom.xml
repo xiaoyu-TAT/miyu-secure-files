@@ -83,6 +83,21 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <miyu.default-file-storage-directory>${project.basedir}/.local/files</miyu.default-file-storage-directory>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <!-- Maven 从模块目录启动 JVM。导入和验证必须与日常工作台共用正文目录，隔离实例仍可显式指定目录。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <miyu.default-file-storage-directory>${project.basedir}/.local/files</miyu.default-file-storage-directory>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
         </plugins>
     </build>

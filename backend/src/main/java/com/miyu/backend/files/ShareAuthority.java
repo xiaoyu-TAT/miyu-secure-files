@@ -16,11 +16,8 @@ final class ShareAuthority {
 
     ShareAuthority(JdbcClient db) { this.db = db; }
 
-    boolean employee(UUID account) {
-        return db.sql("""
-                SELECT EXISTS(SELECT 1 FROM accounts a JOIN account_roles r ON r.account_id = a.id
-                    WHERE a.id = ? AND a.status = 'ACTIVE' AND r.role_id IN ('EMPLOYEE', 'ADMIN'))
-                """).param(account.toString()).query(Boolean.class).single();
+    boolean canWorkWithFiles(UUID account) {
+        return RolePermissions.has(db, account, "MANAGE_FILES");
     }
 
     private record Interval(LocalDateTime from, LocalDateTime until, boolean view, boolean share, boolean download) {
@@ -39,7 +36,7 @@ final class ShareAuthority {
      * 只检查到分享期限或当前时刻，在到期的同一瞬间授权已失效。
      */
     boolean continuous(UUID file, UUID owner, UUID creator, boolean download, LocalDateTime since, LocalDateTime now) {
-        if (!employee(creator)) return false;
+        if (!canWorkWithFiles(creator)) return false;
         if (creator.equals(owner)) return true;
         List<Interval> history = db.sql("""
                 SELECT created_at, LEAST(expires_at, COALESCE(revoked_at, expires_at)) AS until_at,

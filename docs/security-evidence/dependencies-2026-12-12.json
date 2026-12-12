@@ -1,0 +1,37 @@
+{
+  "startedAt": "2026-12-12T20:28:45+08:00",
+  "endedAt": "2026-12-12T20:28:58+08:00",
+  "tool": "OSV-Scanner 2.7.1",
+  "engine": "osv-scalibr 0.5.3",
+  "mode": "offline",
+  "jsonExitCode": 0,
+  "tableExitCode": 0,
+  "scope": {
+    "Maven": {
+      "source": "sbom",
+      "packages": 65,
+      "matches": 0,
+      "inputSha256": "822f1722e116c530783d6d5703376669a2fcf7db9af654175edcb6794443efb1",
+      "databaseLastModified": "2026-12-12T00:48:45+00:00",
+      "databaseSha256": "1788e86db3bd567c8c0bf7498d5ea5018653732ac62cecfbe09bc9bdfc9586bd"
+    },
+    "npm": {
+      "source": "lockfile",
+      "packages": 79,
+      "matches": 0,
+      "inputSha256": "e451d77d56686379238933d336e37fcc0c5796975226095e2f2cd922893b5f28",
+      "databaseLastModified": "2026-12-12T09:33:39+00:00",
+      "databaseSha256": "ab2b7e84a76ab81c2272c8f0a7caca8d151f8daa82aa9155d05baca02832e62b"
+    }
+  },
+  "runtimeJarSha256": "911e7a10f79b21504b50a266eb1a6ef2c6a811711c5ad30e5e5da3cb236fca8a",
+  "matchedRuntimeJarLibraries": 65,
+  "identicalFrontendLockfile": true,
+  "totalPackages": 144,
+  "advisoryMatches": 0,
+  "scopeLimit": "Only third-party component versions in BOOT-INF/lib and the frontend npm lockfile. No application or penetration testing in this check.",
+  "remediationRates": {
+    "dependencies": "not_applicable",
+    "application": "not_measured"
+  }
+}

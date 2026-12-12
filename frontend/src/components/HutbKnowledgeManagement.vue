@@ -135,6 +135,6 @@ onBeforeUnmount(() => request.abort())
 </template>
 
 <style scoped>
-.management-nav button[aria-pressed='true'] { border-color: var(--mint); color: var(--mint); }
+.management-nav button[aria-pressed='true'] { border-color: var(--link); color: var(--link); }
 .member-confirm { display: grid; gap: 6px; width: 100%; overflow-wrap: anywhere; }
 </style>

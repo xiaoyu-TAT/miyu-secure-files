@@ -111,6 +111,62 @@ class FileWorkflowTests {
         }
     }
 
+    @Test
+    void recordsSpecificStorageFailuresOnlyAfterVerifyingAccess() throws IOException {
+        UUID department = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            seed(fixtures, department, owner, recipient, UUID.randomUUID(), UUID.randomUUID());
+            byte[] body = "合成正文".getBytes(StandardCharsets.UTF_8);
+            var file = workflow.upload(call(owner), "合成存储故障.txt", body, "INTERNAL", recipient);
+            var share = sharing.create(call(owner), new ShareWorkflow.Input(file.id(), "INVITED", List.of(recipient),
+                    "DOWNLOAD", START.plus(Duration.ofHours(1)), null, true, null));
+            UUID session = UUID.randomUUID();
+            var ticket = sharing.redeem(call(recipient), session, share.linkToken(), null);
+            Path object = files.resolve(fixtures.sql("SELECT storage_key FROM file_versions WHERE id = ?")
+                    .param(file.versionId().toString()).query(String.class).single());
+            byte[] encrypted = Files.readAllBytes(object);
+            Files.delete(object);
+
+            // 同一份缺失的合成文件，有权者看见存储故障，未取得直接授权的收件人仍只看见原有的申请提示。
+            rejected(() -> workflow.readContent(call(owner), file.id(), false), 503, "FILE_CONTENT_MISSING");
+            rejected(() -> workflow.readContent(call(recipient), file.id(), false), 403, "ACCESS_REQUESTABLE");
+            rejected(() -> sharing.content(call(recipient), session, share.linkToken(), ticket.accessTicket(), true, 1),
+                    503, "FILE_CONTENT_MISSING");
+
+            Files.createDirectory(object);
+            rejected(() -> workflow.download(call(owner), file.id()), 503, "FILE_CONTENT_UNREADABLE");
+            Files.delete(object);
+            byte[] corrupt = encrypted.clone();
+            corrupt[0] ^= 1;
+            Files.write(object, corrupt);
+            rejected(() -> workflow.download(call(owner), file.id()), 503, "FILE_INTEGRITY_FAILED");
+            Files.write(object, encrypted);
+            // 恢复时密文可能完整而版本记录来自另一批备份。两条授权路径都不得交付长度不一致的正文。
+            fixtures.sql("UPDATE file_versions SET size_bytes = ? WHERE id = ?")
+                    .params(body.length + 1, file.versionId().toString()).update();
+            rejected(() -> workflow.download(call(owner), file.id()), 503, "FILE_INTEGRITY_FAILED");
+            rejected(() -> sharing.content(call(recipient), session, share.linkToken(), ticket.accessTicket(), true, 1),
+                    503, "FILE_INTEGRITY_FAILED");
+            rejected(() -> workflow.download(call(recipient), file.id()), 403, "ACCESS_REQUESTABLE");
+            fixtures.sql("UPDATE file_versions SET size_bytes = ? WHERE id = ?")
+                    .params(body.length, file.versionId().toString()).update();
+            assertThat(workflow.download(call(owner), file.id())).containsExactly(body);
+            assertThat(fixtures.sql("""
+                    SELECT CONCAT(action, ':', reason_code) FROM audit_events WHERE target_id = ? AND outcome = 'FAILURE'
+                    """).param(file.id().toString()).query(String.class).list()).containsExactlyInAnyOrder(
+                            "FILE_VIEW:FILE_CONTENT_MISSING", "SHARE_DOWNLOAD:FILE_CONTENT_MISSING",
+                            "FILE_DOWNLOAD:FILE_CONTENT_UNREADABLE", "FILE_DOWNLOAD:FILE_INTEGRITY_FAILED",
+                            "FILE_DOWNLOAD:FILE_INTEGRITY_FAILED", "SHARE_DOWNLOAD:FILE_INTEGRITY_FAILED");
+        } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
     private static byte[] emptyZipWithComment(int length) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var archive = new ZipOutputStream(bytes)) {
@@ -263,6 +319,96 @@ class FileWorkflowTests {
         } finally {
             TIME.set(START);
             cleanup(fixtures, department, owner);
+        }
+    }
+
+    @Test
+    void roleGrantChangesTakeEffectAndDoNotReviveOldShares() {
+        UUID department = UUID.randomUUID(), creator = UUID.randomUUID(), recipient = UUID.randomUUID();
+        String role = "TEST_" + UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成角色验证部')").param(department.toString()).update();
+            fixtures.sql("INSERT INTO roles (id, name) VALUES (?, '合成角色')").param(role).update();
+            addAccount(fixtures, department, creator, role);
+            addAccount(fixtures, department, recipient, "COLLABORATOR");
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'MANAGE_FILES')").param(role).update();
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'UPLOAD_FILES')").param(role).update();
+            var file = workflow.upload(call(creator), "合成角色.txt", new byte[]{65}, "INTERNAL", recipient);
+            var input = new ShareWorkflow.Input(file.id(), "INVITED", List.of(recipient), "PREVIEW",
+                    START.plusSeconds(600), null, true, null);
+            var shared = sharing.create(call(creator), input);
+
+            // 即便配置的是此前没有内置业务含义的角色，授权、移除及补授也在下一次请求生效。
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
+            sharing.terminateAfterRoleChange(call(creator), role);
+            rejected(() -> workflow.view(call(creator), file.id()), 404, "NOT_FOUND");
+            rejected(() -> sharing.list(call(creator), null, 1, 20), 403, "FORBIDDEN");
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'MANAGE_FILES')").param(role).update();
+            assertThat(workflow.view(call(creator), file.id()).id()).isEqualTo(file.id());
+            rejected(() -> sharing.inspect(call(recipient), shared.linkToken()), 410, "SHARE_UNAVAILABLE");
+            assertThat(sharing.detail(call(creator), shared.share().id()).revocationReason()).isEqualTo("CREATOR_PERMISSION_LOST");
+
+            // 其他角色依旧提供同一能力时，移除本角色的授权不影响新分享。
+            var next = sharing.create(call(creator), input);
+            fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, 'EMPLOYEE')").param(creator.toString()).update();
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
+            sharing.terminateAfterRoleChange(call(creator), role);
+            assertThat(sharing.inspect(call(recipient), next.linkToken()).status()).isEqualTo("ACTIVE");
+        } finally {
+            cleanup(fixtures, department, creator);
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
+            fixtures.sql("DELETE FROM roles WHERE id = ?").param(role).update();
+        }
+    }
+
+    @Test
+    void uploadAndRequestSwitchesDoNotRemoveFileAccessOrBlockPendingDecisions() {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), applicant = UUID.randomUUID(), reviewer = UUID.randomUUID();
+        String role = "TEST_" + UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成独立授权组')").param(department.toString()).update();
+            fixtures.sql("INSERT INTO roles (id, name) VALUES (?, '合成文件角色')").param(role).update();
+            addAccount(fixtures, department, owner, "EMPLOYEE");
+            addAccount(fixtures, department, applicant, role);
+            addAccount(fixtures, department, reviewer, "ADMIN");
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'MANAGE_FILES')").param(role).update();
+            var call = call(applicant);
+            byte[] text = "合成资料".getBytes(StandardCharsets.UTF_8);
+            rejected(() -> workflow.upload(call, "不可上传.txt", text, "INTERNAL", null), 403, "FORBIDDEN");
+            rejected(() -> workflow.suggestClassification(call, LocalClassificationDemo.Sample.PUBLIC_NOTICE), 403, "FORBIDDEN");
+            rejected(() -> workflow.classificationFixture(call, LocalTextClassification.Fixture.PUBLIC_NOTICE), 403, "FORBIDDEN");
+            rejected(() -> workflow.suggestFromLocalModel(call, LocalTextClassification.Fixture.PUBLIC_NOTICE), 403, "FORBIDDEN");
+            rejected(() -> workflow.upload(call(owner), "指定申请.txt", text, "INTERNAL", applicant), 422, "POLICY_BLOCKED");
+
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'REQUEST_ACCESS')").param(role).update();
+            var file = workflow.upload(call(owner), "指定申请.txt", text, "INTERNAL", applicant);
+            UUID pending = workflow.request(call(applicant), file.id(), true, false, "合成用途");
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ? AND permission_code = 'REQUEST_ACCESS'").param(role).update();
+            // 已登记的单据可以继续批复。批准后的查看资格仍保留，新的下载申请与可申请提示则关闭。
+            rejected(() -> workflow.view(call(applicant), file.id()), 404, "NOT_FOUND");
+            workflow.decide(call(reviewer), pending, true, null, null);
+            assertThat(workflow.view(call(applicant), file.id()).id()).isEqualTo(file.id());
+            rejected(() -> workflow.request(call(applicant), file.id(), false, true, "合成下载用途"), 403, "FORBIDDEN");
+            assertThatExceptionOfType(FileWorkflowException.class).isThrownBy(() -> workflow.download(call(applicant), file.id()))
+                    .satisfies(error -> {
+                        assertThat(error.code()).isEqualTo("DOWNLOAD_NOT_GRANTED");
+                        assertThat(error.details()).doesNotContainKey("requestablePermissions");
+                    });
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'REQUEST_ACCESS')").param(role).update();
+            assertThatExceptionOfType(FileWorkflowException.class).isThrownBy(() -> workflow.download(call(applicant), file.id()))
+                    .satisfies(error -> assertThat(error.details()).containsEntry("requestablePermissions", List.of("DOWNLOAD")));
+            assertThat(workflow.request(call(applicant), file.id(), false, true, "合成下载用途")).isNotNull();
+            fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'UPLOAD_FILES')").param(role).update();
+            assertThat(workflow.suggestClassification(call(applicant), LocalClassificationDemo.Sample.PUBLIC_NOTICE).status()).isEqualTo("AVAILABLE");
+        } finally {
+            fixtures.sql("DELETE FROM audit_events WHERE actor_id = ? AND target_id IS NULL").param(applicant.toString()).update();
+            cleanup(fixtures, department, owner);
+            fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
+            fixtures.sql("DELETE FROM roles WHERE id = ?").param(role).update();
         }
     }
 

@@ -29,5 +29,6 @@ mv -- "$runtime_copy" "$runtime_jar"
 trap - EXIT
 
 # 保持前台运行与 Ctrl+C 行为；JDK 21 HTTP 客户端仅允许首次尝试并关闭调试日志。
-exec "$JAVA_HOME/bin/java" -Djdk.httpclient.redirects.retrylimit=1 -Djdk.httpclient.disableRetryConnect=true \
+exec "$JAVA_HOME/bin/java" "-Dmiyu.default-file-storage-directory=$project_dir/backend/.local/files" \
+    -Djdk.httpclient.redirects.retrylimit=1 -Djdk.httpclient.disableRetryConnect=true \
     -Djdk.httpclient.HttpClient.log= -jar "$runtime_jar"

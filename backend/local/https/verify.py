@@ -2,14 +2,19 @@
 """使用项目 CA 和合成账号验证本机业务接口。口令、Cookie 和 JWT 不输出。"""
 
 import argparse
+import base64
 import concurrent.futures
 import datetime
+import getpass
 import http.cookiejar
 import io
 import json
 import os
 from pathlib import Path
 import ssl
+import subprocess
+import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -50,8 +55,33 @@ class Client:
             body = result.read()
             return result.status, (body if raw else json.loads(body) if body else None), result.headers
 
-    def login(self, key, password):
-        status, body, headers = self.send('/auth/login', 'POST', {'email': key.lower() + '@miyu.example', 'password': password})
+    def captcha(self, key):
+        """沿用真实登录入口；图片只在临时私有目录展示，人工输入不进入输出或验收记录。"""
+        try:
+            with open('/dev/tty', 'r') as terminal:
+                if not terminal.isatty():
+                    raise OSError()
+        except OSError:
+            raise RuntimeError('真实接口登录需要人工填写图片验证码，请在本机交互终端执行。') from None
+        challenge = expect(self.send('/auth/captcha', 'POST'), 200)
+        prefix = 'data:image/png;base64,'
+        check(challenge['image'].startswith(prefix), '验证码图片格式错误')
+        with tempfile.TemporaryDirectory(prefix='miyu-login-') as temp:
+            image = Path(temp) / '图片验证码.png'
+            image.write_bytes(base64.b64decode(challenge['image'][len(prefix):], validate=True))
+            viewer = 'open' if sys.platform == 'darwin' else 'xdg-open'
+            subprocess.run([viewer, str(image)], check=True, stdout=subprocess.DEVNULL)
+            answer = getpass.getpass(f'请读取刚打开的图片，填写 {key} 登录的 4 位验证码：')
+        return {'captchaId': challenge['challengeId'], 'captchaAnswer': answer.strip()}
+
+    def login(self, key, password, proof=None):
+        # 验收与实际登录表单使用同样的输入；答辩实例继续使用原邮箱契约。
+        campus = os.environ.get('MIYU_CAMPUS_ACCOUNTS', 'true' if ORIGIN.endswith(':8443') else 'false') == 'true'
+        short_accounts = {'OWNER': 'jw', 'APPLICANT': 'js', 'ADMIN': 'sp', 'AUDITOR': 'sj', 'SUPERADMIN': 'gl'}
+        login_fields = {'loginName': short_accounts[key]} if campus else {'email': key.lower() + '@miyu.example'}
+        login_fields['password'] = password
+        login_fields.update(proof or self.captcha(key))
+        status, body, headers = self.send('/auth/login', 'POST', login_fields)
         check(status == 200, f'{key} 登录返回 {status}')
         cookie = headers.get('Set-Cookie', '')
         check(all(flag in cookie for flag in ('Secure', 'HttpOnly', 'SameSite=Lax', 'Path=/api/v1/auth')), '刷新 Cookie 属性缺失')
@@ -202,9 +232,12 @@ def run(small_limits, expanded_limits):
     credentials = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {key: Client() for key in ('OWNER', 'APPLICANT', 'ADMIN', 'AUDITOR')}
     expect(Client().send('/files'), 401, 'UNAUTHENTICATED')
+    same_account = [Client(), Client()]
+    # 人工逐张确认图片，再并发提交两次登录，避免多个终端读入混用答案。
+    proofs = [client.captcha('OWNER') for client in same_account]
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-        same_account = [Client(), Client()]
-        list(executor.map(lambda client: client.login('OWNER', credentials['MIYU_DEMO_OWNER']), same_account))
+        list(executor.map(lambda client, proof: client.login('OWNER', credentials['MIYU_DEMO_OWNER'], proof),
+                          same_account, proofs))
     for client in same_account:
         expect(client.send('/auth/logout', 'POST'), 204)
     for key, client in clients.items():

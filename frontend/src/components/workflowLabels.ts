@@ -12,3 +12,11 @@ const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short',
 })
 export const displayTime = (value: string) => shanghaiTime.format(new Date(value))
+
+/** 文件、审批和审计图使用相同精度。极少数事件仍有意义，不能四舍五入成零或全部。 */
+const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
+export function displayRatio(fraction: number) {
+  if (fraction > 0 && fraction < .001) return '<0.1%'
+  if (fraction > .999 && fraction < 1) return '>99.9%'
+  return percent.format(fraction)
+}

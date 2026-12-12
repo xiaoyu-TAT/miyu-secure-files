@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { verifyKnowledgePolicy } from './verify-knowledge-policy.mjs'
 
 const dist = process.env.MIYU_UI_DIST ?? fileURLToPath(new URL('../dist', import.meta.url))
 assert(process.env.MIYU_PLAYWRIGHT_DIR, '请提供现有 Playwright 依赖目录')
@@ -39,12 +40,16 @@ let canManage = false
 let sourceRevoked = false
 let writes = []
 let unexpectedRequests = 0
+// 只记录向本机模拟 API 请求的动作，区分浏览器发起查询与后端实际向外部服务发送数据。
+const campusWebRequests = []
 let finishWeb
 let webEntered
 let finishLocal
 let localEntered
 const teamQuestion = '合成问题'
 const webCitation = { title: '合成网页来源', snippet: '合成摘录', url: 'https://example.invalid/guide' }
+// 用无执行行为的标记、引号和 & 检查普通文本渲染。字符串只作为模拟接口的响应字段。
+const literal = '<em>合成条目 & "示例"</em>'
 
 function answer(text, permitted = true) {
   return { status: permitted ? 'ANSWERED' : 'INSUFFICIENT_EVIDENCE', retrieval: 'LEXICAL', generation: 'DISABLED',
@@ -64,7 +69,7 @@ await context.route('**/*', async route => {
   const send = (json, status = 200) => route.fulfill({ status, json })
   if (path === '/api/v1/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
   if (path === '/api/v1/me') return send({ ...(canReadTeamSource ? creator : employee), email: 'demo@example.invalid',
-    permissions: ['MANAGE_FILES'], roleCodes: ['EMPLOYEE'] })
+    permissions: ['MANAGE_FILES','UPLOAD_FILES','REQUEST_ACCESS','USE_KNOWLEDGE'], roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES','TEAM_KNOWLEDGE','CAMPUS_KNOWLEDGE'] })
   if (path === '/api/v1/knowledge-bases') return send([
     { id: teamId, name: '合成团队知识库', canRead: true, manage: false },
     { id: campusId, name: '合成校园知识库', canRead: canReadCampus, manage: canManage },
@@ -75,7 +80,11 @@ await context.route('**/*', async route => {
   if (path === '/api/v1/files/' + source.id) return sourceRevoked
     ? send({ code: 'ACL_REVOKED', message: '授权已撤销', details: {} }, 403) : send(source)
   if (path === '/api/v1/shares' && req.method() === 'POST') return send({ url: origin + '/s#' + randomUUID() }, 201)
-  if (path === '/api/v1/shares') return send({ items: shares, page: 1, size: 20, total: shares.length })
+  if (path === '/api/v1/shares') {
+    const state = url.searchParams.get('status')
+    const items = shares.filter(share => !state || share.status === state)
+    return send({ items, page: 1, size: 20, total: items.length })
+  }
   if (path.startsWith('/api/v1/shares/')) {
     const [, , , , shareId, , inviteeId] = path.split('/')
     const share = shares.find(item => item.id === shareId)
@@ -87,6 +96,7 @@ await context.route('**/*', async route => {
     else share.status = 'REVOKED'
     return route.fulfill({ status: 204 })
   }
+  if (path === '/api/v1/knowledge-bases/' + campusId + '/topics') return send([])
   if (path.endsWith('/management')) return send({ documents: papers, members })
   if (req.method() === 'PUT' && path.includes('/management/members/')) {
     const id = path.split('/').at(-1)
@@ -97,6 +107,7 @@ await context.route('**/*', async route => {
   if (path.endsWith('/' + teamId + '/questions')) return send(answer('合成团队答复', canReadTeamSource))
   if (path.endsWith('/questions')) {
     const { question } = req.postDataJSON()
+    if (question === '核对显示') return send(answer('本地答复 ' + literal))
     if (question === '先看网页') {
       localEntered()
       await new Promise(resolve => { finishLocal = resolve })
@@ -104,7 +115,12 @@ await context.route('**/*', async route => {
     return question === '本地失败' ? send({ message: '读取校园资料失败' }, 503) : send(answer(question + '的本地答复'))
   }
   if (path.endsWith('/web-results')) {
+    campusWebRequests.push('search')
     const { question } = req.postDataJSON()
+    if (question === '无可用搜索词') return send({ status: 'SKIPPED', answer: '', citations: [] })
+    if (question === '核对显示') return send({ status: 'FOUND', answer: '', citations: [
+      { ...webCitation, title: '网页标题 ' + literal, snippet: '网页摘录 ' + literal },
+    ] })
     if (['搜索失败', '迟到网页'].includes(question)) {
       webEntered()
       await new Promise(resolve => { finishWeb = resolve })
@@ -113,7 +129,9 @@ await context.route('**/*', async route => {
     return send({ status: 'FOUND', answer: '', citations: [{ ...webCitation, title: question + '的网页' }] })
   }
   if (path.endsWith('/web-summary')) {
+    campusWebRequests.push('summary')
     const { question } = req.postDataJSON()
+    if (question === '核对显示') return send({ status: 'ANSWERED', answer: '网页摘要 ' + literal, citations: [webCitation] })
     if (question === '摘要失败') return send({ message: '摘要失败' }, 503)
     return send({ status: 'ANSWERED', answer: question + '的网页摘要', citations: [webCitation] })
   }
@@ -140,6 +158,12 @@ try {
   assert.match(await rows.nth(0).innerText(), new RegExp(secondId))
   assert.match(await rows.nth(1).innerText(), /邀请已撤销/)
   assert.match(await rows.nth(1).innerText(), /允许下载/)
+  const filter = page.getByRole('combobox', { name: '分享状态' })
+  await filter.selectOption('EXPIRED')
+  await rows.nth(1).waitFor({ state: 'detached' })
+  assert.match(await rows.first().innerText(), /已到期/)
+  await filter.selectOption('')
+  await rows.nth(3).waitFor()
   for (const index of [2, 3]) {
     await btn('管理分享', rows.nth(index)).click()
     await page.getByRole('heading', { name: source.name }).waitFor()
@@ -179,6 +203,9 @@ try {
   console.log('分享控件通过：同名文件、部分目录、终止状态、次数用尽的两种撤销、取消及手动交付。')
 
   await open('/knowledge/' + teamId)
+  const scopeNotice = page.locator('#search-scope')
+  await scopeNotice.waitFor()
+  assert.doesNotMatch(await scopeNotice.innerText(), /DeepSeek|公开网页搜索/)
   await ask(teamQuestion)
   const title = page.getByRole('list', { name: '来源引用' }).getByRole('link', { name: source.name })
   await title.waitFor()
@@ -203,7 +230,37 @@ try {
   console.log('团队问答控件通过：两种来源权限、换词、按需答复方式、旧引用复核及原答复保留。')
 
   await open('/knowledge/' + campusId)
-  await page.getByText(/清洗后的问题用于公开网页搜索/).waitFor()
+  // 先看到联网提示才输入问题。输入本身不触发查询，团队问答也不得走校园搜索接口。
+  await scopeNotice.waitFor()
+  const disclosure = await scopeNotice.innerText()
+  assert.match(disclosure, /自动.*清洗后的搜索词.*DeepSeek.*公开网页/)
+  assert.match(disclosure, /知识库原文和账号资料留在本机/)
+  assert.match(disclosure, /清洗可能有遗漏，请勿输入个人信息、内部资料或密码等凭据/)
+  const question = page.getByLabel('问题', { exact: true })
+  assert.equal(await question.getAttribute('aria-describedby'), 'search-scope')
+  // 小屏同样要在输入框之前读完告知，不能依靠横向滚动或悬停。
+  await page.setViewportSize({ width: 320, height: 740 })
+  assert(await scopeNotice.evaluate(notice => {
+    const box = notice.getBoundingClientRect()
+    const input = document.querySelector('textarea[aria-describedby="search-scope"]')
+    return box.left >= 0 && box.right <= innerWidth && notice.scrollWidth <= notice.clientWidth
+      && box.height > 0 && box.bottom <= input.getBoundingClientRect().top
+  }))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await question.fill('核对显示')
+  assert.deepEqual(campusWebRequests, [])
+  await btn('提问').click()
+  for (const prefix of ['本地答复', '网页摘要', '网页标题', '网页摘录']) {
+    await text(prefix + ' ' + literal).waitFor()
+  }
+  const panel = page.getByRole('region', { name: '知识库问答' })
+  assert.equal(await panel.locator('em').count(), 0, '响应中的标记应作为文字保留')
+  assert.deepEqual(campusWebRequests, ['search', 'summary'])
+  await ask('无可用搜索词')
+  await text('清洗后没有可用于联网搜索的内容。').waitFor()
+  await text('无可用搜索词的本地答复').waitFor()
+  assert.deepEqual(campusWebRequests, ['search', 'summary', 'search'])
+  console.log('校园告知与文本展示通过。提交前提示联网范围，答复、标题和摘录保留原文，无搜索词时跳过摘要。')
   const searching = new Promise(resolve => { webEntered = resolve })
   await ask('搜索失败')
   await searching
@@ -238,11 +295,20 @@ try {
   console.log('校园问答本地替身通过：两路先后到达、搜索失败、本地失败、摘要失败保留来源、切题丢弃迟到结果。')
 
   canManage = true
+  // 同一校园范围内切到维护工具再返回，保留本轮答复。仅管理身份不显示问答。
+  await open('/knowledge/' + campusId)
+  await ask('资料切换')
+  await text('资料切换的本地答复').waitFor()
+  await page.getByRole('link', { name: '校园资料管理', exact: true }).click()
+  await page.getByRole('list', { name: '校园资料' }).waitFor()
+  await page.getByRole('link', { name: '返回问答', exact: true }).click()
+  await text('资料切换的本地答复').waitFor()
   canReadCampus = false
   await open('/knowledge/' + campusId)
   const records = page.getByRole('list', { name: '校园资料' }).getByRole('listitem')
   await records.nth(14).waitFor()
   assert.equal(await page.getByLabel('问题', { exact: true }).count(), 0)
+  assert.equal(await scopeNotice.count(), 0)
   writes = []
   await page.getByLabel('资料分类').selectOption('办事')
   for (const state of ['PUBLISHED', 'REMOVED', 'DRAFT']) {
@@ -259,6 +325,7 @@ try {
   await text('已授予' + employee.name + '的查看权。').waitFor()
   assert.deepEqual(writes, [{ id: employee.id, enabled: true }])
   console.log('管理控件通过：15 条合成资料组合筛选、仅管理身份、一步进入成员、核对及提交单人成员变更。')
+  await verifyKnowledgePolicy(context, origin)
   assert.equal(unexpectedRequests, 0, '遇到未登记的请求')
 } finally {
   await browser.close()

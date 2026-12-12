@@ -63,12 +63,19 @@ public class HutbKnowledgeStore {
 
     public Imported importCorpus(KnowledgeWorkflow.Subject subject) {
         requireAdmin(subject);
+        var imported = synchronize(corpus.read());
+        access.hutbAudit(subject, "HUTB_CORPUS_IMPORT", "HUTB_CORPUS_SYNCED", null, null);
+        return imported;
+    }
+
+    /** 在调用方事务内串行同步已完整校验的清单。网页管理与本机部署共用同一套版本和移出规则。 */
+    Imported synchronize(List<HutbCorpus.ImportItem> entries) {
         lockUpdates();
         int added = 0;
         int changed = 0;
         int unchanged = 0;
         // 校验完全部清单才写入。只追加版本，源改动后须重新发布，已移出的源不会恢复。
-        for (var entry : corpus.read()) {
+        for (var entry : entries) {
             var current = db.sql(CURRENT + " WHERE d.source_key = ?").param(entry.key()).query(this::snapshot).optional();
             if (current.isEmpty()) {
                 UUID document = UUID.randomUUID();
@@ -88,7 +95,6 @@ public class HutbKnowledgeStore {
                 unchanged++;
             }
         }
-        access.hutbAudit(subject, "HUTB_CORPUS_IMPORT", "HUTB_CORPUS_SYNCED", null, null);
         return new Imported(added, changed, unchanged);
     }
 
@@ -127,6 +133,12 @@ public class HutbKnowledgeStore {
         requireRead(subject);
         // 检索拿不到未发布资料的内容、名称和地址，也不会产生一份可跨请求复用的答案。
         return db.sql(CURRENT + " WHERE d.status = 'PUBLISHED' ORDER BY d.source_key FOR SHARE").query(this::snapshot).list();
+    }
+
+    /** 复用已发布版本的成员读取事务。每条示例问题来自对应版本已核对的校园语料。 */
+    public List<KnowledgeWorkflow.Topic> topics(KnowledgeWorkflow.Subject subject) {
+        return readable(subject).stream().map(row -> new KnowledgeWorkflow.Topic(row.document().topic(),
+                row.document().title(), row.document().questions().getFirst(), row.id(), row.versionId())).toList();
     }
 
     public Detail detail(KnowledgeWorkflow.Subject subject, UUID document, UUID version) {
@@ -242,12 +254,12 @@ public class HutbKnowledgeStore {
     }
 
     private boolean administrator(KnowledgeWorkflow.Subject subject) {
-        return db.sql("SELECT role_id FROM account_roles WHERE account_id = ? AND role_id = 'ADMIN' FOR SHARE")
-                .param(subject.call().actorId().toString()).query(String.class).optional().isPresent();
+        return RolePermissions.has(db, subject.call().actorId(), "MANAGE_KNOWLEDGE");
     }
 
     private boolean member(KnowledgeWorkflow.Subject subject) {
-        return db.sql("SELECT account_id FROM hutb_kb_members WHERE account_id = ? FOR SHARE")
+        return RolePermissions.has(db, subject.call().actorId(), "USE_KNOWLEDGE")
+                && db.sql("SELECT account_id FROM hutb_kb_members WHERE account_id = ? FOR SHARE")
                 .param(subject.call().actorId().toString()).query(String.class).optional().isPresent();
     }
 

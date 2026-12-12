@@ -45,7 +45,8 @@ function loadPolicy() {
 
 async function findPeople() {
   const term = personSearch.value.trim()
-  const members = await readPeople(signal => api<User[]>('/directory/users?q=' + encodeURIComponent(term), { signal }))
+  // 申请人目录按当前角色的申请能力过滤，分享时使用的收件人目录有独立规则。
+  const members = await readPeople(signal => api<User[]>('/directory/users?purpose=REQUEST_APPLICANT&q=' + encodeURIComponent(term), { signal }))
   if (members && applicant.value && !members.some(user => user.id === applicant.value)) {
     // 目录变化后不能沿用失效人选。保持当前选择受阻，交由上传者改选或明确取消。
     personNotice.value = '当前结果中没有已选成员，请改选或选择暂不指定。'
@@ -293,7 +294,7 @@ async function upload() {
 </template>
 
 <style scoped>
-.suggestion-tools summary { color: var(--mint); cursor: pointer; }
+.suggestion-tools summary { color: var(--link); cursor: pointer; }
 .suggestion-tools > :not(summary) { margin-block-start: 10px; }
 .suggestion-tools fieldset, .applicant-controls { display: grid; gap: 10px; min-width: 0; }
 </style>

@@ -61,8 +61,12 @@ class LocalWebConfiguration implements WebMvcConfigurer {
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 response.setHeader("Referrer-Policy", "no-referrer");
                 response.setHeader("X-Frame-Options", "DENY");
+                // 工作台只需用户主动选择的文件。页面和错误响应均禁用设备采集及定位，
+                // 表单也只能提交给同源服务。文件响应另由交付控制器设置更严格的 sandbox。
+                response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
                 response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; "
-                        + "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+                        + "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+                        + "form-action 'self'");
                 String path = request.getRequestURI();
                 if (!path.startsWith("/api/v1/")) return true;
 
@@ -71,7 +75,8 @@ class LocalWebConfiguration implements WebMvcConfigurer {
                 if (!request.isSecure() || !LOOPBACK_HOSTS.contains(request.getServerName())) {
                     throw new FileWorkflowException(403, "FORBIDDEN");
                 }
-                if (COOKIE_ROUTES.contains(path)) {
+                if (COOKIE_ROUTES.contains(path) || "/api/v1/auth/captcha".equals(path)) {
+                    // 取图时还没有账号会话，因此先核对浏览器 Origin，再交给签发接口。
                     requireSameOrigin(request, true);
                 } else if ("/api/v1/auth/login".equals(path)) {
                     requireSameOrigin(request, false);

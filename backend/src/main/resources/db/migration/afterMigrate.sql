@@ -21,3 +21,8 @@ GRANT SELECT, INSERT ON miyu.hutb_kb_versions TO 'miyu_app'@'%';
 
 -- 审计在数据库授权层保持追加。业务账号无法 UPDATE 或 DELETE 审计事件。
 GRANT SELECT, INSERT ON miyu.audit_events TO 'miyu_app'@'%';
+
+-- 平台策略接口只维护角色配置，不能经业务账号修改账号角色归属或角色身份。
+GRANT UPDATE (policy_version) ON miyu.roles TO 'miyu_app'@'%';
+GRANT SELECT, INSERT, DELETE ON miyu.role_permissions TO 'miyu_app'@'%';
+GRANT SELECT, INSERT, DELETE ON miyu.role_menus TO 'miyu_app'@'%';

@@ -26,10 +26,12 @@ class KnowledgeAccess {
     private final JdbcClient db;
     private final FileWorkflow files;
     private final Clock clock;
+    private final TeamKnowledgeDocuments team;
 
-    KnowledgeAccess(JdbcClient db, FileWorkflow files, ObjectProvider<Clock> clocks) {
+    KnowledgeAccess(JdbcClient db, FileWorkflow files, ObjectProvider<Clock> clocks, TeamKnowledgeDocuments team) {
         this.db = db;
         this.files = files;
+        this.team = team;
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
     }
 
@@ -38,7 +40,10 @@ class KnowledgeAccess {
 
     public boolean membership(KnowledgeWorkflow.Subject subject, String scope) {
         lockSession(subject);
-        return lockMembership(subject.call().actorId(), scope);
+        // 团队答案引用普通私有文件，同时需要知识库准入、文件功能和成员身份。
+        List<String> permissions = RolePermissions.permissions(db, subject.call().actorId());
+        return permissions.contains("USE_KNOWLEDGE") && permissions.contains("MANAGE_FILES")
+                && lockMembership(subject.call().actorId(), scope);
     }
 
     public List<Candidate> readable(KnowledgeWorkflow.Subject subject, String scope) {
@@ -55,6 +60,43 @@ class KnowledgeAccess {
                     .ifPresent(readable -> candidates.add(new Candidate(source, readable.text())));
         }
         return List.copyOf(candidates);
+    }
+
+    /** 一次查询按当前账号、直接 VIEW、有效期、当前版本及密级筛选。目录和检索使用同一集合。 */
+    private List<TeamKnowledgeDocuments.Entry> teamEntries(KnowledgeWorkflow.Subject subject, String scope) {
+        requireScope(subject, scope);
+        String actor = subject.call().actorId().toString();
+        return db.sql("""
+                SELECT f.id, f.name, v.id AS version_id, s.approved_level, s.topic_name, s.example_question,
+                       v.storage_key, v.cipher_nonce, v.sha256, v.size_bytes
+                FROM knowledge_demo_sources s
+                JOIN file_entries f ON f.id=s.file_id AND f.current_version_id=s.version_id
+                                   AND f.security_level=s.approved_level AND f.state='ACTIVE' AND f.kind='FILE'
+                JOIN file_versions v ON v.id=s.version_id AND v.file_id=f.id AND v.integrity_status='VERIFIED'
+                WHERE s.scope_id=? AND v.cipher_nonce IS NOT NULL
+                  AND (f.owner_id=? OR EXISTS (
+                      SELECT 1 FROM file_acl a WHERE a.file_id=f.id AND a.subject_id=?
+                        AND a.revoked_at IS NULL AND a.expires_at>?
+                        AND JSON_CONTAINS(a.permissions, JSON_QUOTE('VIEW'))))
+                ORDER BY s.topic_name,f.name,f.id
+                """).params(scope, actor, actor, now()).query((row, i) -> {
+                    var source = new Source(UUID.fromString(row.getString("id")), UUID.fromString(row.getString("version_id")),
+                            row.getString("approved_level"));
+                    var object = new PrivateFileStorage.Stored(UUID.fromString(row.getString("storage_key")),
+                            row.getBytes("cipher_nonce"), row.getBytes("sha256"), row.getLong("size_bytes"));
+                    return new TeamKnowledgeDocuments.Entry(source, row.getString("name"), row.getString("topic_name"),
+                            row.getString("example_question"), object);
+                }).list();
+    }
+
+    public List<KnowledgeWorkflow.Topic> topics(KnowledgeWorkflow.Subject subject, String scope) {
+        return teamEntries(subject, scope).stream().map(entry -> new KnowledgeWorkflow.Topic(
+                entry.category() == null ? KnowledgeWorkflow.DEMO_NAME : entry.category(), entry.title(),
+                entry.example() == null ? "" : entry.example(), entry.source().fileId(), entry.source().versionId())).toList();
+    }
+
+    public TeamKnowledgeDocuments.Match teamMatch(KnowledgeWorkflow.Subject subject, String scope, String question) {
+        return team.find(question, teamEntries(subject, scope));
     }
 
     public boolean stillReadable(KnowledgeWorkflow.Subject subject, String scope, Source source) {
@@ -105,6 +147,9 @@ class KnowledgeAccess {
                 """).params(scope, source.fileId().toString(), source.versionId().toString(), source.approvedLevel())
                 .query(String.class).optional().isPresent();
         if (!enrolled) return Optional.empty();
+        if (KnowledgeWorkflow.TEAM_SCOPE.equals(scope)) {
+            return files.verifyTeamSource(subject.call().actorId(), source.fileId(), source.versionId(), source.approvedLevel());
+        }
         return files.knowledgeText(subject.call().actorId(), source.fileId(), source.versionId(), source.approvedLevel(), false)
                 .map(FileWorkflow.KnowledgeText::file);
     }

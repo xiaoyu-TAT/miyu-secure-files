@@ -1,6 +1,6 @@
 # 密屿 · 接口文档
 
-版本 0.2.7。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机业务地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 73 项操作的请求、响应、字段与错误结构。应用已接通文件授权、指定收件人分享、本机分级建议和单知识库问答小样。
+版本 0.2.11。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机业务地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 84 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
@@ -8,7 +8,7 @@
 
 | Figma / 浏览器入口 | 请求与行为 | 关联操作 |
 | --- | --- | --- |
-| 08 登录 / `#login` | 企业邮箱登录，读取当前身份，续期、退出、密码重置 | `login`、`getProfile`、`refreshSession`、`logout`、`requestPasswordReset`、`confirmPasswordReset` |
+| 08 登录 / `#login` | 账号或邮箱登录，读取当前身份，续期、退出、密码重置 | `login`、`getProfile`、`refreshSession`、`logout`、`requestPasswordReset`、`confirmPasswordReset` |
 | 01 工作台、13 侧栏收起 / `#home` | 角色范围统计、最近文件、全局搜索 | `getDashboard`、`listFiles` |
 | 02 全部文件、10 移动列表、11 搜索无结果 / `#files` | 文件名或所有者查询，文件范围、目录、类型、密级、排序、分页，创建目录、收藏、重命名和移动 | `listFiles`、`createFolder`、`setFavorite`、`updateFile`、`copyFile`、`trashFile` |
 | 09 上传文件 | 获取允许类型和大小，逐件 multipart 提交，独立处理各件成功或失败 | `getFileCapabilities`、`uploadFile` |
@@ -22,13 +22,14 @@
 | 安全策略 / `#policy` | 查询和更新策略 | `getSecurityPolicy`、`saveSecurityPolicy` |
 | 个人设置 / `#profile`、`#activity` | 资料、外观、修改密码和个人活动 | `getProfile`、`updateProfile`、`changePassword`、`listMyActivity` |
 
-Figma 中“企业 SSO”是示意入口。MVP 采用企业邮箱和密码，SSO 集成保留为后续扩展。“搜索文件名称、内容或所有者”在 MVP 收敛为文件名和所有者匹配。分享水印按预览产物渲染，下载能力单独授权。
+Figma 中“企业 SSO”是示意入口。MVP 采用账号或邮箱、密码和图片验证码，SSO 集成保留为后续扩展。“搜索文件名称、内容或所有者”在 MVP 收敛为文件名和所有者匹配。分享水印按预览产物渲染，下载能力单独授权。
 
 ## 通用约定
 
 | 项目 | 约定 |
 | --- | --- |
 | 身份 | 登录、刷新返回短期 JWT。受保护接口使用 `Authorization: Bearer <accessToken>`。刷新凭证通过同源 HttpOnly Cookie 轮换。浏览器端合并并发刷新，续期失败返回登录页。 |
+| 浏览器边界 | 取验证码、刷新、退出要求同源 Origin，登录在提供 Origin 时校验。来源不符合返回 403 FORBIDDEN。刷新 Cookie 限定 Secure、HttpOnly、SameSite=Lax 和 /api/v1/auth。工作台限制向其他来源提交表单，关闭相机、麦克风及定位，API 响应禁止缓存。 |
 | 会话变更 | 退出、禁用、强制改密和权限收回时，由服务端重新校验当前会话与授权。改密成功后清除旧会话。 |
 | 结构 | 字段使用 camelCase，枚举使用大写。ID 为字符串，时间为带时区的 ISO 8601，接口以 UTC 输出，界面按 Asia/Shanghai 显示。大小以字节计。 |
 | 分页 | `page` 从 1 起，`size` 默认 20，最大 100。响应为 `{items,page,size,total}`。空结果是 HTTP 200 且 `items: []`、`total: 0`。 |
@@ -47,6 +48,8 @@ Figma 中“企业 SSO”是示意入口。MVP 采用企业邮箱和密码，SSO
 
 DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。有查看权时请求预览返回 `415 PREVIEW_UNSUPPORTED`。下载始终同时验证 `VIEW` 和 `DOWNLOAD`，获准后返回原始字节及 `Content-Disposition: attachment`，并记录 `FILE_DOWNLOAD`。服务端对 ZIP 仅检查有界目录，对 Office 额外匹配包声明、内部主文档关系和根元素。
 
+文件及邀请分享的预览、下载在授权通过后读取原件。找不到原件返回 `503 FILE_CONTENT_MISSING`，存储读取出错返回 `503 FILE_CONTENT_UNREADABLE`，原件与登记长度不一致、未通过认证或摘要校验返回 `503 FILE_INTEGRITY_FAILED`。用户可将响应中的 `requestId` 提供给平台管理员，管理员可据此核对日志和本次操作的 `FAILURE` 审计。授权未通过的请求沿用原访问拒绝规则。
+
 ### 上传分级建议
 
 具备个人根目录上传资格的账号可调用 `POST /file-classification-suggestions`。请求体只包含以下其中一个字段：
@@ -64,7 +67,11 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 显式启用演示后，`GET /knowledge-bases` 只返回当前登录账号可进入的预设知识库。无范围资格或未启用时返回空数组。列表不含文件或版本信息。
 
-`POST /knowledge-bases/reimbursement-demo/questions` 只接收 `{"question":"报销需要哪些材料？"}`。未登录返回 401，未获得范围资格或范围不存在返回 404，权限或数据源不可用返回 503。有效请求同步返回一份 JSON。现行权限及来源版本经复核后，`ANSWERED` 返回至多三条短答复与一份文件／版本引用。无依据或处理中来源失权时，`INSUFFICIENT_EVIDENCE` 返回空的 `answer` 和 `citations`，同时将 `retrieval` 与 `generation` 置为 `NONE` 和 `NOT_RUN`。
+日常工作台的团队资料范围为 `campus-team`。已发布校园公开资料使用 `hutb-public`，旧版独立报销小样仍使用 `reimbursement-demo`。
+
+`GET /knowledge-bases/{scopeId}/topics` 在日常团队与校园范围返回当前可查资料的数组，每项包含 `topic`、`title`、`question`、`fileId`、`versionId`。团队目录需通过现行文件查看权及版本校验，校园目录只包含目前已发布的版本。已获范围资格但没有可查资料时返回空数组，无阅读资格返回 404。前端按此数组计算主题和数量，选择示例可填入提问框。
+
+`POST /knowledge-bases/{scopeId}/questions` 只接收 `{"question":"报销需要哪些材料？"}`。未登录返回 401，未获得范围资格或范围不存在返回 404，权限或数据源不可用返回 503。有效请求同步返回一份 JSON。现行权限及来源版本经复核后，`ANSWERED` 返回至多三条短答复与一份文件／版本引用。无依据或处理中来源失权时，`INSUFFICIENT_EVIDENCE` 返回空的 `answer` 和 `citations`，同时将 `retrieval` 与 `generation` 置为 `NONE` 和 `NOT_RUN`。
 
 | 字段 | 有答复时的取值 |
 | --- | --- |
@@ -84,7 +91,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 启用校园本机语言模型后，先复核选出的资料版本，模型只接收问题及该份资料的标题和编号事实。成功时 `generation=LOCAL_MODEL`、`mode=EXTRACTIVE`，`answer` 是按模型选择排序的已发布原句。模型超时、不可用或未能选出有效条目时，返回已有依据的摘取内容并标记 `FALLBACK`。应用负责组装引用，并在返回前再次复核成员权限和资料版本。
 
-校园页面每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
+校园页面每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。提交前提示用户仅询问公开信息，服务端会将清洗后的搜索词发给 DeepSeek。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
 
 | 路径（均为 `POST`） | 行为 |
 | --- | --- |
@@ -182,8 +189,26 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | 413 / 415 | `FILE_TOO_LARGE`、`FILE_TYPE_BLOCKED`、`PREVIEW_UNSUPPORTED` | 显示上传约束或替代下载入口 |
 | 422 | `POLICY_BLOCKED`、`ACL_EXPIRY_INVALID`、`SHARE_EXPIRY_INVALID`、`CLASSIFICATION_REFERENCE_INVALID`、`EXPORT_LIMIT_EXCEEDED` | 按业务码提示策略限制、重新确认上传或调整导出范围 |
 | 423 / 429 | `ACCOUNT_LOCKED`、`RATE_LIMITED` | 显示锁定状态或按 `Retry-After` 提示 |
-| 500 | `INTERNAL_ERROR` | 提供重试和追踪编号 |
+| 500 | `INTERNAL_ERROR` | 说明出错的操作，给出管理员可查的请求编号 |
+| 503 | `FILE_CONTENT_MISSING`、`FILE_CONTENT_UNREADABLE`、`FILE_INTEGRITY_FAILED` | 按原因提示联系平台管理员恢复原件、检查存储或核对完整性 |
 
 联调验收可在 Apifox 或 Swagger UI 导入契约，按普通员工、管理员、审计员顺序验证。先用员工身份上传并搜索，确认无结果响应。再以同一员工申请访问受限文件，检查 403、审批前后和重复审批结果。然后创建仅预览分享，检查不在受邀范围、下载被拒和撤销后 410。最后校验并恢复旧版本，执行软删除和恢复，使用审计员身份查询导出并验证处置权限边界。实际 HTTP 响应、HTTPS、账号鉴权及专项测评依赖 Spring Boot 和测试环境实现。使用 [本地用例与测评骨架](./security-acceptance.md) 留存证据。
 
 格式参考 [OpenAPI 3.0.3 规范](https://spec.openapis.org/oas/v3.0.3)。
+
+## 本机角色策略、登录与审计概览
+
+| 方法与路径（相对 `/api/v1`） | 输入、输出与权限 |
+| --- | --- |
+| `POST /auth/captcha` | 公开的同源取图接口。返回 `challengeId`、PNG 数据 URI `image` 和秒数 `expiresIn`（120）。图形包含四位混合字母与数字。 |
+| `POST /auth/login` | 同时提交 `captchaId` 与 `captchaAnswer`。验证码大小写不敏感，缺失、错误、到期或已使用均返回 `400 INVALID_CAPTCHA`。登录尝试后需获取新图。取图与登录超出频率限制均返回 429。新客户端提交 `loginName`，可填短账号或邮箱；旧客户端仍可用 `email` 提交完整邮箱。两个字段恰选一个。去除首尾空白后，账号以英文字母或数字开头，最多 100 个字符，可包含点、下划线和连字符；邮箱最长 254 个字符。密码必填且 UTF-8 编码最多 72 字节。格式错误返回 400，无效凭据返回 401。首页可通过刷新 Cookie 恢复会话，需改密的会话进入改密页。 |
+| `GET /me` | 当前账号的 `roleCodes`、同序 `roleNames`、有效 `permissions` 和 `menus`。实际知识库入口另与可访问范围取交集。 |
+| `GET /role-policies` | 仅平台管理员。返回 `roles`、`permissions` 和 `menus`。菜单的 `permission` 字段指明依赖，角色条目含 `code/name/permissions/menus/version/editable`。 |
+| `PUT /role-policies/{code}` | 提交完整的 `permissions`、`menus` 和已读取的 `version`。成功返回保存后的角色。未知项、重复项或依赖缺失返回 400，普通账号或编辑固定角色返回 403，角色不存在返回 404，过时版本返回 409。变更产生 `ROLE_POLICY_UPDATED` 事件，明细的 `policyRoleId/policyVersion/policyMenus` 及 `permissions` 记录当次配置。 |
+| `GET /audit-summary` | 需 `VIEW_AUDIT`。返回上海当日的事件数 `todayOperations`、去重账号数 `activeActors`、拒绝数 `blockedOperations`，以及 `timeZone/from/through/days`。首末日期均包含，按上海自然日从早到晚返回七行，每行含 `date/success/denied/failure`，无事件的日期补零。点击图表后通过已有的 `GET /audit-events` 日期和处理结果条件查明细。 |
+
+`GET /directory/users?purpose=REQUEST_APPLICANT` 供上传表单选择指定申请人，需要上传权限，仅返回本人以外有文件协作及申请能力的在职账号。省略 purpose 时沿用分享及文件协作目录。
+
+`UPLOAD_FILES`（上传、分级建议与样例）及 `REQUEST_ACCESS`（新建访问申请）依赖 `MANAGE_FILES`。已有申请可继续查看及处理。
+
+`MANAGE_FILES`、`APPROVE_ACCESS`、`VIEW_AUDIT`、`USE_KNOWLEDGE`、`MANAGE_KNOWLEDGE` 分别控制文件协作、审批、审计、知识库访问与校园资料维护。`MANAGE_ROLES` 和角色配置入口为平台管理员保留。文件级授权、分享受邀资格、知识库范围及审批禁止自审在对应操作继续生效。

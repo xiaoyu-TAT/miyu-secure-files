@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.7
-  description: 密屿毕业设计接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
+  version: 0.2.11
+  description: 密屿企业安全文件管理系统接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://localhost:8443/api/v1
   description: 密屿本机 HTTPS 工作台
@@ -19,13 +19,34 @@ tags:
 - name: 组织与策略
 - name: 审计与告警
 paths:
+  /auth/captcha:
+    post:
+      tags: [认证与个人中心]
+      operationId: createLoginCaptcha
+      summary: 获取一次性登录图片验证码
+      description: 匿名同源请求，响应禁止缓存。四位字符至少含一项字母和数字，120 秒内有效。
+      security: []
+      responses:
+        '200':
+          description: 新的图片验证码
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challengeId, image, expiresIn]
+                properties:
+                  challengeId: {type: string, format: uuid}
+                  image: {type: string, description: PNG 数据 URI}
+                  expiresIn: {type: integer, example: 120}
+        '403': {$ref: '#/components/responses/Error403'}
+        '429': {$ref: '#/components/responses/Error429'}
   /auth/login:
     post:
       tags:
       - 认证与个人中心
       operationId: login
-      summary: 企业邮箱登录
-      description: 访问范围为匿名。登录成功时同时签发刷新 Cookie。mustChangePassword=true 时仅允许改密、续期和退出。
+      summary: 账号或邮箱登录
+      description: 访问范围为匿名。提供 Origin 时校验同源。先验证并消费图片验证码，失败返回 400 INVALID_CAPTCHA。登录成功时同时签发刷新 Cookie。mustChangePassword=true 时仅允许改密、续期和退出。
       responses:
         '200':
           description: 操作成功
@@ -42,6 +63,7 @@ paths:
           $ref: '#/components/responses/Error400'
         '401':
           $ref: '#/components/responses/Error401'
+        '403': {$ref: '#/components/responses/Error403'}
         '423':
           $ref: '#/components/responses/Error423'
         '429':
@@ -61,8 +83,9 @@ paths:
       - 认证与个人中心
       operationId: refreshSession
       summary: 轮换刷新凭证
-      description: 访问范围为刷新 Cookie。同源请求，校验 Origin。并发续期由客户端合并为一次。
+      description: 访问范围为刷新 Cookie。必须提供同源 Origin，缺失或不符返回 403。并发续期由客户端合并为一次。
       responses:
+        '403': {$ref: '#/components/responses/Error403'}
         '200':
           description: 操作成功
           content:
@@ -84,8 +107,10 @@ paths:
       - 认证与个人中心
       operationId: logout
       summary: 退出并清除会话
-      description: 访问范围为已登录。
+      description: 必须提供同源 Origin，缺失或不符返回 403。成功后清除刷新 Cookie。
       responses:
+        '403': {$ref: '#/components/responses/Error403'}
+        '401': {$ref: '#/components/responses/Error401'}
         '204':
           description: 操作成功，无响应体
           headers: *id001
@@ -713,6 +738,8 @@ paths:
           $ref: '#/components/responses/Error404'
         '415':
           $ref: '#/components/responses/Error415'
+        '503':
+          $ref: '#/components/responses/FileContent503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -760,6 +787,8 @@ paths:
           $ref: '#/components/responses/FileAccess403'
         '404':
           $ref: '#/components/responses/Error404'
+        '503':
+          $ref: '#/components/responses/FileContent503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -1337,6 +1366,11 @@ paths:
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
+      - name: purpose
+        in: query
+        required: false
+        description: 上传时选择可提交申请的在职账号。省略时读取文件协作目录。
+        schema: {type: string, enum: [REQUEST_APPLICANT]}
       - *id005
   /shares:
     get:
@@ -1574,6 +1608,8 @@ paths:
           $ref: '#/components/responses/Error415'
         '429':
           $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/FileContent503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -1630,6 +1666,8 @@ paths:
           $ref: '#/components/responses/Error415'
         '429':
           $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/FileContent503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -1936,6 +1974,69 @@ paths:
         in: path
         required: true
         schema: *id004
+  /role-policies:
+    get:
+      operationId: listWorkspaceRolePolicies
+      tags: [组织与权限]
+      summary: 读取工作台角色及可配置的权限和菜单目录
+      description: 由平台管理员读取，实际知识库入口另受可用范围约束。
+      responses:
+        '200':
+          description: 当前配置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles, permissions, menus]
+                properties:
+                  roles:
+                    type: array
+                    items: {$ref: '#/components/schemas/WorkspaceRolePolicy'}
+                  permissions:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, name]
+                      properties:
+                        code: {$ref: '#/components/schemas/WorkspacePermission'}
+                        name: {type: string}
+                  menus:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, name, permission]
+                      properties:
+                        code: {$ref: '#/components/schemas/WorkspaceMenu'}
+                        name: {type: string}
+                        permission: {$ref: '#/components/schemas/WorkspacePermission'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+  /role-policies/{code}:
+    put:
+      operationId: saveWorkspaceRolePolicy
+      tags: [组织与权限]
+      summary: 平台管理员保存一个角色的权限与菜单
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspacePolicyInput'}
+      responses:
+        '200':
+          description: 已生效的角色配置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkspaceRolePolicy'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
   /admin/roles:
     get:
       tags:
@@ -2254,11 +2355,41 @@ paths:
             application/json:
               schema:
                 type: array
-                maxItems: 2
+                maxItems: 3
                 items:
                   $ref: '#/components/schemas/KnowledgeScope'
         '401':
           $ref: '#/components/responses/Error401'
+  /knowledge-bases/{scopeId}/topics:
+    get:
+      tags: [团队知识库]
+      operationId: listReadableKnowledgeTopics
+      summary: 查看当前有权检索的资料与示例问题
+      parameters:
+      - name: scopeId
+        in: path
+        required: true
+        schema: {type: string, enum: [campus-team, hutb-public]}
+      responses:
+        '200':
+          description: 当前账号可查的来源和版本。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [topic, title, question, fileId, versionId]
+                  properties:
+                    topic: {type: string}
+                    title: {type: string}
+                    question: {type: string}
+                    fileId: {type: string, format: uuid}
+                    versionId: {type: string, format: uuid}
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
   /knowledge-bases/{scopeId}/questions:
     post:
       tags: [团队知识库]
@@ -2271,7 +2402,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [reimbursement-demo, hutb-public]
+          enum: [campus-team, reimbursement-demo, hutb-public]
       - name: localOnly
         in: query
         description: 仅适用于校园知识库。为 true 时仅返回本地结果。
@@ -2321,6 +2452,7 @@ paths:
       tags: [团队知识库]
       operationId: searchCampusWebPages
       summary: 搜索公开网页
+      description: 校园问答提交前提示服务端会把清洗后的搜索词发给 DeepSeek，勿输入个人信息、凭据或内部资料。清洗无法保证完全匿名。
       requestBody:
         required: true
         content:
@@ -2646,7 +2778,7 @@ paths:
       - 审计与告警
       operationId: getAuditSummary
       summary: 获取审计概览
-      description: 访问范围为具备审计读取权限的管理员或审计员。
+      description: 需要 VIEW_AUDIT，汇总今天及之前六个上海自然日。
       responses:
         '200':
           description: 操作成功
@@ -2658,11 +2790,31 @@ paths:
                 - todayOperations
                 - activeActors
                 - blockedOperations
+                - timeZone
+                - from
+                - through
+                - days
                 properties:
+                  timeZone: {type: string, enum: [Asia/Shanghai]}
+                  from: {type: string, format: date}
+                  through: {type: string, format: date}
+                  days:
+                    type: array
+                    minItems: 7
+                    maxItems: 7
+                    items:
+                      type: object
+                      required: [date, success, denied, failure]
+                      properties:
+                        date: {type: string, format: date}
+                        success: {type: integer, minimum: 0}
+                        denied: {type: integer, minimum: 0}
+                        failure: {type: integer, minimum: 0}
                   todayOperations:
                     type: integer
                     minimum: 0
                   activeActors:
+                    description: 当天有事件的非空账号去重数。
                     type: integer
                     minimum: 0
                   blockedOperations:
@@ -2988,9 +3140,34 @@ components:
             $ref: '#/components/schemas/Error'
           example:
             code: INTERNAL_ERROR
-            message: 系统处理失败
+            message: 服务器处理请求时出错。请联系平台管理员排查。
             requestId: req-01H7JX
             details: {}
+    FileContent503:
+      description: 已确认此次文件访问权限，但原件缺失、存储读取失败或完整性校验失败（包括登记字节数不符、认证或摘要失败）。可用请求编号核对服务日志和失败审计。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            missing:
+              value:
+                code: FILE_CONTENT_MISSING
+                message: 工作台找不到这份文件的原件。请联系平台管理员恢复原件。
+                requestId: 00000000-0000-4000-8000-000000000001
+                details: {}
+            unreadable:
+              value:
+                code: FILE_CONTENT_UNREADABLE
+                message: 工作台读取文件原件失败。请联系平台管理员检查文件存储。
+                requestId: 00000000-0000-4000-8000-000000000002
+                details: {}
+            integrity:
+              value:
+                code: FILE_INTEGRITY_FAILED
+                message: 文件原件未通过完整性校验。请联系平台管理员核对原件。
+                requestId: 00000000-0000-4000-8000-000000000003
+                details: {}
     FileAccess403:
       description: 当前请求未获准。可提交申请时返回对应原因和动作范围。
       content:
@@ -3176,12 +3353,37 @@ components:
       - INTERNAL
       - CONFIDENTIAL
       - RESTRICTED
+    WorkspacePermission:
+      type: string
+      enum: [MANAGE_FILES, UPLOAD_FILES, REQUEST_ACCESS, APPROVE_ACCESS, VIEW_AUDIT, USE_KNOWLEDGE, MANAGE_KNOWLEDGE, MANAGE_ROLES]
+    WorkspaceMenu:
+      type: string
+      enum: [FILES, SHARES, APPROVALS, AUDIT_OVERVIEW, AUDIT_EVENTS, AUDIT_DENIED, TEAM_KNOWLEDGE, CAMPUS_KNOWLEDGE, ROLE_SETTINGS]
+    WorkspacePolicyInput:
+      type: object
+      required: [permissions, menus, version]
+      properties:
+        version: {type: integer, format: int64, minimum: 1}
+        permissions:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/WorkspacePermission'}
+        menus:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/WorkspaceMenu'}
+    WorkspaceRolePolicy:
+      allOf:
+      - {$ref: '#/components/schemas/WorkspacePolicyInput'}
+      - type: object
+        required: [code, name, editable]
+        properties:
+          code: {type: string}
+          name: {type: string}
+          editable: {type: boolean}
     BuiltInRole:
       type: string
-      enum:
-      - EMPLOYEE
-      - ADMIN
-      - AUDITOR
+      enum: [EMPLOYEE, COLLABORATOR, ADMIN, AUDITOR, SUPER_ADMIN]
     ShareStatus:
       type: string
       enum:
@@ -3304,6 +3506,8 @@ components:
       - departmentId
       - departmentName
       - roleCodes
+      - roleNames
+      - menus
       - permissions
       - theme
       properties:
@@ -3314,6 +3518,13 @@ components:
           format: email
         departmentId: *id004
         departmentName: *id007
+        roleNames:
+          type: array
+          description: 按 roleCodes 的相同顺序返回当前角色名称。
+          items: {type: string}
+        menus:
+          type: array
+          items: {$ref: '#/components/schemas/WorkspaceMenu'}
         roleCodes:
           type: array
           items:
@@ -3331,17 +3542,30 @@ components:
     LoginInput:
       type: object
       required:
-      - email
       - password
+      - captchaId
+      - captchaAnswer
+      oneOf:
+      - required: [loginName]
+      - required: [email]
       properties:
+        loginName:
+          type: string
+          description: 登录账号或邮箱。短账号最多 100 字符，以英文字母或数字开头，也可含点、下划线和连字符；服务端去除首尾空白再校验。
+          example: jw
         email:
           type: string
           format: email
+          maxLength: 254
           example: lin@example.com
         password:
           type: string
           format: password
+          minLength: 1
+          description: 原值 UTF-8 编码最多 72 字节。
           writeOnly: true
+        captchaId: {type: string, format: uuid}
+        captchaAnswer: {type: string, minLength: 4, maxLength: 4, writeOnly: true}
         rememberMe:
           type: boolean
           default: false
@@ -4236,10 +4460,10 @@ components:
       properties:
         id:
           type: string
-          enum: [reimbursement-demo, hutb-public]
+          enum: [campus-team, reimbursement-demo, hutb-public]
         name:
           type: string
-          example: 合成报销知识库
+          example: 团队协作资料库
         mode:
           type: string
           enum: [EXTRACTIVE]
@@ -4400,6 +4624,9 @@ components:
       - classificationRequestId
       - knowledgeScope
       - knowledgeSources
+      - policyRoleId
+      - policyVersion
+      - policyMenus
       properties:
         id: *id004
         category:
@@ -4527,6 +4754,11 @@ components:
           format: uuid
           nullable: true
           description: 成功上传时关联的模拟建议请求编号。
+        policyRoleId: {type: string, nullable: true}
+        policyVersion: {type: integer, format: int64, nullable: true}
+        policyMenus:
+          type: array
+          items: {$ref: '#/components/schemas/WorkspaceMenu'}
         knowledgeScope:
           type: string
           nullable: true

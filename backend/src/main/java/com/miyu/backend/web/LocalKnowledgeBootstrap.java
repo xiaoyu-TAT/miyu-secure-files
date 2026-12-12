@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.miyu.backend.files.FileWorkflow;
 import com.miyu.backend.files.KnowledgeWorkflow;
+import com.miyu.backend.files.RolePermissions;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -34,10 +35,18 @@ class LocalKnowledgeBootstrap implements ApplicationRunner {
     public void run(ApplicationArguments ignored) throws IOException {
         String owner = LocalDemoAccounts.UPLOAD_EMPLOYEE;
         String applicant = LocalDemoAccounts.APPLICANT_EMPLOYEE;
+        // 校园工作台的资料由显式清单登记。旧报销演示沿用原来的两个合成账号与独立范围。
+        if (db.sql("SELECT COUNT(*) FROM accounts WHERE id = ? AND username = 'jw' AND email = 'jw@hutb.example'")
+                .param(owner).query(Integer.class).single() > 0) return;
         for (String member : List.of(owner, applicant)) {
             // 先锁固定合成成员，避免两个本机进程同时创建同一份演示文件。
             db.sql("SELECT id FROM accounts WHERE id = ? FOR UPDATE").param(member).query(String.class).single();
         }
+        // 若管理员已关闭任一演示账号的文件功能，跳过需要这两个账号上传的首次播种。
+        // 保留未初始化状态，方便恢复权限后重启继续；演示资料准备不应阻止整个工作台启动。
+        if (!RolePermissions.permissions(db, UUID.fromString(owner)).containsAll(List.of("MANAGE_FILES", "UPLOAD_FILES"))
+                || !RolePermissions.permissions(db, UUID.fromString(applicant))
+                        .containsAll(List.of("MANAGE_FILES", "UPLOAD_FILES", "REQUEST_ACCESS"))) return;
         // 初始化标记与资料同一事务。已初始化的范围重启时不补回移除的成员或资料。
         int created = db.sql("INSERT IGNORE INTO knowledge_demo_scopes (id) VALUES (?)")
                 .param(KnowledgeWorkflow.DEMO_SCOPE).update();

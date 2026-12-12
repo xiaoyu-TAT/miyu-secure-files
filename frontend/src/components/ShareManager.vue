@@ -2,18 +2,22 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, revokeShare } from '../api/workflow'
 import type { Page, Share, ShareStatus, User } from '../api/workflow'
+import WorkspaceGlyph from './WorkspaceGlyph.vue'
+import { displayTime } from './workflowLabels'
 
-/** 管理当前创建者的分享。所有撤销都绑定已选分享，单人撤销另带对应的收件人编号。 */
+/** 只管理本人创建的分享。列表按服务端观察时点筛选，撤销前再取详情，避免用旧状态确认收件人。 */
 const emit = defineEmits<{ sessionExpired: [] }>()
-const entries = ref<Share[]>([])
+const list = ref<Page<Share>>()
+const filter = ref<ShareStatus | ''>('')
 const selected = ref<Share>()
 const names = ref<Record<string, string>>({})
 const page = ref(1)
-const total = ref(0)
 const busy = ref(false)
 const error = ref('')
 const status = ref('')
 const heading = ref<HTMLHeadingElement>()
+const listTitle = ref<HTMLHeadingElement>()
+const alert = ref<HTMLElement>()
 const pending = ref<{ shareId: string; inviteeId?: string }>()
 const request = new AbortController()
 const size = 20
@@ -22,7 +26,6 @@ const stateLabels: Record<ShareStatus, string> = {
 }
 const activeRecipients = computed(() => selected.value?.invitations.filter(invitee => !invitee.revokedAt).length ?? 0)
 const canRevoke = computed(() => selected.value && !['REVOKED', 'EXPIRED'].includes(selected.value.status))
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
 
 /** 目录只提供部分成员。未命中或姓名重复时，使用已获准查看的邀请编号区分对象。 */
 function recipient(id: string) {
@@ -32,7 +35,9 @@ function recipient(id: string) {
 }
 
 function audience(share: Share) {
-  return share.invitations.map(invitee => recipient(invitee.inviteeId) + (invitee.revokedAt ? '（邀请已撤销）' : '')).join('、')
+  const names = share.invitations.slice(0, 2).map(invitee =>
+    recipient(invitee.inviteeId) + (invitee.revokedAt ? '（邀请已撤销）' : ''))
+  return names.join('、') + (share.invitations.length > 2 ? '等 ' + share.invitations.length + ' 人' : '')
 }
 
 async function run(task: () => Promise<void>) {
@@ -44,15 +49,24 @@ async function run(task: () => Promise<void>) {
   catch (failure) {
     if (request.signal.aborted) return
     if (failure instanceof ApiError && failure.status === 401) emit('sessionExpired')
-    else error.value = errorMessage(failure)
+    else {
+      error.value = errorMessage(failure)
+      await nextTick()
+      alert.value?.focus()
+    }
   } finally { busy.value = false }
 }
 
+/** 全部状态省略 status。仅在撤销或到期使末页消失时补读最后有效页，不为各状态重复拉取列表。 */
 async function load(next = page.value) {
-  const result = await api<Page<Share>>(`/shares?size=${size}&page=${next}`, { signal: request.signal })
-  entries.value = result.items
-  page.value = result.page
-  total.value = result.total
+  page.value = next
+  list.value = undefined
+  const query = filter.value ? '&status=' + filter.value : ''
+  const fetchPage = (at: number) => api<Page<Share>>(`/shares?size=${size}&page=${at}${query}`, { signal: request.signal })
+  const result = await fetchPage(next)
+  const last = Math.max(1, Math.ceil(result.total / size))
+  list.value = next > last ? await fetchPage(last) : result
+  page.value = list.value.page
 }
 
 onMounted(() => {
@@ -66,20 +80,49 @@ onMounted(() => {
 })
 onBeforeUnmount(() => request.abort())
 
-function detail(share: Share) {
+function dismiss() {
   pending.value = undefined
   selected.value = undefined
+}
+
+/** 详情在列表前方打开。返回不重查列表，恢复原按钮；若撤销后该行已不符合筛选，回到记录标题。 */
+async function backToList() {
+  const id = selected.value?.id
+  dismiss()
+  await nextTick()
+  const trigger = document.getElementById('manage-' + id) ?? listTitle.value
+  trigger?.focus()
+}
+
+function detail(share: Share) {
+  if (selected.value?.id === share.id) return backToList()
   return run(async () => {
-    selected.value = await api<Share>(`/shares/${share.id}`, { signal: request.signal })
+    dismiss()
+    const fresh = await api<Share>(`/shares/${share.id}`, { signal: request.signal })
+    // 详情会重新计算到期、权限变化等状态。避免同屏的列表和详情展示不同结论。
+    if (filter.value && filter.value !== fresh.status) await load()
+    else if (list.value) list.value.items = list.value.items.map(item => item.id === fresh.id ? fresh : item)
+    selected.value = fresh
     await nextTick()
     heading.value?.focus()
   })
 }
 
 function turn(next: number) {
-  selected.value = undefined
-  pending.value = undefined
-  return run(() => load(next))
+  return run(async () => {
+    dismiss()
+    await load(next)
+    await nextTick()
+    listTitle.value?.focus()
+  })
+}
+
+function applyFilter(value: ShareStatus | '') {
+  return run(async () => {
+    dismiss()
+    filter.value = value
+    await load(1)
+  })
 }
 
 function confirmRevocation() {
@@ -88,12 +131,12 @@ function confirmRevocation() {
   const { shareId, inviteeId } = target
   return run(async () => {
     await revokeShare(shareId, inviteeId)
-    // 删除已由服务端确认。随后回读出错时保留回执，并收起旧操作以免重复提交。
-    pending.value = undefined
-    selected.value = undefined
+    if (request.signal.aborted) return
+    // 撤销成功后丢弃旧操作，回读失败仍保留服务端已确认的回执。重试只读取，不重放撤销。
+    dismiss()
     status.value = inviteeId ? '已撤销' + recipient(inviteeId) + '的邀请。' : '整条分享已撤销。'
-    const [detail] = await Promise.all([api<Share>(`/shares/${shareId}`, { signal: request.signal }), load()])
-    selected.value = detail
+    await load()
+    selected.value = await api<Share>(`/shares/${shareId}`, { signal: request.signal })
     await nextTick()
     heading.value?.focus()
   })
@@ -101,44 +144,34 @@ function confirmRevocation() {
 </script>
 
 <template>
-  <header class="page-intro"><h1>我的分享</h1></header>
-  <section class="panel workflow-panel" aria-label="分享记录">
-    <p v-if="error" class="notice" role="alert">{{ error }}
-      <button class="secondary-button" :disabled="busy" @click="run(() => load())">重新读取分享</button>
-    </p>
-    <p v-if="status" class="success-notice" role="status">{{ status }}</p>
-    <ul v-if="entries.length" class="workflow-list">
-      <li v-for="share in entries" :key="share.id">
-        <div class="share-summary">
-          <strong>{{ share.fileName }}</strong>
-          <span>收件人　{{ audience(share) }}</span>
-          <small>{{ share.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }} · {{ stateLabels[share.status] }}
-            · 截止 {{ date.format(new Date(share.expiresAt)) }}（上海）</small>
-          <details v-if="entries.some(other => other.id !== share.id && other.fileName === share.fileName)">
-            <summary>分享编号</summary><code>{{ share.id }}</code>
-          </details>
-        </div>
-        <button class="secondary-button" :disabled="busy" @click="detail(share)">管理分享</button>
-      </li>
-    </ul>
-    <p v-else-if="!error">{{ busy ? '正在读取分享…' : '暂无分享。' }}</p>
-    <div v-if="total > size" class="workflow-actions" aria-label="分享列表分页">
-      <button class="secondary-button" :disabled="busy || page === 1" @click="turn(page - 1)">上一页</button>
-      <span>第 {{ page }} / {{ Math.ceil(total / size) }} 页，共 {{ total }} 条</span>
-      <button class="secondary-button" :disabled="busy || page * size >= total" @click="turn(page + 1)">下一页</button>
+  <header class="page-intro share-heading">
+    <h1>我的分享</h1>
+    <button class="secondary-button" :disabled="busy" @click="turn(page)"><WorkspaceGlyph name="refresh" />刷新记录</button>
+    <p>管理我创建的分享，核对收件人、领取次数和访问期限。</p>
+  </header>
+  <p v-if="error" ref="alert" tabindex="-1" class="notice" role="alert">{{ error }}
+    <button class="secondary-button" :disabled="busy" @click="turn(page)">重新读取分享</button>
+  </p>
+  <p v-if="status" class="success-notice" role="status">{{ status }}</p>
+
+  <section v-if="selected" class="panel workflow-panel share-detail" aria-labelledby="share-detail-title">
+    <div class="share-heading">
+      <h2 id="share-detail-title" ref="heading" tabindex="-1">{{ selected.fileName }}</h2>
+      <button class="secondary-button" :disabled="busy" @click="backToList">返回分享列表</button>
     </div>
-  </section>
-  <section v-if="selected" class="panel workflow-panel" aria-labelledby="share-detail-title">
-    <h2 id="share-detail-title" ref="heading" tabindex="-1">{{ selected.fileName }}</h2>
+    <p class="share-facts">
+      <strong class="share-state" :data-state="selected.status">{{ stateLabels[selected.status] }}</strong>
+      <span>{{ selected.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }}</span>
+      <span>已领取 {{ selected.usedAccessCount }} / {{ selected.maxAccessCount ?? '不限' }}</span>
+      <span>截止 {{ displayTime(selected.expiresAt) }}（上海）</span>
+    </p>
     <p>分享编号 <code>{{ selected.id }}</code></p>
-    <p>{{ selected.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }} · {{ stateLabels[selected.status] }}</p>
     <p v-if="selected.revocationReason === 'CREATOR_PERMISSION_LOST'">创建者已失去分享所需权限。</p>
-    <p>截止 {{ date.format(new Date(selected.expiresAt)) }}（上海） · 已领取 {{ selected.usedAccessCount }} / {{ selected.maxAccessCount ?? '不限' }}</p>
     <p v-if="selected.status === 'EXHAUSTED'">已领取的收件人仍可在凭证有效期内使用分享。</p>
     <ul class="workflow-list" aria-label="受邀收件人">
       <li v-for="invitee in selected.invitations" :key="invitee.inviteeId">
         <span>{{ recipient(invitee.inviteeId) }} · {{ invitee.revokedAt ? '邀请已撤销' : '受邀' }}</span>
-        <button v-if="!invitee.revokedAt && canRevoke" class="secondary-button" :disabled="busy"
+        <button v-if="!invitee.revokedAt && canRevoke && !pending" class="secondary-button" :disabled="busy"
           @click="pending = { shareId: selected.id, inviteeId: invitee.inviteeId }">撤销此人邀请</button>
         <div v-if="pending?.inviteeId === invitee.inviteeId" class="revoke-confirm">
           <p>仅收回{{ recipient(invitee.inviteeId) }}通过这条分享领取和访问的权限。其他邀请和文件直接授权仍按各自的权限判断。</p>
@@ -149,7 +182,7 @@ function confirmRevocation() {
         </div>
       </li>
     </ul>
-    <button v-if="canRevoke && (!pending || pending.inviteeId)" class="secondary-button" :disabled="busy"
+    <button v-if="canRevoke && !pending" class="secondary-button revoke-share" :disabled="busy"
       @click="pending = { shareId: selected.id }">撤销整条分享</button>
     <div v-if="pending && !pending.inviteeId" class="revoke-confirm">
       <p>撤销后，本条分享中 {{ activeRecipients }} 位尚未撤销邀请的收件人将无法再领取或使用已领凭证。其他分享和文件直接授权仍按各自的权限判断。</p>
@@ -159,9 +192,98 @@ function confirmRevocation() {
       </div>
     </div>
   </section>
+
+  <section class="panel workflow-panel share-list" aria-label="分享记录">
+    <div class="share-heading">
+      <h2 ref="listTitle" tabindex="-1">分享记录 <small v-if="list">共 {{ list.total }} 条</small></h2>
+      <label>分享状态
+        <select :value="filter" :disabled="busy" @change="applyFilter(($event.target as HTMLSelectElement).value as ShareStatus | '')">
+          <option value="">全部状态</option>
+          <option v-for="(label, state) in stateLabels" :key="state" :value="state">{{ label }}</option>
+        </select>
+      </label>
+    </div>
+    <ul v-if="list?.items.length" class="workflow-list records">
+      <li v-for="share in list.items" :key="share.id" :class="{ current: selected?.id === share.id }">
+        <div class="share-summary">
+          <strong>{{ share.fileName }}</strong>
+          <small>收件人　{{ audience(share) }}</small>
+          <details v-if="list.items.some(other => other.id !== share.id && other.fileName === share.fileName)">
+            <summary>分享编号</summary><code>{{ share.id }}</code>
+          </details>
+        </div>
+        <div class="share-summary">
+          <strong class="share-state" :data-state="share.status">{{ stateLabels[share.status] }}</strong>
+          <small>{{ share.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }}</small>
+        </div>
+        <div class="share-summary">
+          <span>已领取 {{ share.usedAccessCount }} / {{ share.maxAccessCount ?? '不限' }}</span>
+          <small>截止 <time :datetime="share.expiresAt">{{ displayTime(share.expiresAt) }}</time>（上海）</small>
+        </div>
+        <button :id="'manage-' + share.id" class="secondary-button" :disabled="busy" :aria-expanded="selected?.id === share.id"
+          @click="detail(share)">管理分享</button>
+      </li>
+    </ul>
+    <div v-else-if="list" class="share-empty">
+      <WorkspaceGlyph name="SHARES" />
+      <template v-if="filter">
+        <strong>没有状态为「{{ stateLabels[filter] }}」的分享。</strong>
+        <button class="secondary-button" :disabled="busy" @click="applyFilter('')">查看全部分享</button>
+      </template>
+      <template v-else>
+        <strong>暂无分享。</strong>
+        <p>从有分享权限的文件中指定收件人，创建后可在这里管理邀请。</p>
+      </template>
+    </div>
+    <p v-else-if="busy" role="status">正在读取分享…</p>
+    <div v-if="list && list.total > size" class="workflow-actions" aria-label="分享列表分页">
+      <button class="secondary-button" :disabled="busy || page === 1" @click="turn(page - 1)">上一页</button>
+      <span>第 {{ page }} / {{ Math.ceil(list.total / size) }} 页，共 {{ list.total }} 条</span>
+      <button class="secondary-button" :disabled="busy || page * size >= list.total" @click="turn(page + 1)">下一页</button>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.share-summary { display: grid; gap: 4px; overflow-wrap: anywhere; }
-.revoke-confirm { width: 100%; display: grid; gap: 8px; border-inline-start: 2px solid var(--amber); padding-inline-start: 12px; }
+.share-list, .share-detail { overflow-wrap: anywhere; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.share-heading, .share-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.share-heading { justify-content: space-between; }
+.page-intro.share-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
+.page-intro.share-heading p { grid-column: 1; }
+.page-intro.share-heading button { grid-row: 1 / 3; grid-column: 2; }
+.share-heading label { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.share-heading select { width: auto; max-width: 100%; }
+.share-heading small { font-size: .82rem; color: var(--muted); font-weight: 400; margin-left: 8px; }
+.records li { display: grid; grid-template-columns: minmax(0, 1fr) 7rem 14.5rem auto; gap: 16px; padding-block: 16px; }
+.records li.current .share-summary:first-child strong { color: var(--accent); }
+.share-summary { display: grid; gap: 4px; min-width: 0; }
+.share-summary strong { font-size: .93rem; font-weight: 560; }
+.share-summary details { color: var(--muted); font-size: .8rem; }
+.share-state { font-size: .85rem; color: var(--muted); }
+.share-state[data-state='ACTIVE'] { color: var(--accent, var(--success)); }
+.share-state[data-state='UNAVAILABLE'], .share-state[data-state='EXHAUSTED'] { color: var(--amber); }
+.share-state[data-state='REVOKED'], .revoke-share { color: var(--danger); }
+.share-empty { display: grid; justify-items: center; gap: 12px; padding-block: 32px; text-align: center; }
+.share-empty .workspace-glyph { color: var(--accent); width: 30px; height: 30px; }
+.revoke-share { justify-self: start; }
+.revoke-confirm { width: 100%; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--amber); border-radius: 8px; }
+@media (max-width: 1120px) {
+  .records li { grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; }
+  .records .share-summary:nth-child(2) { text-align: end; }
+  .records .share-summary:nth-child(3) { font-size: .8rem; }
+  .records li button { justify-self: end; }
+}
+@media (max-width: 650px) {
+  .page-intro.share-heading button { grid-row: 1; }
+  .page-intro.share-heading p { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .share-list .share-heading label { width: 100%; }
+  .share-heading select { flex: 1; }
+  .records li { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .records .share-summary:first-child { grid-column: 1 / -1; }
+  .records .share-summary:nth-child(2) { text-align: start; }
+  .records .share-summary:nth-child(3) { grid-column: 1 / -1; }
+  .records li button { grid-column: 2; grid-row: 2; }
+}
 </style>

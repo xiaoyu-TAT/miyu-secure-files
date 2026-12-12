@@ -1,9 +1,9 @@
 /** HTTPS 工作台的业务契约。访问令牌只在内存中保存，刷新凭证由浏览器通过 HttpOnly Cookie 管理。 */
 export interface User { id: string; name: string }
-export interface Profile extends User { email: string; roleCodes: string[]; permissions: string[] }
+export interface Profile extends User { email: string; roleCodes: string[]; roleNames: string[]; permissions: string[]; menus: string[] }
 export interface FileView {
   id: string; name: string; owner: User; permissions: string[]; sizeBytes: number;
-  securityLevel: string; previewAvailable: boolean; requestApplicantId: string | null;
+  securityLevel: string; currentVersionId: string; previewAvailable: boolean; requestApplicantId: string | null;
 }
 export interface Capabilities {
   maxUploadBytes: number; quotaBytes: number; allowedExtensions: string[]; attachmentOnlyExtensions: string[];
@@ -38,6 +38,8 @@ export interface Audit {
   classificationRequestId: string | null;
   knowledgeScope: string | null;
   knowledgeSources: Array<{ fileId: string; versionId: string }>;
+  /** 策略变更事件保留生效版本和当时保存的完整配置，历史事件可能省略这些字段。 */
+  policyRoleId?: string | null; policyVersion?: number | null; policyMenus?: string[]; permissions?: string[];
 }
 export interface Page<T> { items: T[]; page: number; size: number; total: number }
 export interface KnowledgeScope { id: string; name: string; mode: 'EXTRACTIVE'; canRead: boolean; manage: boolean }
@@ -71,7 +73,7 @@ export interface ShareAccess {
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string,
-              public details: Record<string, unknown> = {}) { super(message) }
+              public details: Record<string, unknown> = {}, public requestId?: string) { super(message) }
 }
 
 interface Session { accessToken: string; mustChangePassword: boolean }
@@ -102,7 +104,10 @@ async function request(path: string, init: RequestInit = {}, authenticated = tru
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new ApiError(response.status, body?.code ?? 'HTTP_ERROR', body?.message ?? `请求失败（${response.status}）`, body?.details)
+    // 请求号用于让管理员关联日志。只接受服务端的 UUID，避免把异常响应中的原始内容带到页面。
+    const id = body?.requestId ?? response.headers.get('X-Request-Id')
+    const requestId = typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : undefined
+    throw new ApiError(response.status, body?.code ?? 'HTTP_ERROR', body?.message ?? `请求失败（${response.status}）`, body?.details, requestId)
   }
   return response
 }
@@ -149,9 +154,17 @@ export function fetchClassificationFixture(fixture: ClassificationFixture) {
   return api<{ name: string; text: string }>(`/file-classification-fixtures/${fixture}`)
 }
 
-export async function login(email: string, password: string): Promise<Session> {
+export interface CaptchaChallenge { challengeId: string; image: string; expiresIn: number }
+
+/** 登录前取一次性图片，无须既有会话。答案由人读取，服务端只返回不透明编号、PNG 和有效秒数。 */
+export async function fetchCaptcha(signal: AbortSignal): Promise<CaptchaChallenge> {
+  const response = await request('/auth/captcha', { method: 'POST', signal }, false)
+  return response.json()
+}
+
+export async function login(loginName: string, password: string, captchaId: string, captchaAnswer: string): Promise<Session> {
   resetAuthorization()
-  const response = await request('/auth/login', json('POST', { email, password }), false)
+  const response = await request('/auth/login', json('POST', { loginName, password, captchaId, captchaAnswer }), false)
   const session: Session = await response.json()
   authorization = session.accessToken
   return session

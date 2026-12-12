@@ -3,6 +3,7 @@ package com.miyu.backend.web;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.List;
@@ -101,8 +102,16 @@ class WorkflowController {
     }
 
     @GetMapping("/directory/users")
-    List<WorkflowQueries.User> people(@RequestParam(defaultValue = "") String q, HttpServletRequest request) {
-        return queries.people(call(request).actorId(), search(q));
+    List<WorkflowQueries.User> people(@RequestParam(defaultValue = "") String q,
+                                      @RequestParam(defaultValue = "SHARE_RECIPIENT") String purpose, HttpServletRequest request) {
+        boolean applicants = switch (purpose) {
+            case "REQUEST_APPLICANT" -> true;
+            case "SHARE_RECIPIENT" -> false;
+            default -> throw invalid();
+        };
+        if (applicants) requirePermission(request, "MANAGE_FILES", "UPLOAD_FILES");
+        else requirePermission(request, "MANAGE_FILES");
+        return queries.people(call(request).actorId(), search(q), applicants);
     }
 
     @PostMapping(path = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -124,6 +133,7 @@ class WorkflowController {
             @RequestParam(required = false) String mediaType, @RequestParam(required = false) String securityLevel,
             @RequestParam(defaultValue = "UPDATED_DESC") String sort, @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size, HttpServletRequest request) {
+        requirePermission(request, "MANAGE_FILES");
         return queries.files(call(request).actorId(), search(q), scope, parentId, departmentId, kind, mediaType, securityLevel, sort, page, size);
     }
 
@@ -165,7 +175,7 @@ class WorkflowController {
             throw invalid();
         }
         boolean review = "REVIEW".equals(scope);
-        if (review && !admin(request)) throw new FileWorkflowException(403, "FORBIDDEN");
+        requirePermission(request, review ? "APPROVE_ACCESS" : "MANAGE_FILES");
         // 文件入口用于跟进本人申请；先检查队列权限，以免参数错误掩盖越权拒绝。
         if (review && fileId != null) throw invalid();
         return queries.requests(call(request).actorId(), review, status, fileId, page, size);
@@ -173,7 +183,10 @@ class WorkflowController {
 
     @GetMapping("/access-requests/{requestId}")
     WorkflowQueries.RequestView accessRequest(@PathVariable UUID requestId, HttpServletRequest request) {
-        return queries.request(call(request).actorId(), requestId, admin(request));
+        var permissions = sessions.profile(LocalWebConfiguration.identity(request)).permissions();
+        boolean review = permissions.contains("APPROVE_ACCESS");
+        if (!review && !permissions.contains("MANAGE_FILES")) throw new FileWorkflowException(403, "FORBIDDEN");
+        return queries.request(call(request).actorId(), requestId, review);
     }
 
     @PostMapping("/access-requests/{requestId}/decisions")
@@ -220,14 +233,21 @@ class WorkflowController {
             @RequestParam(required = false) String actor, @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to, @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size, HttpServletRequest request) {
-        if (!sessions.profile(LocalWebConfiguration.identity(request)).permissions().contains("VIEW_AUDIT")) {
-            throw new FileWorkflowException(403, "FORBIDDEN");
-        }
+        requirePermission(request, "VIEW_AUDIT");
         return queries.audit(search(q), category, action, outcome, risk, actor == null ? null : search(actor), from, to, page, size);
     }
 
-    private boolean admin(HttpServletRequest request) {
-        return sessions.profile(LocalWebConfiguration.identity(request)).permissions().contains("APPROVE_ACCESS");
+    /** 汇总与明细共用审计功能权限；日期固定为上海工作日历，服务端一次读取整段数据。 */
+    @GetMapping("/audit-summary")
+    WorkflowQueries.AuditSummary auditSummary(HttpServletRequest request) {
+        requirePermission(request, "VIEW_AUDIT");
+        return queries.auditSummary(LocalDate.now(WorkflowQueries.AUDIT_ZONE));
+    }
+
+    private void requirePermission(HttpServletRequest request, String... required) {
+        if (!sessions.profile(LocalWebConfiguration.identity(request)).permissions().containsAll(List.of(required))) {
+            throw new FileWorkflowException(403, "FORBIDDEN");
+        }
     }
 
     static ResponseEntity<byte[]> content(FileWorkflow.FilePayload payload, boolean download) {
