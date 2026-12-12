@@ -1,6 +1,7 @@
 /** 使用编译产物在隔离 Firefox 中检查首页。所有资源与接口均由本机夹具提供，不读取账号或后端配置。 */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +11,31 @@ const dist = process.env.MIYU_FRONTEND_DIST ?? process.env.MIYU_UI_DIST ?? resol
 const { firefox } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR ?? root, 'package.json'))('playwright')
 const desktop = { width: 1440, height: 900 }
 const phone = { width: 390, height: 844 }
+
+/** 只截图本机合成页面，遮住图片验证码。隐私说明须支持键盘进入、退出和焦点恢复。 */
+async function checkNotice({ page, state, button }, size) {
+  const trigger = button('隐私说明')
+  const modal = page.getByRole('dialog', { name: '隐私说明' })
+  const before = state.challenges
+  await trigger.press('Enter')
+  await modal.waitFor()
+  const text = await modal.innerText()
+  for (const label of ['来源 IP', '8 小时', 'DeepSeek', '查阅、更正或删除']) assert(text.includes(label))
+  assert(await modal.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+  const output = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
+  if (output) {
+    await mkdir(output, { recursive: true })
+    // 保持灯塔动画的原生状态，避免截图工具取消无限动画，影响后续暂停/恢复验证。
+    await page.screenshot({ path: resolve(output, 'privacy-' + size + '.png'),
+      mask: [page.locator('.captcha-refresh')], maskColor: '#353539' })
+  }
+  if (size === 'desktop') await page.keyboard.press('Escape')
+  else await button('关闭隐私说明').click()
+  await modal.waitFor({ state: 'hidden' })
+  assert(await trigger.evaluate(el => el === document.activeElement))
+  assert.equal(state.challenges, before)
+  assert.equal(state.logins + state.changes + state.unexpected, 0)
+}
 
 /** 每种视窗独立建页，避免缓存掩盖窄屏误下载桌面插画。敏感字段仅在内存中比对，不写入断言文本。 */
 async function open(browser, viewport, secure = true) {
@@ -78,6 +104,7 @@ async function open(browser, viewport, secure = true) {
 const browser = await firefox.launch()
 try {
   const wide = await open(browser, desktop)
+  await checkNotice(wide, 'desktop')
   const art = await wide.page.evaluate(() => [...document.images].find(img => img.naturalWidth >= 900)?.currentSrc)
   assert(art && wide.state.images.has(new URL(art).pathname), '桌面主视觉未加载')
   // 帮助说明独立于登录。暂停后用键盘切换章节，灯束和已输入的账号都必须保持不变。
@@ -103,6 +130,7 @@ try {
   await wide.page.close()
 
   const { page, button, field, state } = await open(browser, phone)
+  await checkNotice({ page, button, state }, 'mobile')
   assert(!state.images.has(new URL(art).pathname), '窄屏不应请求桌面主视觉')
   const account = field('账号或邮箱')
   const password = field('密码')
@@ -147,6 +175,7 @@ try {
 
   // HTTP 只检查链接目的地，不跟随至真实 HTTPS 服务。
   const preview = await open(browser, phone, false)
+  assert.equal(await preview.page.getByRole('button', { name: '隐私说明' }).count(), 0)
   const link = name => preview.page.getByRole('link', { name, exact: true })
   assert.equal(await preview.page.locator('input').count(), 0)
   assert.equal(await link('前往安全登录').getAttribute('href'), 'https://localhost:8443/')

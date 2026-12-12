@@ -28,6 +28,12 @@ chmod 400 "$runtime_copy"
 mv -- "$runtime_copy" "$runtime_jar"
 trap - EXIT
 
+# 只向实际 HTTPS 进程提供事件目录。日常与答辩各自使用自己的私有状态，
+# 不传给前面的 Maven 单元测试，也不开启包含原始请求路径的容器日志。
+if [[ ",${SPRING_PROFILES_ACTIVE:-}," == *,https,* ]]; then
+    export MIYU_HTTPS_EVENTS="${MIYU_LOCAL_STATE_DIRECTORY:-$project_dir/backend/.local}/api-events"
+fi
+
 # 保持前台运行与 Ctrl+C 行为；JDK 21 HTTP 客户端仅允许首次尝试并关闭调试日志。
 exec "$JAVA_HOME/bin/java" "-Dmiyu.default-file-storage-directory=$project_dir/backend/.local/files" \
     -Djdk.httpclient.redirects.retrylimit=1 -Djdk.httpclient.disableRetryConnect=true \

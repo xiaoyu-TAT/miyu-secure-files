@@ -1,0 +1,12 @@
+{
+  "asOf": "2026-12-12",
+  "application": {
+    "assessmentSha256": null,
+    "closures": []
+  },
+  "dependencySnapshot": {
+    "date": "2026-12-12",
+    "sha256": "d5bbd355fdd3fbb3c20289a8575e0824d4886c0e2e5d18cc949d528c9ea15274"
+  },
+  "engineeringRechecked": ["FIX-01", "FIX-02", "FIX-03"]
+}

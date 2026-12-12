@@ -27,7 +27,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,6 +50,8 @@ class SecurityTransportDrill {
     @Autowired LocalSessions sessions;
     @Autowired FileWorkflow files;
     @Autowired ShareWorkflow shares;
+    @Autowired JdbcClient db;
+    @Autowired ObjectMapper json;
 
     /** 只信任本轮新建 CA。客户端保留主机名检查和默认 TLS 协商，禁止跟随重定向。 */
     private HttpClient client() throws Exception {
@@ -96,6 +100,83 @@ class SecurityTransportDrill {
     private HttpRequest.Builder request(String protocol, String path) {
         return HttpRequest.newBuilder(URI.create(protocol + "://" + IP + ":" + port + "/api/v1" + path))
                 .timeout(Duration.ofSeconds(10));
+    }
+
+    /** 通过真实请求逐次核对同一个下载动作。权限改变在业务层完成，未自动提交验证码。 */
+    @Test
+    void matchesDownloadResultsToBusinessAuditAcrossRevocation() throws Exception {
+        var owner = sessions.identity(login("jw", "OWNER"), false);
+        var admin = sessions.identity(login("sp", "ADMIN"), false);
+        String auth = login("js", "APPLICANT");
+        var reader = sessions.identity(auth, false);
+        var file = files.upload(call(owner), "合成授权.txt", BODY, "INTERNAL", reader.account());
+        try (var client = client()) {
+            checkDownload(client, file.id(), null, 401, "UNAUTHENTICATED");
+            checkDownload(client, file.id(), auth, 403, "ACCESS_REQUESTABLE");
+            UUID id = files.request(call(reader), file.id(), true, true, "合成复验");
+            var grant = files.decide(call(admin), id, true, Instant.now().plusSeconds(600), null);
+            checkDownload(client, file.id(), auth, 200, null);
+            files.revoke(call(owner), file.id(), grant.grantId());
+            checkDownload(client, file.id(), auth, 403, "ACL_REVOKED");
+        }
+    }
+
+    private void checkDownload(HttpClient client, UUID id, String auth, int status, String code) throws Exception {
+        var builder = request("https", "/files/" + id + "/download");
+        if (auth != null) builder.header("Authorization", auth);
+        var response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.sslSession().orElseThrow().getProtocol()).isEqualTo("TLSv1.3");
+        String trace = UUID.fromString(response.headers().firstValue("X-Request-Id").orElseThrow()).toString();
+        if (status == 200) {
+            assertThat(Arrays.equals(response.body(), BODY)).isTrue();
+        } else {
+            assertThat(response.headers().firstValue("Content-Disposition")).isEmpty();
+            var error = json.readTree(response.body());
+            assertThat(error.get("code").asString()).isEqualTo(code);
+            assertThat(error.get("requestId").asString()).isEqualTo(trace);
+            assertThat(new String(response.body(), StandardCharsets.UTF_8).contains(new String(BODY, StandardCharsets.UTF_8))).isFalse();
+        }
+        var outcomes = db.sql("SELECT outcome FROM audit_events WHERE request_id = ? AND action = 'FILE_DOWNLOAD' AND target_id = ?")
+                .params(trace, id.toString()).query(String.class).list();
+        if (auth == null) assertThat(outcomes).isEmpty();
+        else assertThat(outcomes).containsExactly(status == 200 ? "SUCCESS" : "DENIED");
+        // 请求体可能先于服务端过滤器收尾到达客户端。只等待本次编号，不假设目录中只有一条记录。
+        var directory = Path.of(env.getRequiredProperty("MIYU_HTTPS_EVENTS"));
+        String expected = "\t" + trace + "\tFILE\tGET\t" + status;
+        for (int retry = 0; retry < 100; retry++) {
+            int count = 0;
+            try (var archives = Files.list(directory)) {
+                for (Path archive : archives.toList()) {
+                    for (String row : Files.readAllLines(archive)) if (row.endsWith(expected)) count++;
+                }
+            }
+            if (count > 0) {
+                assertThat(count).isOne();
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("未找到与请求编号及状态匹配的精简记录");
+    }
+
+    /** 人员选择器在分享和申请两种用途下，均仅返回必要的标识与显示名。 */
+    @Test
+    void peopleProjectionExposesOnlyTwoFields() throws Exception {
+        String auth = login("jw", "OWNER");
+        try (var client = client()) {
+            for (String purpose : List.of("SHARE_RECIPIENT", "REQUEST_APPLICANT")) {
+                var builder = request("https", "/directory/users?purpose=" + purpose).header("Authorization", auth);
+                var response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+                assertThat(response.statusCode()).isEqualTo(200);
+                var users = json.readTree(response.body());
+                assertThat(users.isArray() && !users.isEmpty()).isTrue();
+                for (var user : users) {
+                    assertThat(user.propertyNames()).containsExactlyInAnyOrder("id", "name");
+                    assertThat(user.get("id").asString()).isNotEqualTo(LocalDemoAccounts.UPLOAD_EMPLOYEE);
+                }
+            }
+        }
     }
 
     /** 校验每个响应实际协商的协议与内容，分享预览必须是可解码的 PNG，其他三项逐字节比对。 */

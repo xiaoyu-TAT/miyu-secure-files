@@ -8,6 +8,8 @@ import HarbourScene from './HarbourScene.vue'
  * 左侧说明完全由本地文案驱动，用户主动换页时才更新，避免输入中途切换内容。
  */
 const secure = window.location.protocol === 'https:'
+// 说明与登录表单分开。原生对话框负责约束焦点与 Esc 关闭，不读取任何表单值或调用业务接口。
+const privacy = ref<HTMLDialogElement>()
 const chapters = [
   { name: '指定分享', title: '让文件抵达对的人', detail: '指定收件人，设置预览或下载权限，分享随时可撤销。' },
   { name: '访问审批', title: '按需申请，按时收回', detail: '员工申请所需权限，审批人决定授权范围和有效期。' },
@@ -34,7 +36,28 @@ function step(direction: number) {
             <path d="M5.5 8V6a4.5 4.5 0 1 1 9 0v2M5 8h10a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 18H5a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 5 8ZM10 12v2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
           </svg>
           HTTPS 加密连接
+          <span aria-hidden="true">·</span>
+          <button class="privacy-link" type="button" aria-haspopup="dialog" @click="privacy?.showModal()">隐私说明</button>
         </p>
+        <dialog v-if="secure" ref="privacy" aria-labelledby="privacy-title" class="privacy">
+          <header>
+            <h2 id="privacy-title">隐私说明</h2>
+            <button type="button" autofocus aria-label="关闭隐私说明" @click="privacy?.close()">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="m5 5 10 10M5 15 15 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </button>
+          </header>
+          <p>本机工作台用于演示。请使用演示账号和合成文件，避免填写真实个人信息。</p>
+          <h3>身份与访问记录</h3>
+          <p>账号或邮箱用于登录。审批人可查看申请理由，选择收件人时只显示姓名。系统为追溯访问记录操作、结果、时间和来源 IP。</p>
+          <h3>保存与清理</h3>
+          <p>普通会话最长 8 小时，退出后失效。会话失效不会删除文件或审计记录。演示库会保留这些记录，直到管理员按保留要求处理。</p>
+          <h3>联网问答</h3>
+          <p>校园公开问答会向 DeepSeek 提交清洗后的搜索词，摘要可能包含公开网页片段。清洗可能遗漏个人信息，请只询问公开事项。</p>
+          <h3>查阅、更正或删除</h3>
+          <p>请通过组织内部渠道联系管理员，说明涉及的记录和处理诉求。管理员核验身份后按留存要求处理。请勿提供密码、验证码或分享链接。</p>
+        </dialog>
       </div>
     </section>
     <section class="island" aria-label="密屿企业安全文件管理">
@@ -102,6 +125,25 @@ function step(direction: number) {
   display: flex; align-items: center; justify-content: center; gap: 7px;
   margin-top: 26px; color: var(--quiet); font-size: .8rem; line-height: 20px;
 }
+.privacy-link {
+  padding: 4px 2px; background: none; border: 0; color: var(--entry-text); font: inherit;
+  cursor: pointer; text-underline-offset: 4px;
+}
+.privacy-link:hover, .privacy-link:focus-visible { text-decoration: underline; }
+.privacy {
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto;
+  margin: auto; border-radius: 18px; border: 1px solid #464648; padding: clamp(18px, 4vw, 28px);
+  color: var(--entry-text); background: #242426; overscroll-behavior: contain;
+}
+.privacy::backdrop { background: #000a; }
+.privacy header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.privacy header button {
+  display: grid; place-items: center; border: 0; border-radius: 50%; background: #ffffff10; color: inherit;
+  cursor: pointer; width: 36px; height: 36px;
+}
+.privacy h2 { font-size: 1.2rem; }
+.privacy h3 { margin: 18px 0 4px; font-size: .95rem; }
+.privacy p { font-size: .9rem; line-height: 1.75; color: #d3d3d6; }
 .island {
   grid-area: island; position: relative; isolation: isolate; display: flex; flex-direction: column;
   justify-content: space-between; gap: 48px; min-width: 0; min-height: clamp(580px, 38vw, 730px);

@@ -1,0 +1,29 @@
+{
+  "completedAt": "2026-12-12T12:52:27+00:00",
+  "scope": "synthetic_in_memory_only",
+  "groups": {
+    "Rights": {
+      "tests": 4,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": true
+    },
+    "Retention": {
+      "tests": 4,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": true
+    },
+    "Recovery": {
+      "tests": 4,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": true
+    }
+  },
+  "tests": 12,
+  "passed": true
+}

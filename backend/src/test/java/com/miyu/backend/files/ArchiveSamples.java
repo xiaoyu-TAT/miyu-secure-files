@@ -1,0 +1,48 @@
+package com.miyu.backend.files;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * 供上传策略和密文落盘测试共用的合成压缩包。Office 只构造识别所需的清单、关系与主部件，
+ * 用于验证项目的格式检查和原始字节往返，不评估办公软件渲染能力。
+ */
+final class ArchiveSamples {
+
+    private ArchiveSamples() {}
+
+    private static final String OPC = "http://schemas.openxmlformats.org/package/2006/";
+    private static final String OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+
+    static byte[] office(String part, String main, String vocabulary, String root) throws IOException {
+        String types = """
+                <Types xmlns="%scontent-types">
+                  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                  <Override PartName="/%s" ContentType="application/vnd.openxmlformats-officedocument.%s.main+xml"/>
+                </Types>
+                """.formatted(OPC, part, main);
+        String relationships = """
+                <Relationships xmlns="%srelationships">
+                  <Relationship Id="rId1" Type="%s" Target="%s"/>
+                </Relationships>
+                """.formatted(OPC, OFFICE, part);
+        String document = "<%s xmlns=\"http://schemas.openxmlformats.org/%s/2006/main\"/>".formatted(root, vocabulary);
+        return archive(Map.of("[Content_Types].xml", types, "_rels/.rels", relationships, part, document));
+    }
+
+    static byte[] archive(Map<String, String> parts) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (var out = new ZipOutputStream(bytes)) {
+            for (var part : parts.entrySet()) {
+                out.putNextEntry(new ZipEntry(part.getKey()));
+                out.write(part.getValue().getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+}

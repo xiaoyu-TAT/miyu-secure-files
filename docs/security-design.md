@@ -61,6 +61,12 @@ Vite HTTP 页面仅供合成预览和健康检查。业务请求由 HTTPS 工作
 
 [数据表](../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql) · [文件存储](../backend/src/main/java/com/miyu/backend/files/PrivateFileStorage.java) · [联网词清洗](../backend/src/main/java/com/miyu/backend/files/CampusSearchTerms.java) · [公开搜索缓存](../backend/src/main/java/com/miyu/backend/files/CampusDeepSeekSearch.java) · [恢复演练](recovery-drill.md)
 
+### 请求事件与业务审计
+
+本机启动器在 HTTPS 运行时指定独立目录。应用只记录同步 API 经处理后产生的五个字段。日文件按 UTC 切换，目录仅所属用户可用，文件仅所属用户可读写。写入者只追加，不跟随日文件的符号链接。业务审计沿用原来的数据库事务和按表授权。两侧通过服务端生成的请求编号关联。匿名请求即使没有业务事件也能计入请求结果统计。
+
+启动发现配置的目录不符合私有权限时停止启用该实例。运行中写入失败时发出固定告警，不泄露路径或请求参数，不覆盖已经发生的业务结果。日志只覆盖到达应用的同步请求，无法证明握手失败、网络设备事件、宿主机防篡改和六个月连续留存。需另行配置运维监控、容量、受控归档、冻结与到期处置。Tomcat 原始访问日志保持关闭，避免记录路径中的分享凭证。
+
 ## 3. 法律与标准适用性
 
 本机数据为合成样本及公开材料。以下对照用于工程自查。实际运营主体、处理目的、数据种类及部署地点确定以后，需要按真实场景核定适用义务。校内演示不能代替合规审计或等级保护测评。
@@ -71,6 +77,8 @@ Vite HTTP 页面仅供合成预览和健康检查。业务请求由 HTTPS 工作
 | [《数据安全法》第 27、29 条](https://www.miit.gov.cn/zwgk/zcwj/flfg/art/2022/art_284b390b84484f10b0e43eeafaad0f6d.html) | 文件生命周期主要操作有权限判断、审计和故障处理 | 明确责任、培训、监测、事件报告和整改流程。系统的四档文件密级不能直接等同于法定重要数据分类 |
 | [《个人信息保护法》第 6、13、17、19、21、23、55 条](https://www.samr.gov.cn/wljys/gzzd/art/2023/art_3ef1e889c1e644d4b65b5f5c7f432386.html) | 目录返回有限字段，业务日志避免自由文本，校园问答提示外发范围 | 对真实个人信息逐目的核定处理依据、告知与最短必要期限。先区分外部受托处理和向其他处理者提供，依法落实协议、单独同意及影响评估等适用义务。清洗提示不能代替这些工作 |
 | [GB/T 35273-2020《个人信息安全规范》](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=4568F276E0F8346EB0FBA097AA0CE05E) | 对收集、存储、使用、提供、删除和权限管理按上表梳理 | 补充权利请求受理、身份核验、处理时限、清理和备份同步删除记录。尚未完成全条款符合性验证 |
+
+具体分工、行权处理、保留与旧副本恢复的合成验证见[个人信息处理与日志留存](privacy-operations.md)。登录前的[隐私说明](../frontend/src/components/AccessLayout.vue)可由键盘或鼠标打开，不自动提交。
 
 ### 留存与处置决策
 

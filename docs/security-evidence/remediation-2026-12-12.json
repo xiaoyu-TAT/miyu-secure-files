@@ -1,0 +1,52 @@
+{
+  "asOf": "2026-12-12",
+  "ledgerSha256": "0e70a20eac51e942eb76476968d37df3a9313c95964c77bdf4022c739babc703",
+  "application": {
+    "assessmentSha256": null,
+    "rates": {
+      "high": {
+        "targetPercent": 100,
+        "confirmed": null,
+        "closed": null,
+        "ratePercent": null,
+        "meetsTarget": null,
+        "status": "not_measured"
+      },
+      "medium": {
+        "targetPercent": 95,
+        "confirmed": null,
+        "closed": null,
+        "ratePercent": null,
+        "meetsTarget": null,
+        "status": "not_measured"
+      }
+    }
+  },
+  "dependencies": {
+    "snapshotSha256": "d5bbd355fdd3fbb3c20289a8575e0824d4886c0e2e5d18cc949d528c9ea15274",
+    "packages": 144,
+    "advisoryMatches": 0,
+    "rates": {
+      "high": {
+        "targetPercent": 100,
+        "confirmed": 0,
+        "closed": 0,
+        "ratePercent": null,
+        "meetsTarget": null,
+        "status": "not_applicable"
+      },
+      "medium": {
+        "targetPercent": 95,
+        "confirmed": 0,
+        "closed": 0,
+        "ratePercent": null,
+        "meetsTarget": null,
+        "status": "not_applicable"
+      }
+    }
+  },
+  "engineering": {
+    "rechecked": 3,
+    "includedInRates": false
+  }
+}

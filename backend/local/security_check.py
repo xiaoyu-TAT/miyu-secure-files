@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 
 from recovery.drill import BACKEND, BASE, isolated_mysql, run
@@ -59,7 +60,8 @@ def verify(build, env, transport=False):
             if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
                 print("需复查", name, file=sys.stderr)
     required = {"SecurityTransportDrill"} if transport else {
-        "ContentSecurityTests", "MySqlFoundationTests", "RolePolicyHttpTests", "WorkflowQueriesTests", "FileWorkflowTests"}
+        "ContentSecurityTests", "MySqlFoundationTests", "RolePolicyHttpTests", "WorkflowQueriesTests", "FileWorkflowTests",
+        "EncryptedStorageCoverageTests", "ApiEventFilterTests"}
     print("真实 HTTPS" if transport else "后端回归", "共 %d 项，失败 %d，错误 %d，跳过 %d" % tuple(counts), file=sys.stderr)
     if result.returncode or any(not classes.get(name) for name in required) or any(counts[1:]):
         raise RuntimeError("专项验收未通过。请核对本机 Java 21、Maven 离线缓存、测试类及构建状态。")
@@ -86,7 +88,32 @@ def check(root):
         load_selected(env, certs / "demo.env", {"MIYU_DEMO_" + role for role in
                                                 ("OWNER", "APPLICANT", "ADMIN", "AUDITOR", "SUPERADMIN")})
         env["MIYU_ISOLATED_HTTPS"] = "true"
+        env["MIYU_HTTPS_EVENTS"] = str(root / "api-events")
         summary["https"] = verify(build, env, transport=True)
+        # 保留原始请求记录只会让这次合成测试的关联编号进入交付物。仅汇总五列格式与结果分布。
+        events = {}
+        request_ids = set()
+        for archive in sorted((root / "api-events").glob("*.tsv")):
+            for row in archive.read_text(encoding="ascii").splitlines():
+                fields = row.split("\t")
+                if len(fields) != 5 or fields[0][:10] != archive.stem or fields[2] not in {"AUTH", "FILE", "SHARE", "OTHER"}:
+                    raise RuntimeError("请求事件字段或归档日期错误")
+                try:
+                    event_time = datetime.datetime.fromisoformat(fields[0])
+                    trace = uuid.UUID(fields[1])
+                except ValueError:
+                    raise RuntimeError("请求事件缺少有效时间或请求编号") from None
+                if (not fields[0].endswith("Z") or event_time.utcoffset() != datetime.timedelta(0)
+                        or str(trace) != fields[1] or trace.version != 4 or trace in request_ids):
+                    raise RuntimeError("请求事件时间、编号或唯一性异常")
+                request_ids.add(trace)
+                if fields[3] not in {"GET", "POST"} or fields[4] not in {"200", "400", "401", "403", "404"}:
+                    raise RuntimeError("请求事件方法或状态不在本次测试范围内")
+                events[fields[4]] = events.get(fields[4], 0) + 1
+        # 对照本轮四个 HTTPS 场景。四次明文占位请求由容器终止，不进入应用过滤器。
+        if events != {"200": 8, "400": 3, "401": 1, "403": 2}:
+            raise RuntimeError("请求事件分布与预定 HTTPS 场景不符")
+        summary["apiEventsByStatus"] = events
     return summary
 
 

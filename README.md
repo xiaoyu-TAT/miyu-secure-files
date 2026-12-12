@@ -89,6 +89,18 @@ python3 backend/local/recovery/drill.py
 
 [安全需求](docs/business-analysis.md#6-安全需求与验收) · [安全设计与合规对照](docs/security-design.md) · [专项测评报告](docs/security-assessment.md) · [恢复演练](docs/recovery-drill.md)
 
+### 隐私说明、精简请求记录与验收台账
+
+HTTPS 登录页下方可打开「隐私说明」。日常启动器将同步 API 结果追加到 `backend/.local/api-events/`，答辩启动器使用对应隔离目录。日期按 UTC，目录 0700、文件 0600。原始请求路径、查询和凭据不入档。目录权限异常时启动失败，运行期出现 `API_EVENT_WRITE_FAILED` 时检查权限、磁盘和记录连续性。没有自动清理任务，实际保留期限、归档与销毁须单独批准。
+
+```sh
+python3 -I -B backend/local/privacy/drill.py
+python3 -B -m unittest discover -s backend/local/assessment -v
+python3 -B backend/local/assessment/remediation.py --check
+```
+
+上述三项分别验证合成隐私流程、统计规则和台账一致性。要求实测修复率达标时另加 `--require-targets`，当前整站未测，退出 1。详见[隐私与留存](docs/privacy-operations.md)、[修复率判定](docs/remediation-register.md)及[人工复核表](docs/security-signoff.html)。
+
 ### 在 Mac 上启动后端
 
 `./start.sh` 运行后端测试、打包并在 `127.0.0.1:8080` 提供 HTTP 健康端点 `/actuator/health`。带登录的业务工作台使用上面的 HTTPS 启动方式。

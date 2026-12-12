@@ -1,0 +1,23 @@
+{
+  "verifiedAt": "2026-12-12T20:55:43+08:00",
+  "backendSha256": "96f2cbc6956febc253e4ea749e6e08f5a7b2b40a84bcf16454dbc812f8e2dc3e",
+  "jarSha256": "5220535c94f42ccfcd7011d7d0e58b10b10fcdc1e648825156a362b17a168d3c",
+  "jdk": 21,
+  "health": "UP",
+  "loopbackTlsVerified": true,
+  "unauthenticatedProfileStatus": 401,
+  "requestIdMatched": true,
+  "dailyArchiveMode": "0600",
+  "assetSha256": {
+    "index.html": "c9694c6aafab368a605bee96f6a6bd8afd1bbb1821379b13272e650845d0c612",
+    "brand-CADA19wq.svg": "1079ab387e6d8d34788ed10f322c92906d497685b642ab81ba252205bbb99d8c",
+    "harbour-DgQZO-Ia.webp": "9c8f00172e48777f1c3fe58890b282362657559c9519ed576c4624fd008f6e8d",
+    "harbour-small-Du422bav.webp": "c47236c9fcd219f0048a6791d07e1ee374f0ad01ef5a04c0f11dc3abb28586f6",
+    "index-3c82oaWC.css": "4e04089276461c8b776df0402c0fa7fe81b5028166d1e717507870983cefc62d",
+    "index-BTkVN3On.js": "838c60ccbc329590e8810b019082be6a702bdee3003bcf8a38a5a1c2fe76ef55"
+  },
+  "frontendLockSha256": "e451d77d56686379238933d336e37fcc0c5796975226095e2f2cd922893b5f28",
+  "comparedTo": "dependencies-2026-12-12.json",
+  "identicalLibraryHashes": 65,
+  "identicalFrontendLockfile": true
+}
