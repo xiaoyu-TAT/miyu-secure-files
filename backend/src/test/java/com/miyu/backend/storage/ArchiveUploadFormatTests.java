@@ -10,10 +10,12 @@ import static com.miyu.backend.storage.ArchiveSamples.office;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+/** 用内存构造的压缩包区分可上传的附件、伪装的文件类型和大小超限。 */
 class ArchiveUploadFormatTests {
 
     private final UploadPolicy policy = new UploadPolicy(1_000_000, 2_000_000);
 
+    /** 核对三类 Office 文件与普通 ZIP 可以作为附件上传，但不提供在线预览。 */
     @Test
     void recognizesThreeOfficeKindsAndOrdinaryZipWithoutAllowingPreview() throws IOException {
         check("docx", office("word/document.xml", "wordprocessingml.document", "wordprocessingml", "document"),
@@ -26,6 +28,7 @@ class ArchiveUploadFormatTests {
         check("zip", archive(Map.of()), "application/zip");
     }
 
+    /** 扩展名与内部结构不匹配或格式不在允许列表时拒绝上传。 */
     @Test
     void refusesOrdinaryMislabeledFormatsAndUnsupportedExtensions() throws IOException {
         byte[] zip = archive(Map.of("README.txt", "这是一个普通 ZIP"));
@@ -40,6 +43,7 @@ class ArchiveUploadFormatTests {
         }
     }
 
+    /** 压缩包同样遵循上传策略的单件字节上限。 */
     @Test
     void archiveUsesTheSameConfiguredByteLimit() throws IOException {
         byte[] zip = archive(Map.of("README.txt", "配额合成文件"));

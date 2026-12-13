@@ -2,6 +2,7 @@ import Foundation
 import NaturalLanguage
 
 // 进程只收发受限 JSON。问题和片段从标准输入进入，不出现在命令行、文件或日志中。
+/// 按输入顺序返回问题和候选片段的向量。模型不可用、维度或条数不符时整批失败，避免错配。
 func embed() throws -> Data? {
     let input = FileHandle.standardInput.readDataToEndOfFile()
     let texts = try JSONDecoder().decode([String].self, from: input)

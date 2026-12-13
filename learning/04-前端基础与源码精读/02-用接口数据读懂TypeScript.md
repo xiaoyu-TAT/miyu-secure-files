@@ -33,7 +33,7 @@ export interface Page<T> { items: T[]; page: number; size: number; total: number
 
 把 `T` 当作等待填入的具体类型。`Page<FileView>` 每项是文件，`Page<AccessRequest>` 每项是申请。两者都能向分页控件传递页码、大小和总数，但只有申请才有 `decidedAt`。
 
-最后找 `api<T>()` 的 `as Promise<T>`。这句给类型检查器提供承诺，网络数据仍要在运行时核实。例如 [LiveWorkspace.loadAccess](../../frontend/src/components/LiveWorkspace.vue#L98) 会检查菜单和角色名是否真为数组。可对照 [TypeScript 类型断言](https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#type-assertions)复习。
+最后找 `api<T>()` 的 `as Promise<T>`。这句给类型检查器提供承诺，网络数据仍要在运行时核实。例如 [LiveWorkspace.loadAccess](../../frontend/src/components/LiveWorkspace.vue#L106) 会检查菜单和角色名是否真为数组。可对照 [TypeScript 类型断言](https://www.typescriptlang.org/docs/handbook/2/everyday-types.html#type-assertions)复习。
 
 可以做一次纸笔类型检查。假设应显示第一份文件的所有者，先从分页对象取出条目，再取第一项、所有者和姓名。空列表是一种合法结果，这时第一项并不存在。即便类型工具没有警告，也应在页面先处理空列表，或者在读取第一项时主动检查它是否存在。
 

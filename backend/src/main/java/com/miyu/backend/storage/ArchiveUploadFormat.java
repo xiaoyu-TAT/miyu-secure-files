@@ -48,9 +48,13 @@ enum ArchiveUploadFormat {
     private static final String TRANSITIONAL_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
     private static final String STRICT_REL = "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
 
+    // 识别成功后交给上传服务保存的整份文件媒体类型。
     private final String mediaType;
+    // Office 类型清单中主部件应有的媒体类型，普通 ZIP 无此要求。
     private final String mainType;
+    // 主部件根元素所属 XML 命名空间的应用类别，用于区分文字、表格和演示文档。
     private final String vocabulary;
+    // 对应主部件的 XML 根元素名，需与类型声明互相印证。
     private final String root;
 
     ArchiveUploadFormat(String mediaType, String mainType, String vocabulary, String root) {
@@ -60,6 +64,7 @@ enum ArchiveUploadFormat {
         this.root = root;
     }
 
+    /** UploadPolicy 传入后缀和原件字节，识别出的包类型须与后缀一致。结构不合法或类型冲突时上游拒绝上传。 */
     static String requireMatch(String extension, byte[] body) throws IOException {
         try {
             ArchiveUploadFormat detected = identify(body);
@@ -70,6 +75,7 @@ enum ArchiveUploadFormat {
         }
     }
 
+    /** 先检查 ZIP 目录边界、加密标记和重复名称，再结合包级关系、类型声明与主文档根元素识别 Office 类型。 */
     private static ArchiveUploadFormat identify(byte[] body) throws IOException, XMLStreamException {
         Directory directory = inspectDirectory(body);
         try (ZipFile zip = ZipFile.builder().setSeekableByteChannel(new SeekableInMemoryByteChannel(body)).get()) {
@@ -110,6 +116,7 @@ enum ArchiveUploadFormat {
     private static Directory inspectDirectory(byte[] body) throws IOException {
         ByteBuffer data = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
         int end = body.length - END_RECORD_BYTES;
+        // 尾部记录之后允许附带最多 65535 字节注释。反向定位时同时检查注释长度，以免把正文当成目录结束标记。
         int firstPossible = Math.max(0, end - 65_535);
         while (end >= firstPossible && (data.getInt(end) != END_RECORD
                 || unsignedShort(data, end + 20) != body.length - end - END_RECORD_BYTES)) {
@@ -124,6 +131,7 @@ enum ArchiveUploadFormat {
                 || offset != end - size || (count == 0 ? offset != 0 : offset < 30 || data.getInt(0) != LOCAL_ENTRY)) {
             throw invalid();
         }
+        // 固定头部之后还有变长文件名、扩展字段和注释，逐项推进后必须正好到达尾部记录。
         int position = offset;
         for (int index = 0; index < count; index++) {
             if (position > end - CENTRAL_HEADER_BYTES || data.getInt(position) != CENTRAL_ENTRY) throw invalid();
@@ -140,6 +148,7 @@ enum ArchiveUploadFormat {
         return Short.toUnsignedInt(data.getShort(index));
     }
 
+    /** 限量读取 Office 元数据，并核对声明长度和校验值。条目损坏时拒绝整个包，避免依据残缺目录判定格式。 */
     private static byte[] metadata(ZipFile zip, ZipArchiveEntry entry) throws IOException {
         if (entry.isDirectory() || entry.getSize() < 1 || entry.getSize() > MAX_MANIFEST_BYTES || !readableMetadata(zip, entry)) {
             throw invalid();
@@ -159,6 +168,7 @@ enum ArchiveUploadFormat {
         return (entry.getMethod() == ZipEntry.STORED || entry.getMethod() == ZipEntry.DEFLATED) && zip.canReadEntryData(entry);
     }
 
+    /** 解析类型清单中的路径覆盖项和默认扩展名，歧义、缺失或宏类型声明会使识别失败。 */
     private static ContentTypes contentTypes(byte[] xml) throws IOException, XMLStreamException {
         var overrides = new HashMap<String, String>();
         var defaults = new HashMap<String, String>();
@@ -178,6 +188,7 @@ enum ArchiveUploadFormat {
         return new ContentTypes(overrides, defaults);
     }
 
+    /** 从包级关系提取唯一的内部主文档路径。找不到时返回 null，再由调用方结合类型清单判断是否为普通 ZIP。 */
     private static String officeTarget(byte[] xml) throws IOException, XMLStreamException {
         var target = new String[1];
         manifest(xml, new QName(PACKAGE_NS + "relationships", "Relationships"), reader -> {
@@ -192,6 +203,7 @@ enum ArchiveUploadFormat {
         return target[0];
     }
 
+    /** 把 Office 的部件引用还原成包内条目名称。排除外部地址及规范化后仍含异常路径段的引用。 */
     private static String partName(String reference) throws IOException {
         if (reference == null || reference.isBlank()) throw invalid();
         URI uri = URI.create(reference).normalize();
@@ -210,6 +222,7 @@ enum ArchiveUploadFormat {
         return value.contains("macroenabled") || value.contains("vbaproject") || value.contains("vbadata") || value.contains("macrosheet");
     }
 
+    /** 从 Office 主部件的内容类型反查格式，未知类型返回 null，不能只靠扩展名认定格式。 */
     private static ArchiveUploadFormat fromMainType(String type) {
         for (ArchiveUploadFormat format : values()) {
             if (format.mainType != null && format.mainType.equals(type)) return format;
@@ -217,6 +230,7 @@ enum ArchiveUploadFormat {
         return null;
     }
 
+    /** 同时核对主文档根元素名称和对应格式的命名空间，兼容两套 Office XML 命名空间。 */
     private boolean matchesRoot(QName name) {
         return root.equals(name.getLocalPart()) && (name.getNamespaceURI().equals("http://schemas.openxmlformats.org/" + vocabulary + "/2006/main")
                 || name.getNamespaceURI().equals("http://purl.oclc.org/ooxml/" + vocabulary + "/main"));
@@ -230,6 +244,7 @@ enum ArchiveUploadFormat {
         return factory.createXMLStreamReader(new ByteArrayInputStream(xml));
     }
 
+    /** 从主部件有限长度的前缀中读出带命名空间的根标签，不能确定标签时拒绝识别。 */
     private static QName rootElement(byte[] xml) throws IOException, XMLStreamException {
         var reader = xmlReader(xml);
         try {
@@ -244,6 +259,7 @@ enum ArchiveUploadFormat {
         }
     }
 
+    /** 流式核对指定根元素与直属子元素的层级和命名空间。具体字段交给类型清单或关系清单的回调进行校验。 */
     private static void manifest(byte[] xml, QName rootName, ElementReader child) throws IOException, XMLStreamException {
         var reader = xmlReader(xml);
         try {
@@ -267,9 +283,17 @@ enum ArchiveUploadFormat {
 
     private static IOException invalid() { return new IOException("ZIP 或 Office 包结构不符合上传格式"); }
 
-    private record Directory(int offset, int entries) {}
+    /** 与 ZIP 尾部记录核对后的中央目录信息。 */
+    private record Directory(
+            int offset, // 中央目录的起始字节位置，也是各条目压缩数据的结束上界
+            int entries // 中央目录声明并逐条核对的记录总数
+    ) {}
 
-    private record ContentTypes(Map<String, String> overrides, Map<String, String> defaults) {
+    /** Office 包内文件的类型映射，优先使用精确路径声明，未指定才按扩展名查询。 */
+    private record ContentTypes(
+            Map<String, String> overrides, // 按包内完整部件路径指定的媒体类型
+            Map<String, String> defaults // 按小写扩展名登记的默认媒体类型
+    ) {
         String typeOf(String part) {
             int dot = part.lastIndexOf('.');
             return overrides.getOrDefault(part, dot < 0 ? null : defaults.get(part.substring(dot + 1).toLowerCase(Locale.ROOT)));

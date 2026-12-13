@@ -18,6 +18,7 @@ public final class KnowledgeAnswerFixture {
         var extractor = new LocalKnowledgeAnswer();
         var generator = mock(DeepSeekKnowledgeGenerator.class);
         when(generator.generate(any(), any())).thenAnswer(invocation -> {
+            // 先确认已取得答题依据，再让另一线程撤权。恢复后两个分支都必须重新核对发布资格。
             enteredAnswer.countDown();
             if (!resumeAnswer.await(10, TimeUnit.SECONDS)) throw new AssertionError("未收到继续答复信号");
             return generated ? new DeepSeekKnowledgeGenerator.Result(DeepSeekKnowledgeGenerator.State.LOOPBACK_STUB,

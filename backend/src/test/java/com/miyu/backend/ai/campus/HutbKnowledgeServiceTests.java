@@ -79,6 +79,7 @@ class HutbKnowledgeServiceTests {
     @TempDir Path temporary;
     private HutbKnowledgeService service;
 
+    /** 为每个场景准备已发布的合成资料，限定本轮允许选择的来源。 */
     @BeforeEach
     void providePublishedSources() throws IOException {
         var organizationIndex = temporary.resolve("organizations.tsv");
@@ -103,6 +104,7 @@ class HutbKnowledgeServiceTests {
             "学校哪一年改名, school-profile",
             "2026年普通本科招生章程在哪里看, undergrad-admissions"
     })
+    /** 用一组已知问题逐一核对实际引用的资料。 */
     void routesKnownQuestionsToTheCorrectSource(String question, String expectedKey) {
         service.ask(SUBJECT, question, true);
 
@@ -123,12 +125,14 @@ class HutbKnowledgeServiceTests {
             "2026年",
             "湖南工商大学为什么有土星环"
     })
+    /** 问题和正文出现相同词语，仍需有能支持答案的内容。 */
     void sharedWordsDoNotSubstituteForEvidence(String question) {
         service.ask(SUBJECT, question, true);
 
         verify(store).answer(SUBJECT, null, null, null);
     }
 
+    /** 最终引用必须来自本轮账号可读的资料快照。 */
     @Test
     void cannotReturnASourceOutsideTheReadableSnapshots() {
         // 模拟证明资料尚未发布。其他已发布的学生服务资料仍可参与本轮检索。
@@ -141,6 +145,7 @@ class HutbKnowledgeServiceTests {
         verify(campusModel, never()).select(anyString(), anyString(), anyList());
     }
 
+    /** 关闭模型后仍可按本机材料提取原文片段。 */
     @Test
     void disabledModelKeepsTheNormalExcerptPath() {
         var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
@@ -152,6 +157,7 @@ class HutbKnowledgeServiceTests {
         verify(store).answer(SUBJECT, match, null, null);
     }
 
+    /** 若候选资料已变化，停止使用该批事实并避免发起模型调用。 */
     @Test
     void changedSourceStopsTheModelBeforePublicationRecheck() {
         var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
@@ -165,6 +171,7 @@ class HutbKnowledgeServiceTests {
         verify(store).answer(SUBJECT, match, null, null);
     }
 
+    /** 核对模型输入经过复查，所选事实在发布前能映射回原资料。 */
     @Test
     void modelReceivesRecheckedFactsAndPassesSelectionToPublication() {
         String question = "怎么打印学籍证明";
@@ -184,6 +191,7 @@ class HutbKnowledgeServiceTests {
         ordered.verify(store).answer(SUBJECT, match, selection, null);
     }
 
+    /** 本机未命中时，允许符合条件的校园公开问题继续搜索。 */
     @Test
     void aPublicCampusTopicCanUseWebSearchAfterNoLocalHit() {
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
@@ -202,6 +210,7 @@ class HutbKnowledgeServiceTests {
         assertThat(query.getValue().text()).contains("湖南工商大学", "校园网");
     }
 
+    /** 同一问题既有本地资料又有公开补充时，核对两类来源。 */
     @Test
     void aLocalMatchAndWebSupplementArePublishedTogether() {
         var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
@@ -222,6 +231,7 @@ class HutbKnowledgeServiceTests {
                 .doesNotContain(CERTIFICATE.key(), CERTIFICATE.document().facts().getFirst());
     }
 
+    /** 即使没有本地依据，符合条件的公开问题也能进入搜索阶段。 */
     @Test
     void arbitraryPublicQuestionCanReachWebSearchWithoutLocalEvidence() {
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
@@ -240,6 +250,7 @@ class HutbKnowledgeServiceTests {
         assertThat(query.getValue().text()).contains("土星环").doesNotContain("湖南工商大学");
     }
 
+    /** 本地依据已失效时停止处理，防止借外部查询绕过资料复核。 */
     @Test
     void outdatedLocalSourcePreventsWebSearch() {
         var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
@@ -251,6 +262,7 @@ class HutbKnowledgeServiceTests {
         verify(store).answer(SUBJECT, match, null, null);
     }
 
+    /** 已发布师资资料只用于本机回答，另行检查公开查询实际包含的内容。 */
     @Test
     void aPublishedFacultyProfileStaysSeparateFromTheWebQuery() {
         String question = "例文甲老师是什么学院的？";
@@ -278,6 +290,7 @@ class HutbKnowledgeServiceTests {
                 .doesNotContain(sourceUrl, document.facts().getFirst(), document.title());
     }
 
+    /** 已发布师资档案未覆盖的问题仍可按公开检索规则处理。 */
     @Test
     void aSearchableQuestionOutsideThePublishedFacultyProfilesCanUseTheOpenWeb() {
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
@@ -289,6 +302,7 @@ class HutbKnowledgeServiceTests {
         assertThat(query.getValue().text()).contains("示例大学", "学院").doesNotContain("湖南工商大学");
     }
 
+    /** 验证本机回答可先交付，不会被联网阶段阻塞。 */
     @Test
     void localAnswerDoesNotWaitForTheWebSearch() {
         var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
@@ -300,6 +314,7 @@ class HutbKnowledgeServiceTests {
         verify(store).answer(SUBJECT, match, null, null);
     }
 
+    /** 分别核对检索与摘要的访问资格，前一步成功不代表后一步自动放行。 */
     @Test
     void searchingAndSummarizingAreSeparateAuthorizedStages() {
         var result = new KnowledgeWorkflow.WebAnswer("FOUND", "", List.of());
@@ -323,6 +338,7 @@ class HutbKnowledgeServiceTests {
             "计院, 计算机学院",
             "示例管理学院, 示例管理学院"
     })
+    /** 目录确认的机构没有对应本地文档时仍可查询公开材料。 */
     void verifiedOrganizationsCanSearchWithoutMatchingLocalDocuments(String question, String canonicalName) {
         when(store.readable(SUBJECT)).thenReturn(List.of());
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
@@ -342,6 +358,7 @@ class HutbKnowledgeServiceTests {
         assertThat(query.getValue().text()).isEqualTo("湖南工商大学 " + canonicalName);
     }
 
+    /** 验证机构名称和公开意图得以保留，同时去除不宜发送的内容。 */
     @Test
     void organizationQueryKeepsVerifiedPublicIntentAndDropsPrivateValues() {
         when(store.readable(SUBJECT)).thenReturn(List.of());
@@ -355,6 +372,7 @@ class HutbKnowledgeServiceTests {
                 .doesNotContain("demo@example.invalid", "0000099999", "邮箱", "学号");
     }
 
+    /** 问题明确指向其他学校时不套用本校机构目录。 */
     @Test
     void campusDirectoryDoesNotOverrideAnOrganizationFromAnotherUniversity() {
         when(store.readable(SUBJECT)).thenReturn(List.of());
@@ -368,6 +386,7 @@ class HutbKnowledgeServiceTests {
                 .doesNotContain("湖南工商大学");
     }
 
+    /** 询问学院概况时允许不指定单个学院。 */
     @Test
     void anOverviewOfCollegesCanSearchWithoutNamingOneCollege() {
         when(store.readable(SUBJECT)).thenReturn(List.of());
@@ -380,6 +399,7 @@ class HutbKnowledgeServiceTests {
         assertThat(query.getValue().text()).contains("学院");
     }
 
+    /** 仅包含私有信息时不向检索服务发送任何请求。 */
     @Test
     void noSearchIsSentIfTheQuestionOnlyContainsPrivateValues() {
         when(store.readable(SUBJECT)).thenReturn(List.of());
@@ -391,6 +411,7 @@ class HutbKnowledgeServiceTests {
         verify(store).publishWeb(SUBJECT, null, new KnowledgeWorkflow.WebAnswer("SKIPPED", "", List.of()));
     }
 
+    /** 机构已被识别也要单独检查发起检索的资格。 */
     @Test
     void aVerifiedOrganizationStillRequiresPermissionToSearch() {
         when(store.readable(SUBJECT)).thenReturn(List.of());

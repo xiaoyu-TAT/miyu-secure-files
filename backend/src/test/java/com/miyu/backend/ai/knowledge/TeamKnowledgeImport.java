@@ -36,11 +36,37 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnabledIfEnvironmentVariable(named = "MIYU_CAMPUS_MANIFEST", matches = ".+")
 @EnabledIfEnvironmentVariable(named = "MIYU_ENTERPRISE_MANIFEST", matches = ".+")
 class TeamKnowledgeImport {
-    record Question(String question, String answer) {}
-    record Item(String name, String path, String level, String owner, String applicant, String category,
-                String scenario, String kind, String sha256, long size, List<Question> questions) {}
-    record Manifest(List<Item> files) {}
-    record Version(String file, String version, String level, String hash, long size) {}
+    /** 供导入与复验使用的一组问答。 */
+    record Question(
+            String question, // 样例提问
+            String answer    // 与这份材料对应的预期回答
+    ) {}
+    /** 团队资料清单同时描述文件身份、完整性和使用场景。 */
+    record Item(
+            String name,              // 目录展示的资料名
+            String path,              // 清单中指向原件的路径
+            String level,             // 允许登记的密级
+            String owner,             // 所有者账号短名
+            String applicant,         // 指定申请人账号短名
+            String category,          // 资料所属业务类别
+            String scenario,          // 业务场景名称
+            String kind,              // 材料类型
+            String sha256,            // 导入前比对的原件摘要
+            long size,                // 原始文件字节数
+            List<Question> questions  // 该材料对应的验收问答
+    ) {}
+    /** 校园和企业资料沿用相同的清单外层。 */
+    record Manifest(
+            List<Item> files  // 同一份清单内的全部材料
+    ) {}
+    /** 从数据库读回的版本信息，用于核对重复导入是否仍指向同一原件。 */
+    record Version(
+            String file,    // 文件 ID
+            String version, // 当前版本 ID
+            String level,   // 已确认的文件密级
+            String hash,    // 已登记的文件摘要
+            long size       // 该版本的原始字节数
+    ) {}
     private static final String SCOPE = KnowledgeWorkflow.TEAM_SCOPE;
     static final Map<String, UUID> PEOPLE = Map.of("jw", id(11), "js", id(12), "sp", id(13), "gl", id(15));
 
@@ -49,6 +75,7 @@ class TeamKnowledgeImport {
     @Autowired ObjectMapper json;
     @Autowired PlatformTransactionManager manager;
 
+    /** 将清单与原件、已存版本逐项核对，复用已有材料并仅为新增企业文件建立版本。 */
     @Test
     void registerVersionsAndImportNewEnterpriseFiles() throws IOException {
         Path campus = Path.of(System.getenv("MIYU_CAMPUS_MANIFEST")).toRealPath();

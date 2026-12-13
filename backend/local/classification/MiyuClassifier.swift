@@ -11,6 +11,7 @@ let levels = Set(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"])
 let maxBytes = 2_048
 enum ClassifierError: Error { case input, uncertain }
 
+/// 用给定 CSV 的 text 和 level 两列训练中文分类器，将带版本信息的模型写到目标文件。
 func train(_ dataset: String, _ destination: String) throws {
     let source = try DataFrame(contentsOfCSVFile: URL(fileURLWithPath: dataset))
     let parameters = MLTextClassifier.ModelParameters(
@@ -25,6 +26,7 @@ func train(_ dataset: String, _ destination: String) throws {
     try classifier.write(to: URL(fileURLWithPath: destination), metadata: metadata)
 }
 
+/// 读取一份合成样例并返回置信度足够的密级。无法可靠区分前两名时交由上传者手动确认。
 func predict(_ compiledModel: String) throws {
     // 读取上限独立于 Java 调用者，拒绝无效 UTF-8、空内容和超长输入。
     var input = Data()

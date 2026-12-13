@@ -15,6 +15,7 @@ class HutbFacultyDirectoryTests {
     private static final String ENTRY = "示例甲\t示例学院\t" + PROFILE + "\n";
     @TempDir Path temporary;
 
+    /** 仅在归属问题中找到唯一匹配时使用师资索引。 */
     @Test
     void recognizesOnlyAUniqueNameForAffiliationQuestions() throws IOException {
         var directory = directory(ENTRY + ENTRY);
@@ -25,6 +26,7 @@ class HutbFacultyDirectoryTests {
         assertThat(directory.find("示例甲的手机号是什么？")).isEmpty();
     }
 
+    /** 同名对应不同主页时放弃自动选择，避免把两人混为一人。 */
     @Test
     void refusesANameWithDistinctPublicProfiles() throws IOException {
         var directory = directory(ENTRY + "示例甲\t另一学院\thttps://sample.hutb.edu.cn/szdw/content_23456\n");
@@ -32,6 +34,7 @@ class HutbFacultyDirectoryTests {
         assertThat(directory.find("示例甲是哪个学院的老师？")).isEmpty();
     }
 
+    /** 没有可核验的校方主页时跳过该行。 */
     @Test
     void ignoresRowsWithoutAnOfficialFacultyProfile() throws IOException {
         var directory = directory("示例甲\t示例学院\thttps://example.invalid/szdw/content_12345\n"
@@ -42,6 +45,7 @@ class HutbFacultyDirectoryTests {
         assertThat(directory.find("示例甲老师是什么学院的？")).isEmpty();
     }
 
+    /** 索引不存在或超出读取上限时，仍能安全处理问题。 */
     @Test
     void toleratesMissingOrOversizedIndex() throws IOException {
         var index = temporary.resolve("official.tsv");

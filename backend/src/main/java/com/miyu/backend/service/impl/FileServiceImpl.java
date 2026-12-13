@@ -87,6 +87,7 @@ public class FileServiceImpl implements FileService {
         if (securityLevel == null || !List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED").contains(securityLevel)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
+        // 指定账号仅获得发起申请的资格。排除上传者本人，并确认候选人同时具备文件和申请功能。
         if (applicantId != null && (applicantId.equals(owner.id()) || !users.permissions(applicantId).containsAll(List.of("MANAGE_FILES", "REQUEST_ACCESS")))) {
             throw new FileWorkflowException(422, "POLICY_BLOCKED");
         }
@@ -122,6 +123,10 @@ public class FileServiceImpl implements FileService {
         return new FileInfo(file, version, name, owner.id(), securityLevel);
     }
 
+    /**
+     * 构造本次上传的分级审计信息。未使用建议时只记录用户选择的密级。
+     * 建议必须来自同一上传者且未被其他成功上传使用。本机样本还须匹配有效期与正文，否则返回 422。
+     */
     private ClassificationAudit classificationAudit(UUID owner, byte[] body, String level, UUID suggestionRequest,
                                                     LocalDateTime observedAt) {
         if (suggestionRequest == null) return new ClassificationAudit("NOT_REQUESTED", level, null, null, null);
@@ -145,6 +150,7 @@ public class FileServiceImpl implements FileService {
         return file.info();
     }
 
+    /** 返回可下载的原件字节。委托带权限检查和审计的正文读取流程，避免直接从磁盘取件。 */
     @Override
     public byte[] download(RequestContext call, UUID fileId) {
         return readContent(call, fileId, true).body();
@@ -156,6 +162,10 @@ public class FileServiceImpl implements FileService {
         return readContent(call, fileId, download, 1);
     }
 
+    /**
+     * 在文件锁内按实际动作检查授权并读取当前版本。下载返回原件，PDF 预览返回指定页的 PNG。
+     * 其他可预览格式只接受第一页。授权拒绝和原件读取失败分别记录，只有成功组装返回内容后才记成功。
+     */
     @Override
     public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page) {
         Account caller = users.actor(call.actorId());
@@ -204,6 +214,7 @@ public class FileServiceImpl implements FileService {
         var version = files.contentVersion(id, versionId, true);
         if (!"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
                 || version.metadata().size() < 1 || version.metadata().size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
+        // 发布前仅复核资格时 read 为 false，保留文件信息，避免再次把原文读入内存。
         return Optional.of(new KnowledgeText(file, read ? new String(storage.read(version.metadata()), StandardCharsets.UTF_8) : null));
     }
 
@@ -217,6 +228,7 @@ public class FileServiceImpl implements FileService {
         if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
         var version = files.contentVersion(id, versionId, true);
         if (!"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
+        // 即使数据库记录为已验证，也要确认当前磁盘对象仍能读取并通过完整性校验。
         storage.read(version.metadata());
         return Optional.of(file);
     }
@@ -227,6 +239,7 @@ public class FileServiceImpl implements FileService {
         return files.file(call.actorId(), id);
     }
 
+    /** 要求文件工作台权限，规范化关键词后交给仓库分页。范围和部门只能进一步缩小本人可见的结果。 */
     @Override
     public Page<FileView> files(RequestContext call, String search, String scope, UUID parent, UUID department,
                                 String kind, String mediaType, String securityLevel, String sort, int page, int size) {
@@ -235,6 +248,7 @@ public class FileServiceImpl implements FileService {
                 kind, mediaType, securityLevel, sort, page, size);
     }
 
+    /** 按姓名或邮箱搜索候选账号。选择申请人属于上传流程，除文件功能外还需要上传权限。 */
     @Override
     public List<User> people(RequestContext call, String query, boolean applicants) {
         if (applicants) access.requirePermission(call, "MANAGE_FILES", "UPLOAD_FILES");

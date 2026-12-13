@@ -35,9 +35,25 @@ import org.w3c.dom.Element;
 @Component
 @Profile("mysql")
 class TeamKnowledgeDocuments {
-    record Match(Source source, List<String> answer) {}
-    record Section(String prompt, String text) {}
-    private record Ranked(Entry entry, Section section, double score) {}
+
+    /** 本地摘取的最终候选。发布前仍由 KnowledgeAccess 核对来源。 */
+    record Match(
+            Source source, // 命中的文件版本及核准密级
+            List<String> answer // 选中章节里的原文，按答复条目组织
+    ) {}
+
+    /** 按原件模板切分的最小问答单元。 */
+    record Section(
+            String prompt, // 用于匹配的原问题或章节标题与提示词
+            String text // 作为答复依据的原文或台账数值
+    ) {}
+
+    /** 保存当前最高分的候选，跨资料出现同分时还需判断歧义。 */
+    private record Ranked(
+            Entry entry, // 用户本轮有权读取的资料
+            Section section, // 该资料与问题最匹配的章节
+            double score // 匹配度，完整问法优先于近似匹配
+    ) {}
     private final PrivateFileStorage storage;
     private final Map<java.util.UUID, List<Section>> recent = new LinkedHashMap<>(256, 0.75f, true);
 
@@ -96,6 +112,7 @@ class TeamKnowledgeDocuments {
                 }
             }
         }
+        // 将企业问答与前面的教学资料比较。不同来源并列第一时无法确定引用，返回空结果。
         var businessQuery = businessTerms(query);
         for (var candidate : business) {
             if (contradictsKind(query, "")) continue;
@@ -113,7 +130,13 @@ class TeamKnowledgeDocuments {
     }
 
     /** 企业问答的问题、回答和主题分别计分，低频业务词比通用问词权重大。 */
-    private record BusinessPassage(Entry entry, Section section, Set<String> title, Set<String> prompt, Set<String> answer) {
+    private record BusinessPassage(
+            Entry entry, // 候选企业资料及当前版本
+            Section section, // 原件中配对的一问一答
+            Set<String> title, // 业务场景标题的词组集合
+            Set<String> prompt, // 原始问题归一化后的词组集合
+            Set<String> answer // 原答复归一化后的词组集合
+    ) {
         double score(Set<String> query, Map<String,Integer> frequencies, int count) {
             double weighted = 0;
             int hits = 0, evidenceHits = 0;
@@ -131,6 +154,7 @@ class TeamKnowledgeDocuments {
         }
     }
 
+    /** 把企业问法中的同义词换成统一用语，再去掉普通疑问词，降低与业务无关的文字重合。 */
     private static Set<String> businessTerms(String raw) {
         String text = normalize(raw).replace("直接文件授权","文件直接授权").replace("转给","转派")
                 .replace("交代","交接").replace("新同事","接手").replace("资料","材料")
@@ -138,6 +162,7 @@ class TeamKnowledgeDocuments {
         return pairs(text.replaceAll("哪些|怎么|如何|怎样|什么|需要",""));
     }
 
+    /** 仅按获准版本编号复用解析结果。锁内只操作缓存，解密与格式解析放在锁外，容量满时淘汰最久未用的版本。 */
     private List<Section> sections(Entry entry) {
         var key = entry.source().versionId();
         synchronized (recent) {
@@ -152,6 +177,7 @@ class TeamKnowledgeDocuments {
         return loaded;
     }
 
+    /** 根据两类导入模板从文件名提取场景，教学资料的场景在分隔符前，企业资料则在分隔符后。 */
     static String scenario(String filename) {
         int separator = filename.indexOf(" · ");
         if (separator >= 0 && !kind(filename).isEmpty()) return filename.substring(0, separator);
@@ -166,6 +192,7 @@ class TeamKnowledgeDocuments {
         return "";
     }
 
+    /** 问题明确指定材料类型时，排除同场景的其他格式，避免把台账数值答成操作步骤。 */
     private static boolean contradictsKind(String query, String kind) {
         for (String specific : List.of("操作指引", "研判案例", "交接底稿", "核对台账")) {
             if (query.contains(specific) && !specific.equals(kind)) return true;
@@ -178,19 +205,24 @@ class TeamKnowledgeDocuments {
                 .toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
     }
 
+    /** 把文本中相邻的两个字符作为一个检索词，去重后再比较，避免重复文字反复加分。 */
     private static Set<String> pairs(String text) {
         Set<String> terms = new HashSet<>();
         for (int i = 1; i < text.length(); i++) terms.add(text.substring(i-1, i+1));
         return terms;
     }
 
+    /** 统计两组检索词共有多少项，供问题和候选资料计算匹配程度。 */
     private static int overlap(Set<String> left, Set<String> right) {
         int count = 0;
         for (String term : right) if (left.contains(term)) count++;
         return count;
     }
 
-    /** 在导入和首次检索共用同一份解析逻辑，以实际原件为依据。 */
+    /**
+     * 导入和首次检索共用同一份解析逻辑。根据登记文件名选择 PDF、Office 或 UTF-8 文本模板，返回可引用章节。
+     * 读取失败抛出 UncheckedIOException，其他解析异常包装为 IllegalStateException，问答入口会停止发布。
+     */
     static List<Section> read(String name, byte[] bytes) {
         try {
             String kind = kind(name);
@@ -237,6 +269,7 @@ class TeamKnowledgeDocuments {
         }
     }
 
+    /** 按标题切分原文，再按模板指定的答题优先级输出非空章节。页尾练习说明不进入答案。 */
     private static List<Section> selectSections(String text, List<String> headings, List<String> order) {
         Map<String,StringBuilder> sections = new LinkedHashMap<>();
         String current = null;
@@ -272,6 +305,7 @@ class TeamKnowledgeDocuments {
         };
     }
 
+    /** 只按约定的练习台账结构取数。首张表提供单位、各组数值和核对规则，次表补充处理建议等说明。 */
     private static List<Section> ledger(byte[] bytes) throws Exception {
         String strings = "xl/sharedStrings.xml", rows = "xl/worksheets/sheet1.xml", notes = "xl/worksheets/sheet2.xml";
         var parts = xmlParts(bytes, Set.of(strings, rows, notes));
@@ -303,6 +337,7 @@ class TeamKnowledgeDocuments {
         return List.copyOf(answer);
     }
 
+    /** 读取表格中已有的单元格值，共享字符串需先通过索引还原。解析过程不执行公式。 */
     private static List<List<String>> rows(Document document, List<String> shared) {
         var result = new ArrayList<List<String>>();
         for (Element row : elements(document.getDocumentElement(), "row")) {

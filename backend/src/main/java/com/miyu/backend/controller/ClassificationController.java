@@ -40,6 +40,7 @@ public class ClassificationController {
     ClassificationSuggestion classify(@RequestBody JsonNode input, HttpServletRequest request) {
         if (!classificationDemoAvailable) throw new FileWorkflowException(404, "NOT_FOUND");
         if (input == null || !input.isObject() || input.size() != 1) throw invalid();
+        // fixtureId 指定供模型分析的内置文件，sample 则直接选取预设场景。两者只能提交一个。
         if (input.path("fixtureId").isString()) {
             requireLocalClassification();
             LocalTextClassification.Fixture fixture;
@@ -54,6 +55,7 @@ public class ClassificationController {
         return classification.suggestClassification(LocalWebConfiguration.call(request), sample);
     }
 
+    /** 根据内置样本编号读取合成文件，供上传页展示和确认。取样本本身不触发模型推理。 */
     @GetMapping("/file-classification-fixtures/{fixtureId}")
     LocalTextClassification.SampleFile classificationFixture(@PathVariable LocalTextClassification.Fixture fixtureId,
                                                             HttpServletRequest request) {
@@ -61,6 +63,7 @@ public class ClassificationController {
         return classification.classificationFixture(LocalWebConfiguration.call(request), fixtureId);
     }
 
+    /** 本机模型与演示开关须同时启用，否则样本和模型入口统一返回 404。 */
     private void requireLocalClassification() {
         if (!classificationDemoAvailable || !localClassification.enabled()) throw new FileWorkflowException(404, "NOT_FOUND");
     }

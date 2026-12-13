@@ -6,8 +6,14 @@ import type { Capabilities, ClassificationFixture, ClassificationSample, Classif
 import { useWorkspaceRead } from './workspaceRead'
 
 /** 上传面板保留本次选择。目录、策略和建议分别读取；只有上传按钮会把文件发送给正式上传接口。 */
-const props = defineProps<{ checkedName: string }>()
-const emit = defineEmits<{ sessionExpired: []; checkUpload: [name: string]; resetCheck: [] }>()
+const props = defineProps<{
+  checkedName: string  // 父页面已完成核对查询的文件名，用于避免在回执丢失后直接重传
+}>()
+const emit = defineEmits<{
+  sessionExpired: [];           // 通知工作台清理失效会话
+  checkUpload: [name: string];  // 把待核对的文件名交给本人上传列表
+  resetCheck: []                // 发起新上传后废弃上一轮核对结果
+}>()
 const router = useRouter()
 const sessionExpired = () => emit('sessionExpired')
 const { data: limits, busy: loadingPolicy, error: policyError, read: readPolicy } = useWorkspaceRead<Capabilities>(sessionExpired)
@@ -20,6 +26,7 @@ const securityLevel = ref<SecurityLevel | ''>('')
 const confirmed = ref(false)
 const sample = ref<ClassificationSample | ''>('')
 const fixtureChoice = ref<ClassificationFixture | ''>('')
+// 选择框中的样例与已经领取的文件可能不同，建议只能绑定实际载入的那一个。
 const loadedFixture = ref<ClassificationFixture>()
 const fileInput = ref<HTMLInputElement>()
 const suggestion = ref<ClassificationSuggestion>()
@@ -35,14 +42,17 @@ let adoptedSuggestionId: string | undefined
 let active = true
 const accept = computed(() => limits.value?.allowedExtensions.map(ext => '.' + ext).join(','))
 const mockSuggestionsEnabled = computed(() => limits.value?.classificationDemoAvailable && !limits.value.localClassificationEnabled)
+// 上传前需有文件、可用策略和明确的密级确认。指定申请人时还要确认该成员仍在最新目录里。
 const canUpload = computed(() => !uploading.value && !loadingFixture.value && !!limits.value && !!selected.value &&
   !!securityLevel.value && confirmed.value && (!applicant.value || people.value?.some(person => person.id === applicant.value)))
 const decimalMB = (bytes: number) => (bytes / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) + ' MB'
 
+/** 读取当前服务端的上传限制和分级模式，读失败时保留重试入口。 */
 function loadPolicy() {
   return readPolicy(signal => api<Capabilities>('/file-capabilities', { signal }))
 }
 
+/** 按输入词查找可申请访问的账号。目录发生变化时保留明确提示，让上传人重新确认人选。 */
 async function findPeople() {
   const term = personSearch.value.trim()
   // 申请人目录按当前角色的申请能力过滤，分享时使用的收件人目录有独立规则。
@@ -55,6 +65,7 @@ async function findPeople() {
 
 onMounted(() => { void loadPolicy(); void findPeople() })
 
+/** 切换文件时清空与原文件关联的建议、密级确认和未确认回执，避免沿用上一份资料的决定。 */
 function resetFileSelection(file: File | undefined) {
   clearSuggestion()
   sample.value = ''
@@ -65,11 +76,13 @@ function resetFileSelection(file: File | undefined) {
   selected.value = file
 }
 
+/** 选择本地文件时解除合成样例绑定，普通文件不参加样例模型的自动分析。 */
 function onFileChange(event: Event) {
   loadedFixture.value = undefined
   resetFileSelection((event.target as HTMLInputElement).files?.[0])
 }
 
+/** 按预设编号领取合成文本并生成待上传文件。加载失败时允许改选本地文件。 */
 async function loadFixture() {
   const fixture = fixtureChoice.value
   if (!fixture || uploading.value || loadingFixture.value) return
@@ -91,6 +104,7 @@ async function loadFixture() {
   }
 }
 
+/** 先解除请求与当前表单的关联，再发出取消信号，迟到的结果或错误就无法写回。 */
 function cancelSuggestion() {
   const request = pendingSuggestion
   pendingSuggestion = undefined
@@ -98,6 +112,7 @@ function cancelSuggestion() {
   suggesting.value = false
 }
 
+/** 取消在途建议和到期计时器。只有采用过建议才同时清除密级，保留手动选择。 */
 function clearSuggestion() {
   cancelSuggestion()
   window.clearTimeout(expiryTimer)
@@ -113,17 +128,19 @@ function clearSuggestion() {
 
 onBeforeUnmount(() => { active = false; clearSuggestion() })
 
+/** 到期后撤下建议，提示用户重新分析或自行确认密级。 */
 function expireSuggestion() {
   clearSuggestion()
   suggestionError.value = '本机模型建议已过期，请重新分析或手动选择文件密级。'
 }
 
+/** 手动调整密级后重新确认，过期的建议不能清除用户另选的密级。 */
 function handleLevelChange() {
-  // 手动调整密级后重新确认，过期的建议不能清除用户另选的密级。
   adoptedSuggestionId = undefined
   confirmed.value = false
 }
 
+/** 仅按当前可用模式发送样例或场景编号，核验回执后启动有效期计时，失败时保留手选途径。 */
 async function suggest() {
   const fixture = loadedFixture.value
   if (!selected.value || uploading.value || loadingFixture.value ||
@@ -133,10 +150,12 @@ async function suggest() {
   const controller = new AbortController()
   pendingSuggestion = controller
   suggesting.value = true
+  // 本机模型处理合成文本需要更长时间。超时取消后仍允许手动选择密级。
   const timeout = window.setTimeout(() => controller.abort(), fixture ? 10000 : 5000)
   try {
     const result = await requestClassification(selection, controller.signal)
     const deadline = result.expiresAt ? Date.parse(result.expiresAt) : 0
+    // 只接收与所选模式一致的结果。模型模式还要有有效版本和未来的截止时间，避免上传一条无效关联。
     if (result.source !== (fixture ? 'LOCAL_MODEL' : 'LOCAL_MOCK') || !result.requestId ||
         (result.status === 'AVAILABLE' && (!result.suggestedSecurityLevel || !Object.hasOwn(securityLevelNames, result.suggestedSecurityLevel))) ||
         (result.status !== 'AVAILABLE' && result.status !== 'UNAVAILABLE') ||
@@ -159,6 +178,7 @@ async function suggest() {
   }
 }
 
+/** 填入尚未过期的建议值，但仍要求用户独立确认。记录来源以便换样例时清理。 */
 function adoptSuggestion() {
   if (suggestion.value?.expiresAt && Date.parse(suggestion.value.expiresAt) <= Date.now()) {
     expireSuggestion()
@@ -172,6 +192,7 @@ function adoptSuggestion() {
   }
 }
 
+/** 组合文件、最终密级和可选的业务关联。成功后跳转文件详情，无法确认写入时保留选择供核对。 */
 async function upload() {
   if (suggestion.value?.expiresAt && Date.parse(suggestion.value.expiresAt) <= Date.now()) expireSuggestion()
   const file = selected.value
@@ -181,6 +202,7 @@ async function upload() {
   data.set('file', file)
   data.set('securityLevel', securityLevel.value)
   if (applicant.value) data.set('requestApplicantId', applicant.value)
+  // 分级请求号用于审计关联，最终密级单独提交。用户可以在查看建议后作出不同选择。
   if (suggestion.value) data.set('classificationRequestId', suggestion.value.requestId)
   uploading.value = true
   uploadError.value = ''

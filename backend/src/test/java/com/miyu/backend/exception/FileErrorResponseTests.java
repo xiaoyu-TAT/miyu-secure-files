@@ -24,6 +24,7 @@ class FileErrorResponseTests {
             "FILE_CONTENT_UNREADABLE, 工作台读取文件原件失败。请联系平台管理员检查文件存储。",
             "FILE_INTEGRITY_FAILED, 文件原件未通过完整性校验。请联系平台管理员核对原件。"
     })
+    /** 把不同原件故障映射到对应提示，响应头与错误体必须使用同一追踪号。 */
     void describesEachContentFailureAndReturnsTheSameRequestId(String code, String expectedMessage) {
         var request = new MockHttpServletRequest();
         var response = responses.business(new FileWorkflowException(503, code), request);
@@ -38,6 +39,7 @@ class FileErrorResponseTests {
         assertThat(response.getHeaders().getFirst("X-Request-Id")).isEqualTo(body.requestId().toString());
     }
 
+    /** 仅当服务端提供可申请动作时展示申请引导，避免误导分享访问者。 */
     @ParameterizedTest
     @ValueSource(strings = {"DOWNLOAD_NOT_GRANTED", "ACL_EXPIRED", "ACL_REVOKED"})
     void directsUsersToApplyOnlyWhenTheWorkflowOffersThatAction(String code) {
@@ -51,6 +53,7 @@ class FileErrorResponseTests {
                 .contains("联系文件所有者").doesNotContain("申请");
     }
 
+    /** 未知异常只给通用提示，既不猜测原因也不回显内部异常。 */
     @Test
     void unexpectedFailureDoesNotReportAnUnverifiedCauseOrExposeExceptionText() {
         var response = responses.unexpected(new IllegalStateException("private-marker"), new MockHttpServletRequest());

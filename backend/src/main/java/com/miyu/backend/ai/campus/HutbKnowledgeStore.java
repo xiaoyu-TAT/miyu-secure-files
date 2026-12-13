@@ -33,20 +33,75 @@ public class HutbKnowledgeStore {
         this.corpus = corpus;
     }
 
-    public record Permissions(boolean canRead, boolean manage) {}
-    public record CatalogItem(UUID id, UUID versionId, String key, int revision, String status, String title, String topic) {}
-    public record Member(UUID id, String name, boolean active) {}
-    public record Catalog(List<CatalogItem> documents, List<Member> members) {}
-    public record Imported(int added, int changed, int unchanged) {}
-    public record Detail(UUID id, UUID versionId, int revision, HutbCorpus.Document document) {}
-    record Snapshot(UUID id, UUID versionId, String key, int revision, String status, String digest,
-                    HutbCorpus.Document document) {}
+    /** 校园库在工作台的两项独立能力。管理资格和成员阅读资格分开判断。 */
+    public record Permissions(
+            boolean canRead, // 当前账号具备知识库使用权限并已加入该库
+            boolean manage // 当前账号可管理语料和成员
+    ) {}
 
+    /** 管理员列表的一行，发布或移出时须带上界面看到的版本编号。 */
+    public record CatalogItem(
+            // 资料与版本的身份
+            UUID id, // 校园资料编号，追加版本时保持不变
+            UUID versionId, // 当前快照的唯一编号，用于校验管理员查看的版本
+            String key, // 导入清单中用于识别同一份资料的稳定标识
+            int revision, // 该资料从 1 开始递增的版本序号
+
+            // 目录中展示的当前状态和内容
+            String status, // DRAFT 草稿、PUBLISHED 已发布或 REMOVED 已移出
+            String title, // 当前版本的资料标题
+            String topic // 当前版本的业务主题
+    ) {}
+
+    /** 管理页可调整的合成账号，仅列出启用的候选账号。 */
+    public record Member(
+            UUID id, // 被管理账号的编号
+            String name, // 账号显示名称
+            boolean active // 是否已加入此知识库，与账号自身的启停状态分开
+    ) {}
+
+    /** 管理页一次读取资料和成员状态。 */
+    public record Catalog(
+            List<CatalogItem> documents, // 当前资料列表，含草稿和已移出的条目
+            List<Member> members // 可管理的候选账号及各自的成员资格
+    ) {}
+
+    /** 按导入清单的稳定标识统计本次同步结果。 */
+    public record Imported(
+            int added, // 首次出现并新建草稿的资料数
+            int changed, // 内容发生变化并追加版本的资料数
+            int unchanged // 摘要一致并沿用原版本的资料数
+    ) {}
+
+    /** 成员点击答复中的引用后，返回当前仍可见的指定版本。 */
+    public record Detail(
+            UUID id, // 引用中的校园资料编号
+            UUID versionId, // 已核对仍处于发布状态的版本编号
+            int revision, // 详情页展示的版本序号
+            HutbCorpus.Document document // 本版完整内容，包括事实和校方出处
+    ) {}
+
+    /** 库内使用的版本快照，管理和检索各自只取需要的字段。 */
+    record Snapshot(
+            // 定位资料及其具体版本
+            UUID id, // 跨版本不变的资料编号
+            UUID versionId, // 本次查询所见的具体版本编号
+            String key, // 导入时用于定位资料的清单标识
+            int revision, // 当前版本的递增序号
+
+            // 判断是否可读、内容是否变化
+            String status, // 资料的发布状态，只有已发布资料可进入检索
+            String digest, // 导入时计算的内容摘要，用于下次同步比较
+            HutbCorpus.Document document // 本版本 JSON 还原出的结构化资料
+    ) {}
+
+    /** 工作台列出可访问范围时调用。会话有效后分别计算使用和管理能力，二者互不替代。 */
     public Permissions permissions(KnowledgeWorkflow.Subject subject) {
         access.lockSession(subject);
         return new Permissions(member(subject), administrator(subject));
     }
 
+    /** 管理员查看所有资料状态及可授权账号。缺少管理权限返回 403，不向普通成员展示草稿。 */
     public Catalog catalog(KnowledgeWorkflow.Subject subject) {
         requireAdmin(subject);
         var documents = repository.catalog().stream().map(this::snapshot).map(this::catalogItem).toList();
@@ -56,6 +111,7 @@ public class HutbKnowledgeStore {
         return new Catalog(documents, members);
     }
 
+    /** 核对管理员身份后读取预配置清单，整批通过才同步版本。同步计数与成功审计随事务一起提交。 */
     public Imported importCorpus(KnowledgeWorkflow.Subject subject) {
         requireAdmin(subject);
         var imported = synchronize(corpus.read());
@@ -89,6 +145,7 @@ public class HutbKnowledgeStore {
         return new Imported(added, changed, unchanged);
     }
 
+    /** 按管理员选定的版本发布或移出，版本已变返回 409。重复设置同一状态时只读取现状，避免重复记录变更。 */
     public CatalogItem changeStatus(KnowledgeWorkflow.Subject subject, UUID document, UUID expectedVersion, boolean publish) {
         requireAdmin(subject);
         repository.lockUpdates();
@@ -103,6 +160,7 @@ public class HutbKnowledgeStore {
         return catalogItem(document(document).orElseThrow(HutbKnowledgeStore::notFound));
     }
 
+    /** 仅处理允许管理的合成账号。新增成员时复核账号仍启用，移除成员后后续检索和答复发布都会重新判断资格。 */
     public void changeMember(KnowledgeWorkflow.Subject subject, UUID account, boolean enabled) {
         requireAdmin(subject);
         if (!account.equals(HutbKnowledgeService.OWNER) && !account.equals(HutbKnowledgeService.APPLICANT)) throw notFound();
@@ -116,6 +174,7 @@ public class HutbKnowledgeStore {
         access.hutbAudit(subject, "HUTB_MEMBER_STATUS", enabled ? "HUTB_MEMBER_GRANTED" : "HUTB_MEMBER_REVOKED", null, null);
     }
 
+    /** 校园检索的读取入口。确认当前成员身份后只读取已发布版本，返回值仅供本轮候选排序。 */
     List<Snapshot> readable(KnowledgeWorkflow.Subject subject) {
         requireRead(subject);
         // 检索拿不到未发布资料的内容、名称和地址，也不会产生一份可跨请求复用的答案。
@@ -128,6 +187,7 @@ public class HutbKnowledgeStore {
                 row.document().title(), row.document().questions().getFirst(), row.id(), row.versionId())).toList();
     }
 
+    /** 用资料编号和引用版本共同定位。失去成员资格、资料下架或版本已更新时均返回 404。 */
     public Detail detail(KnowledgeWorkflow.Subject subject, UUID document, UUID version) {
         requireRead(subject);
         var current = currentPublished(document, version).orElseThrow(HutbKnowledgeStore::notFound);
@@ -150,7 +210,7 @@ public class HutbKnowledgeStore {
         return currentPublished(selected.id(), selected.versionId()).isPresent();
     }
 
-    /** 已取得的公开网页和摘要发布前仍复核当前成员与所选本地版本，审计只保留结果码。 */
+    /** 已取得的公开网页和摘要发布前仍复核当前成员与所选本地版本，审计记录结果码及可用的本地资料与版本号，不保存网页正文。 */
     KnowledgeWorkflow.WebAnswer publishWeb(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
                                            KnowledgeWorkflow.WebAnswer web) {
         boolean current = canSearchWeb(subject, match);
@@ -168,6 +228,10 @@ public class HutbKnowledgeStore {
         return web;
     }
 
+    /**
+     * 问答发布的最后一步。重新核验成员资格和版本，从复核后的资料提取原句，并在同一事务写入审计。
+     * 未命中本地资料时可独立展示网页答复。已命中的版本失效时丢弃本轮答复，避免交付旧引用。
+     */
     KnowledgeWorkflow.Answer answer(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
                                     CampusKnowledgeModel.Selection selection, KnowledgeWorkflow.WebAnswer web) {
         requireRead(subject);
@@ -199,6 +263,7 @@ public class HutbKnowledgeStore {
                 generation, facts, List.of(citation), web);
     }
 
+    /** 本地依据不足时仅保留结果码与允许展示的联网结果，不暴露本地候选或模型运行细节。 */
     private KnowledgeWorkflow.Answer empty(KnowledgeWorkflow.Subject subject, String reason, KnowledgeWorkflow.WebAnswer web) {
         access.hutbAudit(subject, "KNOWLEDGE_QUESTION", reason, null, null);
         return new KnowledgeWorkflow.Answer(subject.call().requestId(), "EXTRACTIVE", "INSUFFICIENT_EVIDENCE",
@@ -209,6 +274,7 @@ public class HutbKnowledgeStore {
         return repository.currentPublished(document, version).map(this::snapshot);
     }
 
+    /** 按校园资料编号读取当前快照，未找到时保留空结果，由调用者决定如何反馈。 */
     private Optional<Snapshot> document(UUID document) {
         return repository.document(document).map(this::snapshot);
     }
@@ -224,15 +290,18 @@ public class HutbKnowledgeStore {
                 snapshot.document().title(), snapshot.document().topic());
     }
 
+    /** 同时登记该次修订的摘要与资料快照，以便按版本核对发布依据。 */
     private void insertVersion(UUID document, int revision, HutbCorpus.ImportItem source) {
         repository.insertVersion(document, revision, source.digest(), source.snapshot());
     }
 
+    /** 管理操作只看当前会话与管理权限，未获授权的已登录用户收到 403。 */
     private void requireAdmin(KnowledgeWorkflow.Subject subject) {
         access.lockSession(subject);
         if (!administrator(subject)) throw new FileWorkflowException(403, "FORBIDDEN");
     }
 
+    /** 读取须同时具备功能权限和成员资格，缺少任一项都按资料不存在处理。 */
     private void requireRead(KnowledgeWorkflow.Subject subject) {
         access.lockSession(subject);
         if (!member(subject)) throw notFound();
@@ -242,6 +311,7 @@ public class HutbKnowledgeStore {
         return repository.hasPermission(subject.call().actorId(), "MANAGE_KNOWLEDGE");
     }
 
+    /** 分别核对角色功能和校园知识库成员资格。锁住成员记录，使同一事务内的判断与并发移除操作有先后顺序。 */
     private boolean member(KnowledgeWorkflow.Subject subject) {
         return repository.hasPermission(subject.call().actorId(), "USE_KNOWLEDGE")
                 && repository.lockMember(subject.call().actorId());

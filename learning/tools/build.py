@@ -17,6 +17,7 @@ from catalog import schema, api, put, book, root, reference
 from walk import read_walks
 
 site=book/'website'
+# 先更新自动生成的速查页，再建立课程清单，保证本次打包已包含当前接口和表结构。
 tables=schema()
 api_stats=api()
 files=sorted(book.glob('[0-9][0-9]-*/*.md'))

@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { checkBackendHealth, healthEndpoint } from '../api/health'
 
+/** HTTP 岗位预览的连通性面板。检查中、服务正常或检查失败三种状态同时控制说明文字和状态点。 */
 type Status = 'checking' | 'available' | 'failed'
 
 const status = ref<Status>('checking')

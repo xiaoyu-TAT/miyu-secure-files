@@ -4,7 +4,7 @@
 
 ## 第一步，识别结果要和后缀一致
 
-[ArchiveUploadFormat](../../backend/src/main/java/com/miyu/backend/storage/ArchiveUploadFormat.java#L63) 是一个枚举，为 ZIP、DOCX、XLSX、PPTX 分别保存媒体类型和需要核对的文档特征。先看对外的入口。
+[ArchiveUploadFormat](../../backend/src/main/java/com/miyu/backend/storage/ArchiveUploadFormat.java#L68) 是一个枚举，为 ZIP、DOCX、XLSX、PPTX 分别保存媒体类型和需要核对的文档特征。先看对外的入口。
 
 ```java
 ArchiveUploadFormat detected = identify(body);
@@ -12,7 +12,7 @@ if (!detected.name().equals(extension.toUpperCase(Locale.ROOT))) throw invalid()
 return detected.mediaType;
 ```
 
-第一行依据文件字节识别类型。第二行把扩展名统一成大写，与识别结果比较。第三行只在匹配后返回媒体类型。内部解析异常再由 [UploadPolicy.mediaType](../../backend/src/main/java/com/miyu/backend/storage/UploadPolicy.java#L58) 转成统一的文件类型错误，这样前端只需处理稳定的业务码。
+第一行依据文件字节识别类型。第二行把扩展名统一成大写，与识别结果比较。第三行只在匹配后返回媒体类型。内部解析异常再由 [UploadPolicy.mediaType](../../backend/src/main/java/com/miyu/backend/storage/UploadPolicy.java#L67) 转成统一的文件类型错误，这样前端只需处理稳定的业务码。
 
 ## 第二步，在有限范围内读取目录
 

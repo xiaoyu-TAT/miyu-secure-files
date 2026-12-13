@@ -12,6 +12,7 @@ import javax.crypto.spec.SecretKeySpec;
  * 单次读入仅适用于演练小样本，不能用此工具直接处理日常库。
  */
 final class SnapshotCipher {
+    /** seal 写出随机数及加密后的快照，open 从输入取回随机数并先验证完整性。输入不全立即停止。 */
     public static void main(String[] args) throws Exception {
         boolean encrypt = switch (args[0]) {
             case "seal" -> true;

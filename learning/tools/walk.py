@@ -25,6 +25,7 @@ def table(rows):
     return '\n'.join(lines)
 
 
+# 把人工编写的步骤绑定到已收录的源码。行号、函数名或示例结构不匹配时中止，避免发布错位讲解。
 def read_walks(sources):
     folder=book/'walkthroughs'
     index=['# 我第一次读函数','[先看一页入门示例](../第一次读函数.md) · [在浏览器里逐步跟读](../website/index.html#walk-01-01) · [回到原教材](../README.md)',

@@ -1,4 +1,5 @@
 spring:
+  # 业务查询使用应用连接池。IDE 本机联调选择同一账号时，也要从私有配置单独提供密码。
   datasource:
     # 固定回环及项目专用端口，避免连接本机其他数据库。JDBC 会话使用 UTC 与加密连接。
     url: jdbc:mysql://127.0.0.1:${MIYU_DB_PORT:13306}/miyu?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
@@ -9,6 +10,7 @@ spring:
     url: ${spring.datasource.url}
     user: miyu_migration
     password: ${MIYU_DB_MIGRATION_PASSWORD}
+    # 启动迁移只推进版本，禁止通过 Flyway 的清库操作删除现有业务表。
     clean-disabled: true
 
 miyu:

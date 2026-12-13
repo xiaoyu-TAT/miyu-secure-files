@@ -23,9 +23,22 @@ public final class SharedPreview {
 
     private SharedPreview() {}
 
-    public record Page(byte[] png, int total) {}
-    private record Canvas(BufferedImage image, int total) {}
+    /** 交给分享服务的最终预览结果。 */
+    public record Page(
+            byte[] png, // 重新编码的本页 PNG，按调用方要求添加水印
+            int total // 可供接收人翻阅的预览页数
+    ) {}
 
+    /** 内部绘图步骤共用的中间结果，留边和水印在下一步统一绘制。 */
+    private record Canvas(
+            BufferedImage image, // 解码图片、PDF 渲染页或文本排版产生的像素画布
+            int total // 按原件类型计算出的预览总页数
+    ) {}
+
+    /**
+     * 分享服务在核对权限和可预览类型后传入原件字节、媒体类型、页码和可选水印。
+     * PDF 和纯文本按页处理，图片只有一页。页码越界返回 400，无法识别的图片返回 415，读写错误交由上游处理。
+     */
     public static Page render(byte[] body, String type, int page, String watermark) {
         if (page < 1) throw new FileWorkflowException(400, "INVALID_INPUT");
         try {
@@ -61,6 +74,7 @@ public final class SharedPreview {
         }
     }
 
+    /** 按最长边计算采样间隔，直接读取缩小后的首帧，减少解码大图时的内存占用。 */
     private static BufferedImage image(byte[] bytes) throws IOException {
         try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             var readers = ImageIO.getImageReaders(input);
@@ -79,6 +93,7 @@ public final class SharedPreview {
         }
     }
 
+    /** 按 Unicode 码点换行，将回车换行组合计作一次换行。仅绘制目标页，遍历全部行用于计算总页数。 */
     private static Canvas text(byte[] bytes, int page) {
         String text = new String(bytes, StandardCharsets.UTF_8);
         long firstRow = (long) (page - 1) * TEXT_ROWS;

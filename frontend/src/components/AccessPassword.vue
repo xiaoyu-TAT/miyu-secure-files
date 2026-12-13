@@ -5,13 +5,19 @@ import { ref, watch } from 'vue'
  * 登录和强制改密共用密码框。模型由 LoginPanel 持有，只在本组件记录可见性与键盘状态。
  * 每个框独立控制显隐，提交及切换步骤时恢复遮挡，防止下一位使用者看到刚才的输入。
  */
-const props = defineProps<{ label: string; name: 'password' | 'newPassword'; busy: boolean; error?: string }>()
+const props = defineProps<{
+  label: string;                     // 显示在输入框上方的字段名
+  name: 'password' | 'newPassword';  // 区分当前密码和新密码，也决定浏览器自动填充的用途
+  busy: boolean;                     // 提交中锁定输入和显隐按钮
+  error?: string                     // 父表单传入的此字段错误，与输入框的无障碍说明关联
+}>()
 const password = defineModel<string>({ required: true })
 const revealed = ref(false)
 const capsLock = ref(false)
 const id = props.name === 'password' ? 'password' : 'new-password'
 watch(() => props.busy, busy => { if (busy) revealed.value = false })
 
+/** 从按键事件读取大写锁定状态，离开输入框时撤下提示。 */
 function checkCapsLock(event: KeyboardEvent) {
   capsLock.value = event.getModifierState('CapsLock')
 }

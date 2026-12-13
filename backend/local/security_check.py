@@ -40,6 +40,7 @@ def fingerprint(build):
     return digest.hexdigest()
 
 
+# 在临时源码副本执行普通回归或 HTTPS 专项。读取测试报告，缺少必测类或有失败、跳过时中断。
 def verify(build, env, transport=False):
     # 只允许 Maven 本地依赖。单独启动 HTTPS，避免真实握手用例被普通测试环境跳过。
     options = ["-Dtest=SecurityTransportDrill"] if transport else []
@@ -68,6 +69,7 @@ def verify(build, env, transport=False):
     return dict(tests=counts[0], failures=counts[1], errors=counts[2], skipped=counts[3], suites=classes)
 
 
+# 隔离源码、数据库和证书，依次验证数据层与真实传输层，最终只返回脱敏计数和源码指纹。
 def check(root):
     build, state, certs = root / "backend", root / "db", root / "https"
     build.mkdir()

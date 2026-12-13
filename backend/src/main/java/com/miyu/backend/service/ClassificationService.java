@@ -13,6 +13,9 @@ public interface ClassificationService {
     /** 获取指定合成样本，调用者须具备上传资格。 */
     LocalTextClassification.SampleFile classificationFixture(RequestContext call, LocalTextClassification.Fixture fixture);
 
-    /** 调用本机模型，等待期间不占用数据库事务。 */
+    /**
+     * 调用本机模型，等待期间不占用数据库事务。
+     * 仅允许分析 fixture 指定的内置样本。模型没有给出结果时返回 UNAVAILABLE，上传者仍可手动确认密级。
+     */
     ClassificationSuggestion suggestFromLocalModel(RequestContext call, LocalTextClassification.Fixture fixture);
 }

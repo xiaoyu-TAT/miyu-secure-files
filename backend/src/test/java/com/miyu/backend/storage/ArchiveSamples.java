@@ -18,6 +18,7 @@ final class ArchiveSamples {
     private static final String OPC = "http://schemas.openxmlformats.org/package/2006/";
     private static final String OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 
+    /** 根据主部件路径和文档类型拼出最小 Office 包，供格式检查辨认。 */
     static byte[] office(String part, String main, String vocabulary, String root) throws IOException {
         String types = """
                 <Types xmlns="%scontent-types">
@@ -31,6 +32,7 @@ final class ArchiveSamples {
                 </Relationships>
                 """.formatted(OPC, OFFICE, part);
         String document = "<%s xmlns=\"http://schemas.openxmlformats.org/%s/2006/main\"/>".formatted(root, vocabulary);
+    /** 将条目名与 UTF-8 文本写入内存 ZIP，供上传和存储测试复用。 */
         return archive(Map.of("[Content_Types].xml", types, "_rels/.rels", relationships, part, document));
     }
 

@@ -6,6 +6,7 @@ directory="${MIYU_HTTPS_DIRECTORY:-$PWD/backend/.local/https}"
 mkdir -p "$directory" "${MIYU_MULTIPART_DIRECTORY:-$PWD/backend/.local/parts}"
 
 # 本地 CA 只用于项目验收。生成证书文件本身不会修改系统或浏览器的全局信任设置。
+# 发现残缺证书时停止，避免一部分文件被新签发的密钥替换后无法互相验证。
 if [[ ! -f "$directory/server.pem" ]]; then
     if [[ -f "$directory/ca.pem" || -f "$directory/server.key" ]]; then
         printf 'HTTPS 证书初始化不完整，请检查原证书和密钥：%s\n' "$directory" >&2

@@ -17,12 +17,19 @@ public final class PdfPreview {
 
     private PdfPreview() {}
 
-    public record Page(byte[] png, int current, int total) {}
+    /** 单页渲染结果，文件预览和分享预览共用。 */
+    public record Page(
+            byte[] png, // 当前页重新渲染并编码后的 PNG 字节
+            int current, // 面向用户的当前页码，从 1 开始
+            int total // PDF 文档实际页数，用于界面翻页
+    ) {}
 
+    /** 调用方传入已获准读取的 PDF 原文和页码。页码越界返回 400，页面尺寸无效返回 415，读写失败抛出 UncheckedIOException。 */
     public static Page render(byte[] body, int page) {
         try (var document = Loader.loadPDF(body)) {
             int total = document.getNumberOfPages();
             if (page < 1 || page > total) throw new FileWorkflowException(400, "INVALID_INPUT");
+            // 页面请求从 1 开始，PDFBox 使用从 0 开始的下标。按裁切框估算用户实际看到的页面尺寸。
             var bounds = document.getPage(page - 1).getCropBox();
             float longest = Math.max(bounds.getWidth(), bounds.getHeight());
             if (!Float.isFinite(longest) || longest <= 0 || bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {

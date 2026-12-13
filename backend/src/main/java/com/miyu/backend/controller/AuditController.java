@@ -25,6 +25,10 @@ public class AuditController {
         this.audits = audits;
     }
 
+    /**
+     * 检索当前账号获准读取的审计事件。q 匹配业务编号、名称或动作，actor 另行限定操作人。
+     * 时间范围包含 from、不含 to，按事件时间倒序返回一页。缺少 VIEW_AUDIT 权限时返回 403。
+     */
     @GetMapping("/audit-events")
     Page<AuditView> audit(@RequestParam(defaultValue = "") String q,
             @RequestParam(required = false) String category, @RequestParam(required = false) String action,

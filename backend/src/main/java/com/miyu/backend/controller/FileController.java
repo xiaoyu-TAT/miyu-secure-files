@@ -51,6 +51,7 @@ public class FileController {
         this.localClassification = localClassification;
     }
 
+    /** 将服务端大小限制、文件类型、授权期限和分级开关提供给表单。提交时服务仍会重新检查。 */
     @GetMapping("/file-capabilities")
     Capabilities capabilities() {
         return new Capabilities(policy.maxFileBytes(), policy.quotaBytes(), UploadPolicy.EXTENSIONS,
@@ -58,6 +59,7 @@ public class FileController {
                 classificationDemoAvailable && localClassification.enabled());
     }
 
+    /** 按关键字和用途查找候选账号。上传时指定可申请人，分享时选择受邀人，未知用途返回 400。 */
     @GetMapping("/directory/users")
     List<User> people(@RequestParam(defaultValue = "") String q,
                                       @RequestParam(defaultValue = "SHARE_RECIPIENT") String purpose, HttpServletRequest request) {
@@ -75,6 +77,7 @@ public class FileController {
             @RequestParam(required = false) UUID parentId, @RequestParam(required = false) UUID requestApplicantId,
             @RequestParam(required = false) UUID classificationRequestId,
             HttpServletRequest request) throws IOException {
+        // 当前上传只支持个人根目录，不能将指定父目录的请求静默改存到根目录。
         if (parentId != null) throw new FileWorkflowException(404, "NOT_FOUND");
         RequestContext call = LocalWebConfiguration.call(request);
         var saved = files.upload(call, file.getOriginalFilename(), file.getBytes(), securityLevel,
@@ -82,6 +85,7 @@ public class FileController {
         return ResponseEntity.status(201).body(files.file(call, saved.id()));
     }
 
+    /** 按范围、名称或所有者、目录、部门、类型及密级筛选可见文件，默认按更新时间倒序返回第一页。 */
     @GetMapping("/files")
     Page<FileView> files(@RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "ALL") String scope, @RequestParam(required = false) UUID parentId,
@@ -92,6 +96,7 @@ public class FileController {
         return files.files(LocalWebConfiguration.call(request), q, scope, parentId, departmentId, kind, mediaType, securityLevel, sort, page, size);
     }
 
+    /** 先核验查看资格并记一次审计，再获取带展示权限的详情。获得详情后下载仍需独立校验。 */
     @GetMapping("/files/{fileId}")
     FileView file(@PathVariable UUID fileId, HttpServletRequest request) {
         RequestContext call = LocalWebConfiguration.call(request);
@@ -99,6 +104,7 @@ public class FileController {
         return files.file(call, fileId);
     }
 
+    /** 按文件编号请求在线预览，页码从 1 开始。服务层核验查看权，格式不支持时返回 415。 */
     @GetMapping("/files/{fileId}/preview")
     ResponseEntity<byte[]> preview(@PathVariable UUID fileId, @RequestParam(defaultValue = "1") int page,
                                    HttpServletRequest request) {
@@ -106,6 +112,7 @@ public class FileController {
         return content(files.readContent(LocalWebConfiguration.call(request), fileId, false, page), false);
     }
 
+    /** 要求服务层按下载动作读取原件，成功后作为附件交付。已有预览权限不代表可以下载。 */
     @GetMapping("/files/{fileId}/download")
     ResponseEntity<byte[]> download(@PathVariable UUID fileId, HttpServletRequest request) {
         return content(files.readContent(LocalWebConfiguration.call(request), fileId, true), true);

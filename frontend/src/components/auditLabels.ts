@@ -32,6 +32,7 @@ export const actionLabels: Readonly<Record<string, string>> = {
   HUTB_MEMBER_STATUS: '更新知识库成员权限',
 }
 
+/** 权限拒绝和处理故障分别计数。这里的键同时用于校验审计页面的筛选参数。 */
 export const outcomeLabels: Readonly<Record<string, string>> = {
   SUCCESS: '成功',
   DENIED: '已拒绝',
@@ -47,10 +48,13 @@ const policyLabels: Readonly<Record<string, string>> = {
   AUDIT_EVENTS: '事件检索', AUDIT_DENIED: '拒绝事件', TEAM_KNOWLEDGE: '团队知识库',
   CAMPUS_KNOWLEDGE: '湖南工商大学知识库', ROLE_SETTINGS: '角色与权限',
 }
+
+/** 依照事件记录的顺序翻译配置项。未知项保留原码，空列表显示“无”。 */
 export function policyText(codes: readonly string[]) {
   return codes.map(code => policyLabels[code] ?? code).join('、') || '无'
 }
 
+/** 判定原因补充说明动作的结果，例如请求成功但没有足够的答复依据。 */
 export const reasonLabels: Readonly<Record<string, string>> = {
   INVALID_CREDENTIALS: '账号或密码有误',
   QUOTA_EXCEEDED: '超出账号存储配额',

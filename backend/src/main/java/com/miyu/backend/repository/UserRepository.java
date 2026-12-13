@@ -21,14 +21,17 @@ public class UserRepository {
         this.db = db;
     }
 
+    /** 按账号锁定文件所有者，直到上传事务结束，防止并发上传按相同剩余额度重复分配。 */
     public void lockOwner(UUID owner) {
         db.sql("SELECT id FROM accounts WHERE id = ? FOR UPDATE").param(owner.toString()).query(String.class).single();
     }
 
+    /** 读取当前账号从各角色获得的功能权限并集。文件级授权由文件策略单独查询。 */
     public List<String> permissions(UUID account) {
         return RolePermissions.permissions(db, account);
     }
 
+    /** 按会话账号取得部门和当前权限。账号不存在、未启用或须先改密时返回 401。 */
     public Account actor(UUID account) {
         UUID department = db.sql("SELECT department_id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password")
                 .param(account.toString()).query(String.class).optional().map(UUID::fromString)
@@ -36,15 +39,21 @@ public class UserRepository {
         return new Account(account, department, RolePermissions.permissions(db, account));
     }
 
+    /** 检查被授权账号能否使用文件功能。审批时还需按申请动作复核文件范围。 */
     public boolean canReceiveGrant(UUID account) {
         return RolePermissions.has(db, account, "MANAGE_FILES");
     }
 
+    /** 检查账号已启用且无强制改密要求，供审批下载等动作时复核。 */
     public boolean active(UUID account) {
         return db.sql("SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password)")
                 .param(account.toString()).query(Boolean.class).single();
     }
 
+    /**
+     * 按姓名或邮箱查找最多 20 个启用的文件用户，排除操作者本人，仅返回编号和姓名。
+     * 选择申请人时额外要求具备申请功能，选择分享收件人时不作此要求。
+     */
     public List<User> people(UUID actor, String search, boolean applicants) {
         return db.sql("""
                 SELECT a.id, a.display_name FROM accounts a WHERE a.status = 'ACTIVE' AND a.id <> ?

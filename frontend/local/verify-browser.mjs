@@ -27,6 +27,7 @@ if (manual) {
   const [code] = await once(browser, 'exit')
   process.exit(code ?? 1)
 }
+// 受控边界用例自行提供接口响应，在读取日常演示账号之前单独运行并退出。
 if (process.argv.includes('--boundaries')) {
   const browser = await firefox.launchPersistentContext(profile, { headless: true })
   try { await verifyWorkspaceBoundaries(browser, origin) } finally { await browser.close() }
@@ -47,6 +48,7 @@ const campus = process.env.MIYU_CAMPUS_ACCOUNTS === undefined ? new URL(origin).
 const shortAccounts = { OWNER: 'jw', APPLICANT: 'js', ADMIN: 'sp', AUDITOR: 'sj', SUPERADMIN: 'gl' }
 const applicantName = campus ? '商科任课教师' : '协作成员'
 
+/** 按合成角色填入账号和密码，停在验证码输入框等待人工完成登录。退出按钮出现才开始业务断言。 */
 async function login(role) {
   await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
   await page.getByLabel(/^(账号或邮箱|企业邮箱)$/).fill(campus ? shortAccounts[role] : `${role.toLowerCase()}@miyu.example`)
@@ -56,15 +58,18 @@ async function login(role) {
   await page.getByRole('button', { name: '退出登录' }).waitFor({ timeout: 0 })
 }
 
+/** 等到登录页重新出现再换角色，避免上一位用户的异步页面影响下一组检查。 */
 async function logout() {
   await page.getByRole('button', { name: '退出登录' }).click()
   await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
 }
 
+/** 仅在配置了验收目录时保存页面。调用点应避开凭据表单、原始邀请链接和临时凭证。 */
 async function capture(name) {
   if (evidenceDirectory) await page.screenshot({ path: resolve(evidenceDirectory, `${name}.png`), fullPage: true })
 }
 
+/** 先进入收件页，再把邀请片段交给前端路由，重载后检查登录前后是否保留同一目的地。 */
 async function openShareLink(fragment) {
   // 让 SPA 在登录前保留链接片段。导航请求与测试状态输出不发送令牌。
   await page.goto(`${origin}/s`)
@@ -79,12 +84,14 @@ async function navigateToUpload(samples = false) {
   if (samples) await page.locator('summary').filter({ hasText: '合成样例与分级建议' }).click()
 }
 
+/** 看到待审回执的同时，确认同一动作的重复提交入口已隐藏。 */
 async function verifyPending() {
   const progress = page.getByRole('region', { name: '申请进度' })
   await progress.getByRole('status').filter({ hasText: '待审批' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '提交申请' }).count(), 0)
 }
 
+/** 如传入密级则手动选择，否则沿用当前建议。两种路径都需显式确认。 */
 async function confirmUpload(level) {
   if (level) await page.getByLabel(/^文件密级/).selectOption(level)
   await page.getByRole('checkbox', { name: '我已确认最终密级' }).check()
@@ -99,6 +106,7 @@ try {
   await login('OWNER')
   await navigateToUpload()
   await page.getByText('DOCX、XLSX、PPTX、ZIP仅在获准后作为附件下载。', { exact: true }).waitFor()
+  // 先以两页 PDF 检查页码和翻页，再用仅允许附件下载的文件验证授权完整流程。
   const pdfName = `browser-${randomUUID().slice(0, 8)}.pdf`
   const pdf = execFileSync('python3', ['-c',
     'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["two_page_pdf"]())'], { cwd: root })
@@ -163,6 +171,7 @@ try {
 
   await login('APPLICANT')
   await page.goto(fileUrl)
+  // 查看和下载分别审批。此时已具备查看权限，但该格式无法在线预览，下载仍需要额外授权。
   await page.getByText('此格式不支持在线预览，获准后可下载原件。', { exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '查看正文' }).count(), 0)
   assert.equal(await page.getByRole('button', { name: '下载文件' }).count(), 0)
@@ -181,6 +190,7 @@ try {
 
   await login('APPLICANT')
   await page.goto(fileUrl)
+  // 在点击前监听下载。既要收到浏览器事件，也要逐字节比对附件，避免把错误响应当成原件。
   const downloadEvent = page.waitForEvent('download')
   await page.getByRole('button', { name: '下载文件' }).click()
   const download = await downloadEvent
@@ -202,6 +212,7 @@ try {
   await page.getByRole('heading', { name: '申请文件权限' }).waitFor()
   await page.getByRole('link', { name: '文件工作台' }).click()
   await page.getByRole('button', { name: '我的申请', exact: true }).click()
+  // 申请的历史决定仍为批准。撤销改变的是授权状态，两种信息应当能在同一回执中核对。
   const withdrawn = page.getByRole('listitem').filter({hasText: syntheticName}).filter({hasText: '此项授权已撤销'})
   await withdrawn.getByRole('button', { name: '查看进度' }).click()
   const history = page.getByRole('region', { name: '申请进度' })
@@ -261,6 +272,7 @@ try {
 
   await login('OWNER')
   await page.goto(pdfUrl)
+  // 同一邀请分别用未受邀、受邀、已被撤销邀请的身份打开，验证收件范围和仅预览限制。
   const create = page.getByRole('region', { name: '创建指定收件人分享' })
   await create.getByRole('checkbox', { name: applicantName }).check()
   await create.getByLabel('最多领取次数').fill('2')
@@ -316,6 +328,7 @@ try {
   await context.close()
 }
 
+/** 先读取当前账号可用的知识库。团队资料核对原件引用，报销示例另行覆盖审批、撤权与审计追踪。 */
 async function verifyKnowledgeIfEnabled() {
   const membership = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/knowledge-bases')
   await login('OWNER')
@@ -350,6 +363,7 @@ async function verifyKnowledgeIfEnabled() {
   const sources = page.getByRole('list', { name: '来源引用' })
   const ref = sources.getByRole('link', { name: title, exact: true })
 
+  /** 向当前知识库提交指定问题，默认复用相同问题以比较不同账号的授权结果。 */
   async function ask(text = question) {
     await page.getByLabel('问题', { exact: true }).fill(text)
     await page.getByRole('button', { name: '提问', exact: true }).click()
@@ -439,6 +453,7 @@ async function verifyKnowledgeIfEnabled() {
   console.log('受信 Firefox 已验证团队知识库同题按权限呈现、换账号清屏、撤权后无引用、旧引用拒绝及审计。')
 }
 
+/** 使用内置样例核对本机分级、转为普通文件后的手动确认以及建议到期后的状态。 */
 async function verifyLocalModel() {
   const classifierPath = '**/api/v1/file-classification-suggestions'
   const fileInput = page.getByLabel('选择文件', { exact: true })
@@ -448,6 +463,7 @@ async function verifyLocalModel() {
   const upload = page.getByRole('button', { name: '上传', exact: true })
   const fixture = page.getByLabel(/^合成 TXT 样例/)
   const ready = page.getByText(/^已载入 .*\.txt$/)
+  /** 等待指定样例载入，返回页面显示的文件名，以便核对随后打开的上传详情。 */
   async function load(id) {
     await fixture.selectOption(id)
     await page.getByRole('button', { name: '载入合成 TXT' }).click()
@@ -499,6 +515,7 @@ async function verifyLocalModel() {
   assert.equal(await level.inputValue(), '')
 }
 
+/** 按固定样例检查采用建议、改选文件和服务不可用时的手动处理路径。 */
 async function verifyMockClassification() {
   const pick = async (suffix) => {
     const name = `browser-classification-${randomUUID().slice(0, 8)}-${suffix}.txt`

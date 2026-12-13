@@ -58,7 +58,9 @@ public class ClassificationServiceImpl implements ClassificationService {
     public ClassificationSuggestion suggestFromLocalModel(RequestContext call, LocalTextClassification.Fixture fixture) {
         access.requireUploadActor(call, "CLASSIFICATION_SUGGESTION");
         var level = localClassification.infer(fixture);
+        // 本机推理结束后才开始计算可关联上传的期限，避免模型等待时间消耗用户的确认时间。
         var expiresAt = time.now().plusSeconds(LocalTextClassification.REFERENCE_SECONDS);
+        // 未得到密级时仍保留请求编号和不可用状态，便于追溯用户后续手工确认的密级。
         String status = level.isPresent() ? "AVAILABLE" : "UNAVAILABLE";
         access.audit(call, "CLASSIFICATION_SUGGESTION", level.isPresent() ? "SUCCESS" : "FAILURE",
                 null, null, null, null, level.isPresent() ? "CLASSIFICATION_LOCAL_READY" : "CLASSIFICATION_LOCAL_UNAVAILABLE",

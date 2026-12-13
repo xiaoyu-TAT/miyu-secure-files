@@ -16,6 +16,7 @@ fi
 
 umask 077
 mkdir -p "$local_dir/files"
+# 数据库卷和本机凭据必须配套。创建新环境时一次生成三套口令，重启复用原文件。
 if [[ ! -f "$credentials" ]]; then
     # 已有答辩卷缺少配套凭据时保留现场，避免把旧卷当作空实例。
     if [[ "$project" == miyu-defense ]] &&

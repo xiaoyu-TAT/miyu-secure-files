@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ApiEventFilterTests {
     @TempDir Path root;
 
+    /** 跨 UTC 零点写入两条合成请求，检查归档日期和允许记录的列。 */
     @Test
     void switchesDayAtMidnightAndLimitsColumns() throws Exception {
         Path directory = root.resolve("daily");
@@ -40,6 +41,7 @@ class ApiEventFilterTests {
                 "2026-12-13T00:00:01Z\t" + id + "\tOTHER\tOTHER\t401");
     }
 
+    /** 阻止向共享目录或链接所指的其他文件追加请求记录。 */
     @Test
     void rejectsPublicDirectoryAndLinkedArchive() throws Exception {
         Path directory = Files.createDirectory(root.resolve("invalid"));
@@ -53,6 +55,7 @@ class ApiEventFilterTests {
         assertThat(Files.readString(original)).isEqualTo("protected");
     }
 
+    /** 静态资源不生成 API 记录，业务请求的原始异常仍应交给容器。 */
     @Test
     void staticRequestsAreSkippedAndServiceErrorsArePreserved() throws Exception {
         Path directory = root.resolve("daily");
@@ -70,6 +73,7 @@ class ApiEventFilterTests {
         }
     }
 
+    /** 归档失败时保留已经完成的 HTTP 结果，避免客户端误判需要重试。 */
     @Test
     void writeFailurePreservesCommittedStatus() throws Exception {
         Path directory = root.resolve("unavailable");

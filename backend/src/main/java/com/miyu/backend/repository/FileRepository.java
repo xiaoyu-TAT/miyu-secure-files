@@ -36,6 +36,7 @@ public class FileRepository {
         this.db = db;
     }
 
+    // 同一账号可分批获批查看和下载。按文件汇总各有效授权的动作，避免一份文件出现在列表多行。
     private static final String FILE_FROM = """
             FROM file_entries f JOIN accounts o ON o.id = f.owner_id JOIN departments d ON d.id = f.department_id
             LEFT JOIN file_versions v ON v.id = f.current_version_id
@@ -47,6 +48,7 @@ public class FileRepository {
                 FROM file_acl WHERE subject_id = :actor AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
                 GROUP BY file_id) access ON access.file_id = f.id
             """;
+    // 指定申请人编号只回传给所有者，其他读者不需要知道谁还能发起首次申请。
     private static final String FILE_COLUMNS = """
             SELECT f.id, f.parent_id, f.name, f.kind, v.size_bytes, v.media_type, f.department_id, d.name AS department,
                 f.owner_id, o.display_name AS owner_name, f.security_level, v.cipher_nonce IS NOT NULL AS encrypted,
@@ -55,6 +57,7 @@ public class FileRepository {
                 f.owner_id = :actor AS owned, access.may_view, access.may_download, access.may_manage, access.may_share
             """;
 
+    /** 按所有者累计所有未彻底清除文件的各版本明文字节数，没有历史记录时返回零。 */
     public long usedBytes(UUID owner) {
         return db.sql("""
                 SELECT COALESCE(SUM(v.size_bytes), 0) FROM file_versions v JOIN file_entries f ON f.id = v.file_id
@@ -62,6 +65,7 @@ public class FileRepository {
                 """).param(owner.toString()).query(Long.class).single();
     }
 
+    /** 检查该所有者的根目录是否已存在有效同名条目，其他账号的同名文件不影响上传。 */
     public boolean exists(UUID owner, String name) {
         return db.sql("""
                 SELECT EXISTS(SELECT 1 FROM file_entries WHERE owner_id = ? AND parent_id IS NULL
@@ -87,10 +91,12 @@ public class FileRepository {
                 .params(version.toString(), file.toString()).update();
     }
 
+    /** 用文件编号和版本编号查询正文存储信息，供已在外层锁定文件的预览或下载流程使用。 */
     public ContentVersion contentVersion(UUID file, UUID version) {
         return contentVersion(file, version, false);
     }
 
+    /** 同时匹配文件和版本，读取存储位置、解密和完整性校验所需信息。lock 为真时加共享锁，供知识库复核。 */
     public ContentVersion contentVersion(UUID file, UUID version, boolean lock) {
         return db.sql("""
                 SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status
@@ -101,6 +107,7 @@ public class FileRepository {
                                 row.getString("integrity_status"))).single();
     }
 
+    /** 只锁定仍为有效状态的普通文件。未命中时返回空结果，具体错误和拒绝审计由调用方处理。 */
     public Optional<FileRow> findLockedFile(UUID file) {
         return db.sql("""
                 SELECT id, current_version_id, name, owner_id, security_level, request_applicant_id FROM file_entries
@@ -110,6 +117,7 @@ public class FileRepository {
                         row.getString("security_level")), id(row, "request_applicant_id"))).optional();
     }
 
+    /** 仅向所有者或有有效查看权的账号返回文件详情。不可见和不存在均返回 404。 */
     public FileView file(UUID actor, UUID file) {
         return db.sql(FILE_COLUMNS + FILE_FROM + " WHERE f.id = :file AND f.state = 'ACTIVE' "
                         + "AND (f.owner_id = :actor OR access.may_view = 1)")
@@ -117,6 +125,10 @@ public class FileRepository {
                 .optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
 
+    /**
+     * 查询所有者本人或已获查看权的文件，按范围和属性继续筛选。关键词匹配文件名或所有者姓名。
+     * 排序和范围只允许内置值，未知值返回 400。分页时追加文件编号，保证排序值相同的记录顺序稳定。
+     */
     public Page<FileView> files(UUID actor, String search, String scope, UUID parent, UUID department, String kind,
                          String mediaType, String securityLevel, String sort, int page, int size) {
         String sortSql = switch (sort) {
@@ -125,6 +137,7 @@ public class FileRepository {
             case "SIZE_DESC" -> "v.size_bytes DESC";
             default -> throw new FileWorkflowException(400, "INVALID_INPUT");
         };
+        // SHARED 取他人所有且本人能查看的文件。收藏和最近访问尚无独立记录，返回空页以免误展示全部文件。
         String scopeSql = switch (scope) {
             case "ALL" -> "";
             case "MINE" -> " AND f.owner_id = :actor";
@@ -151,6 +164,10 @@ public class FileRepository {
         return paged(db, FILE_COLUMNS, FILE_FROM + where, sortSql + ", f.id", args, page, size, FileRepository::fileRow);
     }
 
+    /**
+     * 把所有者身份和授权聚合结果转换为页面动作。非所有者还须有查看权，才会显示下载或分享。
+     * 预览支持取决于媒体类型，实际读取时仍由文件服务复查授权。
+     */
     private static FileView fileRow(ResultSet r, int index) throws SQLException {
         var permissions = new ArrayList<String>();
         if (r.getBoolean("owned")) permissions.addAll(List.of("VIEW", "DOWNLOAD", "EDIT", "SHARE", "DELETE", "MANAGE_ACL"));

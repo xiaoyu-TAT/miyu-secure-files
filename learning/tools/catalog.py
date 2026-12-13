@@ -14,11 +14,13 @@ reference = book/'15-项目速查手册'
 reference.mkdir(exist_ok=True)
 
 
+# 将生成的速查内容写入约定文件，便于教材和离线站点共用同一份数据。
 def put(file, text):
     file.parent.mkdir(exist_ok=True)
     file.write_text(text.strip()+'\n',encoding='utf8')
 
 
+# 将项目文件转换成相对教材的源码链接，需要精读时再附上具体行号。
 def link(file, line=None):
     return '../../'+file.relative_to(root).as_posix()+(f'#L{line}' if line else '')
 
@@ -85,22 +87,22 @@ def schema():
 def request_sites():
     """手工选取代表性调用行。动态路径按构造函数定位，一个操作可能同时有多个页面调用。"""
     sites = {
-        'api/workflow.ts': {'createLoginCaptcha':161,'login':167,'refreshSession':176,'logout':185,
-            'changePassword':190,'deleteAcl':195,'previewFile':199,'downloadFile':205,'createShare':209,
-            'inspectShareLink':213,'redeemShareLink':217,'previewSharedFile':221,'downloadSharedFile':221,
-            'revokeShare':230,'revokeShareInvitation':230,'askKnowledgeQuestion':134,'searchCampusWebPages':140,
-            'summarizeCampusWebPages':144,'suggestFileClassification':150,'loadLocalClassificationFixture':154},
-        'LiveWorkspace': {'getProfile':103,'listKnowledgeBases':109},
-        'EmployeeFiles': {'listFiles':92,'listAccessRequests':103,'getAccessRequest':118},
-        'UploadFilePanel': {'getFileCapabilities':43,'uploadFile':190,'listDirectoryUsers':49},
-        'FileDetails': {'getFile':133,'listAcl':143,'requestAccess':196},
-        'ReviewRequests': {'decideAccessRequest':121},
-        'ShareManager': {'listShares':65,'getShare':101},
-        'RoleSettings': {'listWorkspaceRolePolicies':87,'saveWorkspaceRolePolicy':127},
-        'KnowledgeDirectory': {'listReadableKnowledgeTopics':34},
-        'HutbKnowledgeSource': {'getHutbKnowledgeSource':20},
-        'HutbKnowledgeManagement': {'listHutbManagement':34,'syncHutbCorpus':49,'publishHutbSourceVersion':58,'changeHutbReadMembership':65},
-        'AuditLog': {'listAuditEvents':68},'AuditOverview': {'getAuditSummary':68}
+        'api/workflow.ts': {'createLoginCaptcha':343,'login':350,'refreshSession':360,'logout':370,
+            'changePassword':376,'deleteAcl':382,'previewFile':387,'downloadFile':394,'createShare':399,
+            'inspectShareLink':404,'redeemShareLink':409,'previewSharedFile':414,'downloadSharedFile':414,
+            'revokeShare':424,'revokeShareInvitation':424,'askKnowledgeQuestion':307,'searchCampusWebPages':313,
+            'summarizeCampusWebPages':318,'suggestFileClassification':324,'loadLocalClassificationFixture':332},
+        'LiveWorkspace': {'getProfile':111,'listKnowledgeBases':118},
+        'EmployeeFiles': {'listFiles':98,'listAccessRequests':110,'getAccessRequest':126},
+        'UploadFilePanel': {'getFileCapabilities':52,'uploadFile':212,'listDirectoryUsers':59},
+        'FileDetails': {'getFile':149,'listAcl':159,'requestAccess':214},
+        'ReviewRequests': {'decideAccessRequest':131},
+        'ShareManager': {'listShares':71,'getShare':109},
+        'RoleSettings': {'listWorkspaceRolePolicies':118,'saveWorkspaceRolePolicy':166},
+        'KnowledgeDirectory': {'listReadableKnowledgeTopics':47},
+        'HutbKnowledgeSource': {'getHutbKnowledgeSource':41},
+        'HutbKnowledgeManagement': {'listHutbManagement':58,'syncHutbCorpus':74,'publishHutbSourceVersion':84,'changeHutbReadMembership':92},
+        'AuditLog': {'listAuditEvents':89},'AuditOverview': {'getAuditSummary':91}
     }
     calls = {}
     for name,ops in sites.items():

@@ -8,10 +8,13 @@ import type { Workspace } from '../workspaces'
  * 本机 HTTP 的角色预览，横条本身就是切换明细的按钮。范围由当前岗位的合成记录决定，
  * 切换岗位时重置选择；没有对应岗位的地址只提供返回入口，不显示业务数据。
  */
-const props = defineProps<{ workspace?: Workspace }>()
+const props = defineProps<{
+  workspace?: Workspace  // 路由匹配的岗位样例。无对应配置时显示返回入口
+}>()
 const index = ref(0)
 watch(() => props.workspace, () => { index.value = 0 })
 const selected = computed(() => props.workspace?.groups[index.value])
+// 以记录最多的一组作为满宽基准。没有记录时仍以 1 为最小分母，防止计算出无效宽度。
 const peak = computed(() => Math.max(1, ...(props.workspace?.groups.map(group => group.records.length) ?? [])))
 
 /** 窄屏中明细位于横条下方。点击后露出第一条记录，不移动键盘焦点。 */

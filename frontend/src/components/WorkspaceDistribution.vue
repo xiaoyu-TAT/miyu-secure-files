@@ -10,8 +10,14 @@ import WorkspaceGlyph from './WorkspaceGlyph.vue'
  * 服务端先鉴权再分页。每类只请求最小页，取 total 后不保留行内容。
  * 统计独立于下方搜索和页码，任意一项失败都不能用缺失分母计算占比。
  */
-const props = defineProps<{ mode: 'files' | 'requests'; selected: string }>()
-const emit = defineEmits<{ select: [key: string]; sessionExpired: [] }>()
+const props = defineProps<{
+  mode: 'files' | 'requests';  // 文件按密级分组，本人申请按审批进度分组
+  selected: string             // 当前列表正在使用的分类代码
+}>()
+const emit = defineEmits<{
+  select: [key: string];  // 点击某一类别后将筛选代码交给列表页
+  sessionExpired: []      // 登录失效时请上层退出当前工作台
+}>()
 const { data, busy, error, read } = useWorkspaceRead<number[]>(() => emit('sessionExpired'))
 const levels = Object.keys(securityLevelNames) as SecurityLevel[]
 const colors = ['blue', 'accent', 'amber', 'danger']
@@ -22,6 +28,7 @@ const heading = computed(() => props.mode === 'files' ? '可访问文件的密�
 const number = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumSignificantDigits: 3 })
 const total = computed(() => data.value?.reduce((sum, value) => sum + value, 0) ?? 0)
+// 依次累加前面分组的占比，得到各段起点。总数为零时所有扇段都保持零宽。
 const groups = computed(() => {
   let offset = 0
   return options.value.map((group, index) => {
@@ -32,6 +39,8 @@ const groups = computed(() => {
     return { ...group, count, portion, start }
   })
 })
+
+/** 按选项顺序并行取各组总数。校验非负整数后统一交给图表，避免部分失败时偏大显示其他分类。 */
 function load() {
   const base = props.mode === 'files' ? '/files?scope=ALL&securityLevel=' : '/access-requests?scope=MINE&status='
   return read(signal => Promise.all(options.value.map(async option => {

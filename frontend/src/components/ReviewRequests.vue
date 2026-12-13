@@ -15,7 +15,9 @@ import { displayRatio, displayTime, grantStateText, permissionText, requestState
 type Status = 'PENDING' | 'APPROVED' | 'REJECTED'
 const labels = { PENDING: '待审申请', APPROVED: '已批准', REJECTED: '已驳回' }
 const emit = defineEmits<{ sessionExpired: [] }>()
-const props = defineProps<{ accountId: string }>()
+const props = defineProps<{
+  accountId: string  // 当前审批人的账号编号，用于在页面阻止自审，服务端仍会复核
+}>()
 const route = useRoute()
 const filter = computed(() => {
   const status = route.query.status
@@ -31,15 +33,20 @@ const message = ref('')
 const busy = ref(false)
 const days = ref<number>()
 const receipt = ref<AccessRequest>()
+// 区分本次成功提交与他人已先处理的结果，后者只能展示回读到的结论。
 const previouslyDecided = ref(false)
 const expire = () => emit('sessionExpired')
 const { data: queue, busy: loading, error: loadError, read: readQueue } = useWorkspaceRead<Page<AccessRequest>>(expire)
 const { data: history, error: chartError, read: readHistory, clear: clearHistory } =
-  useWorkspaceRead<{ approved: number; rejected: number }>(expire)
+  useWorkspaceRead<{
+    approved: number;  // 已批准申请总数，包含授权已到期的历史申请
+    rejected: number   // 已驳回申请总数
+  }>(expire)
 
 let active = true
 onBeforeUnmount(() => { active = false })
 
+/** 按状态、页码和页大小查询审批范围内的记录，与个人申请使用不同的可见范围。 */
 function requestPage(state: Status, at: number, limit: number, signal: AbortSignal) {
   return api<Page<AccessRequest>>(`/access-requests?scope=REVIEW&status=${state}&page=${at}&size=${limit}`, { signal })
 }
@@ -78,6 +85,7 @@ async function load(at = page.value) {
   if (!result.items.some(item => item.id === rejecting.value)) startReject('')
 }
 
+/** 概览需要同时刷新历史分布，单一状态的明细只取当前列表，切换时取消旧统计。 */
 function refresh(at = page.value) {
   if (!filter.value) void loadDistribution()
   else clearHistory()
@@ -100,6 +108,7 @@ onMounted(() => {
   }).catch(error => { if (active && error instanceof ApiError && error.status === 401) expire() })
 })
 
+/** 将驳回理由绑定到目标申请，切换到另一张或取消时清空上次输入。 */
 function startReject(id: string) {
   rejecting.value = id
   reason.value = ''
@@ -108,6 +117,7 @@ function startReject(id: string) {
 
 /** 仅在返回 REQUEST_DECIDED 时回读同一笔决定。保留已提交的回执，即使刷新队列失败也可核对。 */
 async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
+  // 只对仍在待审队列且由他人提交的申请执行决定。驳回理由必须属于当前正在操作的申请。
   if (busy.value || loading.value || !pending.value || item.status !== 'PENDING' || item.applicant.id === props.accountId) return
   if (decision === 'REJECT' && (rejecting.value !== item.id || !reason.value.trim())) return
   busy.value = true

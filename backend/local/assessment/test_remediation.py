@@ -11,7 +11,9 @@ import unittest
 import remediation as tool
 
 
+# 用临时证据目录构造有效与无效台账，确保不能只凭自行填写的数量得出通过结论。
 class RemediationTests(unittest.TestCase):
+    # 每个用例单独准备文件，避免上一个场景的摘要和复测结果影响下一个场景。
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -83,6 +85,7 @@ class RemediationTests(unittest.TestCase):
         self.assertEqual(rates["medium"]["confirmed"], 1)
         self.assertEqual(rates["medium"]["closed"], 0)
 
+    # 用阈值附近的分数验证判断依据是实际比例，显示时的四舍五入不能改变结论。
     def test_thresholds_do_not_round_up(self):
         self.assertTrue(tool.rate(95, 20, 19)["meetsTarget"])
         for target, total, closed, shown in [(95, 100_000, 94_999, "94.99"), (100, 10**30, 10**30 - 1, "99.99")]:
@@ -116,6 +119,7 @@ class RemediationTests(unittest.TestCase):
                 self.measure()
                 self.rates()
 
+    # 同一发现不能重复计入，缺失对应测评的问题也不能作为已关闭项。
     def test_no_double_count_or_orphaned_closure(self):
         self.measure()
         self.close()
@@ -139,6 +143,7 @@ class RemediationTests(unittest.TestCase):
         with self.assertRaises(tool.InvalidRecord):
             self.rates()
 
+    # 只有独立、通过且能对应原问题的复测才可计入关闭数。
     def test_retest_must_be_independent_passed_and_linked(self):
         self.measure()
         for changes in [dict(result="failed"), dict(result="pending"), dict(reviewer="TEST-D"),
@@ -190,6 +195,7 @@ class RemediationTests(unittest.TestCase):
         self.assertNotIn(b"TEST-PRIVATE", run.stderr)
         self.assertNotIn(str(ledger).encode(), run.stderr)
 
+    # 核对可留档的汇总不含评审过程中的详细信息。
     def test_valid_summary_does_not_contain_review_details(self):
         self.measure()
         self.close()

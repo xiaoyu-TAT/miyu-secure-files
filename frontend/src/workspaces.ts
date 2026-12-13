@@ -3,22 +3,28 @@
  * 不模拟登录或写操作。HTTPS 工作台由 LiveWorkspace 读取实际会话和授权。
  */
 type WorkspaceName = 'employee' | 'collaborator' | 'admin' | 'auditor' | 'role-settings'
-interface Example { title: string; detail: string }
-interface Group {
-  name: string
-  tone?: 'pending' | 'negative'
-  records: readonly Example[]
+interface Example {
+  title: string;  // 明细行标题，如文件名或操作名
+  detail: string  // 合成记录的用途、处理结果或状态说明
 }
+
+interface Group {
+  name: string                   // 横条图上的分组名称
+  tone?: 'pending' | 'negative'  // 待处理或问题状态的颜色提示
+  records: readonly Example[]    // 本组明细，同时用于计算横条长度
+}
+
+/** 一项岗位配置连接预览菜单、路由和详情。 */
 export interface Workspace {
-  name: WorkspaceName
-  path: string
-  title: string
-  role: string
-  icon: string
-  summary: string
-  chart: string
-  unit: string
-  groups: readonly Group[]
+  name: WorkspaceName       // 角色预览路由名
+  path: string              // 浏览器访问路径
+  title: string             // 页面主标题
+  role: string              // 预览岗位显示名
+  icon: string              // WorkspaceGlyph 的图标索引
+  summary: string           // 对这个岗位使用场景的说明
+  chart: string             // 分布图标题
+  unit: string              // 明细量词，如份、笔或项
+  groups: readonly Group[]  // 各组记录，图表和列表共用同一份数据
 }
 
 // 申请人和审批员分别从用途、审批记录与授权状态观察同一批文件。
@@ -34,6 +40,8 @@ const approved = [
 const rejected = [
   { title: '门店交接底稿.docx', detail: '驳回理由为用途不明确，请补充课程名称和使用范围。' },
 ]
+
+/** 为审批队列的每条样例补上申请人岗位，保留教师本人视图原有的描述。 */
 function teacherRecords(records: Example[]) {
   return records.map(record => ({ ...record, detail: '商科任课教师 · ' + record.detail }))
 }

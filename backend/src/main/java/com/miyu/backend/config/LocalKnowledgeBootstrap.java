@@ -30,6 +30,7 @@ class LocalKnowledgeBootstrap implements ApplicationRunner {
         this.files = files;
     }
 
+    /** 演示账号就绪后建立旧版报销资料范围。建范围、加成员和登记版本共用事务，读取失败也回滚数据库。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void run(ApplicationArguments ignored) throws IOException {
@@ -55,6 +56,7 @@ class LocalKnowledgeBootstrap implements ApplicationRunner {
         seed("TIMING", "reimbursement-timing.txt", "合成报销受理时间.txt", "INTERNAL", applicant, null);
     }
 
+    /** 按资源名读取内置原件，以指定所有者身份上传，再按资料代码登记精确版本。资源缺失时中断初始化。 */
     private void seed(String code, String resource, String name, String level, String owner, String applicant) throws IOException {
         try (var body = getClass().getResourceAsStream("/knowledge/" + resource)) {
             if (body == null) throw new IllegalStateException("缺少合成知识库资料");

@@ -29,7 +29,9 @@ if ORIGIN not in ('https://localhost:8443', 'https://localhost:18443'):
     raise ValueError('验收只访问项目的普通或答辩回环地址')
 
 
+# 一个客户端对应一个测试身份，独立保存会话和 Cookie，防止跨账号验收时串用凭证。
 class Client:
+    # 信任当前实例的本地证书，并将 Cookie 限制在这个客户端的会话中。
     def __init__(self):
         context = ssl.create_default_context(cafile=str(LOCAL / 'ca.pem'))
         self.opener = urllib.request.build_opener(
@@ -37,6 +39,7 @@ class Client:
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.token = None
 
+    # 按路径和请求类型发起同源调用。成功与拒绝都返回状态、响应体和响应头，下载时可保留原始字节。
     def send(self, path, method='GET', data=None, headers=None, raw=False, timeout=8):
         request_headers = dict(headers or {})
         if self.token:
@@ -74,6 +77,7 @@ class Client:
             answer = getpass.getpass(f'请读取刚打开的图片，填写 {key} 登录的 4 位验证码：')
         return {'captchaId': challenge['challengeId'], 'captchaAnswer': answer.strip()}
 
+    # 根据演示实例选择登录标识，核对刷新 Cookie 属性后只在当前客户端保存访问凭证。
     def login(self, key, password, proof=None):
         # 验收与实际登录表单使用同样的输入；答辩实例继续使用原邮箱契约。
         campus = os.environ.get('MIYU_CAMPUS_ACCOUNTS', 'true' if ORIGIN.endswith(':8443') else 'false') == 'true'
@@ -87,6 +91,7 @@ class Client:
         check(all(flag in cookie for flag in ('Secure', 'HttpOnly', 'SameSite=Lax', 'Path=/api/v1/auth')), '刷新 Cookie 属性缺失')
         self.token = body['accessToken']
 
+    # 拼装与表单一致的多段请求。可选字段为空时不发送，以便分别验收缺失字段和实际提交。
     def upload(self, name, body, applicant=None, declared='text/plain', security_level='CONFIDENTIAL',
                classification_request=None):
         boundary = uuid.uuid4().hex
@@ -105,11 +110,13 @@ class Client:
         return self.send('/files', 'POST', b''.join(pieces), {'Content-Type': f'multipart/form-data; boundary={boundary}'})
 
 
+# 仅在条件不成立时中断当前场景，传入的错误说明不得包含凭据和原件。
 def check(condition, message):
     if not condition:
         raise AssertionError(message)
 
 
+# 先检查 HTTP 状态和可选业务码，再将响应体交给下一步断言。
 def expect(result, status, code=None):
     actual, body, _ = result
     check(actual == status and (code is None or body.get('code') == code),
@@ -117,10 +124,12 @@ def expect(result, status, code=None):
     return body
 
 
+# 代表申请人提交指定文件动作，产生后续审批所需的申请单。
 def request(client, file_path, actions):
     return client.send(file_path + '/access-requests', 'POST', {'permissions': actions, 'reason': '合成验收申请'})
 
 
+# 用审批账号处理已有申请，额外字段用于覆盖截止时间等条件。
 def approve(client, application, **fields):
     return expect(client.send('/access-requests/' + application['id'] + '/decisions', 'POST', {'decision': 'APPROVE', **fields}), 200)
 
@@ -184,6 +193,7 @@ def archive_fixture(extension):
     return output.getvalue()
 
 
+# 分别验证附件上传、人员申请和实际交付，区分能下载和能在线预览两种能力。
 def verify_attachments(owner, applicant, admin, auditor, candidate, label):
     expected = {
         'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -228,6 +238,7 @@ def verify_attachments(owner, applicant, admin, auditor, candidate, label):
     print('DOCX、XLSX、PPTX、ZIP 的识别、预览拒绝、下载审批、原件字节、撤权审计及格式拒绝均通过')
 
 
+# 创建独立的合成账号会话，按所选大小限制执行文件、权限和审计验收。
 def run(small_limits, expanded_limits):
     credentials = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {key: Client() for key in ('OWNER', 'APPLICANT', 'ADMIN', 'AUDITOR')}

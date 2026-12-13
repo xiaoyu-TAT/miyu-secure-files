@@ -20,11 +20,11 @@ const last = computed(() => Math.max(1, Math.ceil(props.total / props.size)))
 
 下一页按钮使用 `:disabled="busy || page >= last"`。冒号让右边作为表达式求值。网络读取期间或到达末页时禁用。`@click` 监听点击，`$emit('change', page + 1)` 把数字 3 通知给父组件。
 
-到 [EmployeeFiles.vue](../../frontend/src/components/EmployeeFiles.vue#L389) 搜索 `@change="findFiles"`，可以确认真正的查询由父页面发起。另一个分页控件将同类事件交给 `findRequests`。这种分工让控件无需知道文件和申请各自的接口地址。可复习 [Vue 组件事件](https://cn.vuejs.org/guide/components/events)。
+到 [EmployeeFiles.vue](../../frontend/src/components/EmployeeFiles.vue#L410) 搜索 `@change="findFiles"`，可以确认真正的查询由父页面发起。另一个分页控件将同类事件交给 `findRequests`。这种分工让控件无需知道文件和申请各自的接口地址。可复习 [Vue 组件事件](https://cn.vuejs.org/guide/components/events)。
 
 ## 状态、推导和副作用
 
-再看 [LiveWorkspace.vue](../../frontend/src/components/LiveWorkspace.vue#L44) 的菜单搜索。`ref('')` 保存输入，在脚本中通过 `.value` 修改，模板里的顶层引用会自动解包。`computed` 根据菜单数量判断是否显示搜索框。`watch` 在搜索框消失时清掉旧词，避免下次打开仍有看不见的过滤条件。
+再看 [LiveWorkspace.vue](../../frontend/src/components/LiveWorkspace.vue#L46) 的菜单搜索。`ref('')` 保存输入，在脚本中通过 `.value` 修改，模板里的顶层引用会自动解包。`computed` 根据菜单数量判断是否显示搜索框。`watch` 在搜索框消失时清掉旧词，避免下次打开仍有看不见的过滤条件。
 
 读任何组件都可以先圈出这三类代码。输入的文字属于可变状态，过滤后的结果适合计算，清除旧值属于变化后执行的动作。延伸阅读 [响应式基础](https://cn.vuejs.org/guide/essentials/reactivity-fundamentals)和[侦听器](https://cn.vuejs.org/guide/essentials/watchers)。
 

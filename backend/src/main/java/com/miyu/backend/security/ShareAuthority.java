@@ -21,6 +21,7 @@ public final class ShareAuthority {
         this.grants = grants;
     }
 
+    /** 查询账号当前是否仍有文件功能，供核验创建者及受邀人使用。 */
     public boolean canWorkWithFiles(UUID account) {
         return grants.canWorkWithFiles(account);
     }
@@ -32,15 +33,21 @@ public final class ShareAuthority {
     public boolean continuous(UUID file, UUID owner, UUID creator, boolean download, LocalDateTime since, LocalDateTime now) {
         if (!canWorkWithFiles(creator)) return false;
         if (creator.equals(owner)) return true;
+        // 非所有者须连续持有查看权和分享权。允许下载的分享还须连续持有下载权。
         var history = grants.history(file, creator);
         return covers(history, "VIEW", since, now) && covers(history, "SHARE", since, now)
                 && (!download || covers(history, "DOWNLOAD", since, now));
     }
 
+    /**
+     * 按起始时间依次合并包含指定动作的授权区间。cursor 表示连续覆盖到的右边界，
+     * 授权在截止时刻失效，因此只有右边界严格晚于 now 才能判为覆盖。
+     */
     private static boolean covers(List<ShareInterval> history, String permission, LocalDateTime since, LocalDateTime now) {
         var cursor = since;
         for (var grant : history) {
             if (!grant.grants(permission) || !grant.until().isAfter(cursor)) continue;
+            // 后续记录按生效时间排序，一旦出现空档，后面的授权也无法补上这个空档。
             if (grant.from().isAfter(cursor)) return false;
             cursor = grant.until();
             if (cursor.isAfter(now)) return true;
@@ -62,6 +69,7 @@ public final class ShareAuthority {
         }
     }
 
+    /** 在分享首次因创建者失权而终止时追加审计。若由具体撤权触发，同时记录相关 ACL 编号。 */
     public void terminate(RequestContext call, UUID file, UUID share, UUID creator, UUID acl,
                           boolean download, LocalDateTime now) {
         if (grants.terminate(share, now)) {

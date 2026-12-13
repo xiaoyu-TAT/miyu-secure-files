@@ -51,6 +51,7 @@ const webCitation = { title: '合成网页来源', snippet: '合成摘录', url:
 // 用无执行行为的标记、引号和 & 检查普通文本渲染。字符串只作为模拟接口的响应字段。
 const literal = '<em>合成条目 & "示例"</em>'
 
+/** 构造有依据或无依据的合成答复。无权引用时同时清空答复正文和来源。 */
 function answer(text, permitted = true) {
   return { status: permitted ? 'ANSWERED' : 'INSUFFICIENT_EVIDENCE', retrieval: 'LEXICAL', generation: 'DISABLED',
     answer: permitted ? [text] : [], citations: permitted ? [{ fileId: source.id, versionId: 'v1', title: source.name }] : [] }
@@ -141,10 +142,12 @@ await context.route('**/*', async route => {
 
 const btn = (name, area = page) => area.getByRole('button', { name, exact: true })
 const text = value => page.getByText(value, { exact: true })
+/** 将问题填入当前页面并明确点击提问，返回后由具体场景等待相应结果。 */
 async function ask(value) {
   await page.getByLabel('问题', { exact: true }).fill(value)
   await btn('提问').click()
 }
+/** 进入目标页面，等合成会话恢复后才操作分享、来源或成员控件。 */
 async function open(path) {
   await page.goto(origin + path)
   await btn('退出登录').waitFor()
@@ -176,6 +179,7 @@ try {
   await btn('取消').click()
   assert.equal(writes.length, 0)
   const invited = page.getByRole('list', { name: '受邀收件人' }).getByRole('listitem').filter({ hasText: employee.name })
+  // 先撤销单一收件人，再处理整条分享。分别核对按钮和回执，避免两种操作混用目标。
   await btn('撤销此人邀请', invited).click()
   await btn('确认撤销邀请', invited).click()
   await text('已撤销' + employee.name + '的邀请。').waitFor()
@@ -286,6 +290,7 @@ try {
   await text('摘要失败的本地答复').waitFor()
 
   const delayed = new Promise(resolve => { webEntered = resolve })
+  // 人为延迟上一轮的网页结果，提交新问题后再放行，确认旧摘要不会覆盖本轮答复。
   await ask('迟到网页')
   await delayed
   await ask('新问题')

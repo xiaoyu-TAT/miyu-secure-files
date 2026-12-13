@@ -1,6 +1,7 @@
 /** 使用合成会话检查浏览器中的角色配置、菜单和授权目录；两种身份共用一份内存策略。 */
 import assert from 'node:assert/strict'
 
+/** 在传入的隔离上下文中分别打开管理员和成员页。用内存策略检查菜单、功能授权与成员范围变化是否分别生效。 */
 export async function verifyKnowledgePolicy(context, origin) {
   const manager = await context.newPage()
   const member = await context.newPage()
@@ -23,6 +24,7 @@ export async function verifyKnowledgePolicy(context, origin) {
   const platform = { code: 'SUPER_ADMIN', name: '校园平台管理员', editable: false, version: 1,
     permissions: ['MANAGE_ROLES'], menus: ['ROLE_SETTINGS'] }
   let employee = { code: 'COLLABORATOR', name: '商科任课教师', editable: true, version: 1, permissions: [], menus: [] }
+  // 让两个主题跨越目录默认的五行分页，分别检查筛选和末页。
   const sources = Array.from({ length: 7 }, (_, index) => ({
     topic: index < 5 ? '采购' : '客户支持', title: '协作指引 ' + (index + 1), question: '怎样核对第 ' + (index + 1) + ' 项材料？',
     fileId: 'source-' + index, versionId: 'version-' + index,
@@ -43,6 +45,7 @@ export async function verifyKnowledgePolicy(context, origin) {
       if (managerPage && path === '/role-policies/COLLABORATOR' && route.request().method() === 'PUT') {
         const update = route.request().postDataJSON()
         writes.push(update)
+        // 模拟按角色版本写入。旧草稿返回冲突，不改动新版本状态。
         if (update.version !== employee.version) return send({ code: 'CONFLICT' }, 409)
         employee = { ...employee, permissions: update.permissions, menus: update.menus, version: employee.version + 1 }
         return send(employee)
@@ -52,6 +55,7 @@ export async function verifyKnowledgePolicy(context, origin) {
       if (!managerPage && hasScope && path === '/knowledge-bases/' + scopeId + '/topics')
         return send(topicsAvailable ? sources : [])
       if (!managerPage && hasScope && path === '/knowledge-bases/' + scopeId + '/questions') {
+        // 选择示例只能回填输入框，显式提交才应增加提问计数。
         questionCount++
         const entry = sources.find(item => item.question === route.request().postDataJSON().question)
         assert(entry)

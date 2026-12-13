@@ -12,7 +12,10 @@ public interface ApprovalService {
     /** 省略截止日期时，批准与工作台展示都使用此有效天数。 */
     int APPROVAL_DEFAULT_DAYS = 7;
 
-    /** 复核审批资格和最新状态，批准时返回授权编号，拒绝时保留理由。 */
+    /**
+     * 复核审批资格和最新状态，批准时返回授权编号，拒绝时保留理由。
+     * requestId 标识待处理申请单。禁止审批本人申请，重复批复返回冲突，拒绝时必须提供理由。
+     */
     Decision decide(RequestContext call, UUID requestId, boolean approve, Instant expiresAt, String reason);
 
     /** 撤销一个直接授权，重复操作不产生第二条撤销审计。 */

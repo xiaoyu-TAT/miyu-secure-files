@@ -31,8 +31,15 @@ class TeamKnowledgeVerification {
     @Autowired KnowledgeWorkflow workflow;
     @Autowired JdbcClient db;
     @Autowired ObjectMapper json;
-    record Query(String actor,String question,String source,String expected) {}
+    /** 命中判定同时检查回答和引用，避免碰巧答对却引用了错误资料。 */
+    record Query(
+            String actor,    // 发起提问的账号代号
+            String question, // 待验证的自然语言问题
+            String source,   // 预期引用的资料标题
+            String expected  // 回答中应包含的关键文本
+    ) {}
 
+    /** 验证回答引用的确切版本，再撤权并复查是否停止交付原依据。 */
     @Test
     void asksActualRegisteredVersionsAndChecksRevocation() throws Exception {
         Map<String,KnowledgeWorkflow.Subject> subjects = new HashMap<>();
@@ -89,6 +96,7 @@ class TeamKnowledgeVerification {
         System.out.printf("团队资料全量通过：%d 笔问答；具体版本、无依据、目录隔离、缓存后撤权均已核验。%n",prompts);
     }
 
+    /** 按提问账号逐条核对自然语言回答，需要同时命中预期出处和关键信息。 */
     @Test
     @EnabledIfEnvironmentVariable(named="MIYU_ENTERPRISE_HOLDOUT",matches=".+")
     void evaluatesNaturalQuestions() throws Exception {

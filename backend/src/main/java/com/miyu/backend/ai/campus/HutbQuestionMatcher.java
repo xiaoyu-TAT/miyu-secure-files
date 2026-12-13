@@ -22,7 +22,11 @@ final class HutbQuestionMatcher {
             + "学校|一下|能否|由谁|找谁|负责|帮我|想(?=打印|补打|办理|申请)|的|吗|呢");
     private static final Pattern SEPARATORS = Pattern.compile("[^\\p{L}\\p{N}]+");
 
-    private record Rewrite(Pattern spoken, String canonical) {
+    /** 将常见口语问法转换成语料中的标准称呼。 */
+    private record Rewrite(
+            Pattern spoken, // 识别口语表达的正则模式
+            String canonical // 匹配后替换为统一的检索词
+    ) {
         Rewrite(String spoken, String canonical) { this(Pattern.compile(spoken), canonical); }
     }
 
@@ -49,7 +53,11 @@ final class HutbQuestionMatcher {
             new Rewrite("考试成绩", "成绩"),
             new Rewrite("更新(?:学校)?档案|更新学籍信息", "学籍信息变更"));
 
-    private record Facet(Pattern request, Pattern evidence) {
+    /** 细节匹配规则。提问指向具体时间、费用等条件时，事实中必须有对应依据。 */
+    private record Facet(
+            Pattern request, // 判断问题是否要求某类细节
+            Pattern evidence // 该细节在事实原句中须满足的模式
+    ) {
         Facet(String request, String evidence) { this(Pattern.compile(request), Pattern.compile(evidence)); }
 
         boolean allows(String question, String source) {
@@ -68,7 +76,15 @@ final class HutbQuestionMatcher {
             new Facet("网上申请|线上申请|在线申请", "网上申请|线上申请|在线申请|远程利用"),
             new Facet("休学|复学", "休学|复学"));
 
-    record Query(String raw, String normalized, Set<String> years, Set<String> pairs, Set<String> triples) {
+    /** 问题的多种表示形式，保留检查细节所需的原词和计算覆盖率所需的片段。 */
+    record Query(
+            String raw, // 统一字符、去除本校称呼并展开相对年份后的问句
+            String normalized, // 进一步替换口语、去掉疑问词后的检索文本
+            Set<String> years, // 用户指定的年份，候选资料须覆盖这些年份
+            Set<String> pairs, // 相邻两个字符组成的片段，用于计算覆盖率
+            Set<String> triples // 相邻三个字符组成的片段，用于核对短问题
+    ) {
+        /** 排除明显指向其他高校、仅有年份或无法形成有效片段的问题。 */
         boolean searchable() {
             return !OTHER_UNIVERSITY.matcher(raw).find() && !pairs.isEmpty()
                     && normalized.codePoints().anyMatch(cp -> cp != '年' && Character.isLetter(cp));
@@ -77,6 +93,7 @@ final class HutbQuestionMatcher {
 
     private HutbQuestionMatcher() {}
 
+    /** 按上海时区将相对年份转成具体年份，再构造本次检索供所有候选共用的查询条件。 */
     static Query query(String question) {
         String raw = CAMPUS.matcher(fold(question)).replaceAll("");
         int currentYear = Year.now(CAMPUS_TIME).getValue();
@@ -116,16 +133,19 @@ final class HutbQuestionMatcher {
         return SEPARATORS.matcher(QUESTION_WORDS.matcher(value).replaceAll(" ")).replaceAll(" ").strip();
     }
 
+    /** 统一全角、半角等兼容字符和英文字母大小写，避免同一关键词因输入形式不同而漏配。 */
     private static String fold(String text) {
         return Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
     }
 
+    /** 提取文本中出现的年份并去重，用于区分标题相近但年份不同的资料。 */
     private static Set<String> years(String text) {
         var years = new HashSet<String>();
         YEAR.matcher(text).results().forEach(match -> years.add(match.group()));
         return years;
     }
 
+    /** 按 Unicode 码点滑动截取固定长度的片段。分隔处停止，避免跨词拼接出并不存在的短语。 */
     private static Set<String> grams(String text, int length) {
         var grams = new HashSet<String>();
         for (var word : text.split(" ")) {

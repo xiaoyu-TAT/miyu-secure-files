@@ -16,7 +16,7 @@ enabled-protocols: [TLSv1.3, TLSv1.2]
 
 ## 哪些请求需要来源，哪些需要身份
 
-[LocalWebConfiguration.addInterceptors](../../backend/src/main/java/com/miyu/backend/config/LocalWebConfiguration.java#L59) 注册拦截器。进入业务接口后，下面的条件先检查传输和主机名。
+[LocalWebConfiguration.addInterceptors](../../backend/src/main/java/com/miyu/backend/config/LocalWebConfiguration.java#L62) 注册拦截器。进入业务接口后，下面的条件先检查传输和主机名。
 
 ```java
 if (!request.isSecure() || !LOOPBACK_HOSTS.contains(request.getServerName())) {

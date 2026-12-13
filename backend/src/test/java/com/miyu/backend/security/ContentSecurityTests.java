@@ -152,6 +152,7 @@ class ContentSecurityTests {
         http = MockMvcBuilders.webAppContextSetup(context).build();
     }
 
+    /** 清除本轮单独建立的合成账号，防止后续用例继承身份状态。 */
     @AfterTransaction
     void removeAccounts() {
         fixtures.sql("DELETE r FROM account_roles r JOIN accounts a ON a.id=r.account_id WHERE a.department_id=?")
@@ -160,6 +161,7 @@ class ContentSecurityTests {
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
     }
 
+    /** 对比权限变化前后的直接访问与分享访问，同时检查响应内容和每次调用的审计结果。 */
     @Test
     void verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges() throws Exception {
         when(clock.instant()).thenReturn(START);
@@ -309,17 +311,27 @@ class ContentSecurityTests {
         return new Client(account, "Bearer " + issued.body().accessToken());
     }
 
-    private record Client(UUID account, String authorization) {
+    /** 把测试身份与本次会话绑定，审计断言只对照账号编号。 */
+    private record Client(
+            UUID account,         // 测试账号 ID
+            String authorization  // 仅在请求中传递的认证头内容
+    ) {
         @Override public String toString() { return "合成会话"; }
     }
 
-    private record Grant(Decision decision, String permission) {}
+    /** 对照审批结果和后续请求中的权限。 */
+    private record Grant(
+            Decision decision, // 批准申请得到的授权和期限
+            String permission  // 当前用例关注的文件动作
+    ) {}
 
+    /** 将申请提交和审批串起来，供后续用例按授权编号验证撤权行为。 */
     private Grant approve(String permission) {
         UUID request = accessRequests.request(call(reader), file.id(), "VIEW".equals(permission), "DOWNLOAD".equals(permission), "合成访问申请");
         return new Grant(approvalService.decide(call(approver), request, true, EXPIRY, null), permission);
     }
 
+    /** 按指定动作创建仅供本轮测试领取的收件人分享。 */
     private Invitation invite(String permission) {
         return new Invitation(shares.create(call(owner), new ShareService.Input(file.id(), "INVITED",
                 List.of(reader), permission, EXPIRY, null, true, null)));

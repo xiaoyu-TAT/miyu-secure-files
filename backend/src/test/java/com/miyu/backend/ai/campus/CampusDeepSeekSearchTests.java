@@ -31,6 +31,7 @@ class CampusDeepSeekSearchTests {
     private static final String ANSWER = "合成示例：参照公开测试指南办理。";
     private final JsonMapper json = JsonMapper.builder().build();
 
+    /** 检查实际发出的检索词，确认清洗后仍保留公共问题且未强加站点限制。 */
     @Test
     void sendsTheCleanedPublicQuestionWithoutAddingADomainRestriction() {
         var query = CampusSearchTerms.from("土星有几个光环？密码=合成占位信息", null).orElseThrow();
@@ -41,6 +42,7 @@ class CampusDeepSeekSearchTests {
         assertThat(payload.get("query").toString()).contains("土星").doesNotContain("合成占位信息", "site:", "hutb.edu.cn");
     }
 
+    /** 同一网页的不同锚点只算一个来源，不同站点仍按检索顺序保留。 */
     @Test
     void preservesRankedSourcesFromDifferentPublicDomainsAndDeduplicatesPageFragments() {
         String oldPdf = "http://guides.example.com/test/guide.pdf";
@@ -57,6 +59,7 @@ class CampusDeepSeekSearchTests {
                 new KnowledgeWorkflow.WebCitation("合成公开测试指南", oldPdf, "2026-12-06T00:00:00Z", "合成公开测试摘要。"));
     }
 
+    /** 来源可访问但没有可用摘要时，仍允许用户查看原始链接。 */
     @Test
     void preservesAValidLinkEvenIfNoPublicExcerptIsAvailable() {
         var result = CampusDeepSeekSearch.decodeSearch(searchOutput(Map.of("url", GUIDE, "title", "合成公开测试指南")));
@@ -65,6 +68,7 @@ class CampusDeepSeekSearchTests {
         assertThat(result.citations()).containsExactly(new KnowledgeWorkflow.WebCitation("合成公开测试指南", GUIDE));
     }
 
+    /** 摘要换用近义词时不自行打乱服务返回的顺序。 */
     @Test
     void preservesProviderOrderEvenWhenProviderSnippetsUseDifferentTerms() {
         var response = json.valueToTree(Map.of("results", List.of(
@@ -76,6 +80,7 @@ class CampusDeepSeekSearchTests {
                 .containsExactly(GUIDE, GUIDE + "/opening-hours");
     }
 
+    /** 公开地址可以使用非默认端口和国际化域名。 */
     @Test
     void acceptsPublicCustomPortsAndInternationalizedHosts() {
         var found = CampusDeepSeekSearch.decodeSearch(searchOutput(
@@ -87,12 +92,14 @@ class CampusDeepSeekSearchTests {
                 "https://8.8.8.8/guide", "https://[2606:4700:4700::1111]/guide");
     }
 
+    /** 区分有效的空结果与格式错误，避免把服务故障解释为查无资料。 */
     @Test
     void distinguishesNoResultsFromAMalformedSearchResponse() {
         assertThat(CampusDeepSeekSearch.decodeSearch(searchOutput()).status()).isEqualTo("NO_OFFICIAL_SOURCE");
         assertThat(CampusDeepSeekSearch.decodeSearch(json.createObjectNode()).status()).isEqualTo("UNAVAILABLE");
     }
 
+    /** 确认不适合公开展示的链接被排除，保留通过检查的来源。 */
     @ParameterizedTest
     @ValueSource(strings = {"https://example.invalid/", "https://user@example.org/", "javascript:alert(1)",
             "https://example.org:65536/", "//example.org/guide", "http://localhost/", "http://loop.localhost./",
@@ -106,6 +113,7 @@ class CampusDeepSeekSearchTests {
         assertThat(found.citations()).isEmpty();
     }
 
+    /** 检查摘要输入，只把允许提炼的内容交给模型。 */
     @Test
     void doesNotOfferLinksOrContactsInTheSummaryPrompt() throws Exception {
         var found = CampusDeepSeekSearch.decodeSearch(searchOutput(Map.of("url", GUIDE, "title", "<b>合成公开指南</b>",
@@ -124,6 +132,7 @@ class CampusDeepSeekSearchTests {
         assertThat(outgoing).contains("合成公开规则").doesNotContain("demo@example.invalid", "synthetic-test", "invalid.example");
     }
 
+    /** 模型返回的序号必须能还原到已复核的原始来源。 */
     @Test
     void mapsAValidSummaryIndexToTheOriginalVerifiedResult() {
         var found = CampusDeepSeekSearch.decodeSearch(searchOutput(page(GUIDE), page(GUIDE + "/second")));
@@ -135,6 +144,7 @@ class CampusDeepSeekSearchTests {
         assertThat(summary.citations()).containsExactly(found.citations().get(1));
     }
 
+    /** 摘要缺少可核验的依据时，继续展示已验证的检索结果。 */
     @ParameterizedTest
     @ValueSource(strings = {"{\"answer\":\"合成摘要\",\"citations\":[0]}",
             "{\"answer\":\"合成摘要\",\"citations\":[3]}", "{\"answer\":\"合成摘要\",\"citations\":[1,1]}",
@@ -148,6 +158,7 @@ class CampusDeepSeekSearchTests {
         assertThat(CampusDeepSeekSearch.decodeSummary(completion("stop", content), found, found.citations(), json)).isSameAs(found);
     }
 
+    /** 摘要阶段找不到本轮来源时结束处理，避免隐式重发搜索。 */
     @Test
     void summaryDoesNotCauseASearchWhenNoVerifiedResultsAreCached() {
         var client = spy(client());
@@ -157,6 +168,7 @@ class CampusDeepSeekSearchTests {
         verify(client, times(0)).post(eq(CHAT), anyMap());
     }
 
+    /** 先返回来源，重复读取失败的摘要时不重复消耗模型调用。 */
     @Test
     void showsSourcesBeforeCallingTheModelAndReusesASummaryFailure() {
         var client = spy(client());
@@ -172,6 +184,7 @@ class CampusDeepSeekSearchTests {
         verify(client, times(1)).post(eq(CHAT), anyMap());
     }
 
+    /** 相同查询同时到达时合并上游请求，并让等待者取得同一结果。 */
     @Test
     void concurrentSearchesShareOneUpstreamRequest() throws Exception {
         var client = spy(client());

@@ -34,6 +34,7 @@ if ! command -v mvn >/dev/null 2>&1; then
     exit 1
 fi
 
+# 先按模式准备依赖和运行配置，再执行构建，最后把本轮生成的 JAR 交给 run-jar.sh。
 case "$mode" in
     '') ;;
     mysql|https|defense)

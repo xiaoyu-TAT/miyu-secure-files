@@ -37,6 +37,10 @@ public class ApprovalController {
         this.requests = requests;
     }
 
+    /**
+     * 将 APPROVE 或 REJECT 转换为审批决定，只有批准可指定截止时间。
+     * requestId 指申请单编号，独立于本次 HTTP 请求的追踪编号。处理成功后返回更新后的申请详情。
+     */
     @PostMapping("/access-requests/{requestId}/decisions")
     RequestView decide(@PathVariable UUID requestId, @RequestBody JsonNode input, HttpServletRequest request) {
         if (input == null || !input.isObject() || !input.path("decision").isString()) throw invalid();
@@ -46,6 +50,7 @@ public class ApprovalController {
             default -> throw invalid();
         };
         Instant expiry = null;
+        // 字段缺失时 get 返回 Java 的 null，沿用默认期限。显式提交 JSON null 会进入下方校验并返回 422。
         JsonNode expiryNode = input.get("expiresAt");
         if (expiryNode != null) {
             if (!approve || !expiryNode.isString()) throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");
@@ -62,11 +67,13 @@ public class ApprovalController {
         return requests.detail(call, requestId);
     }
 
+    /** 按文件编号查询直接授权列表。调用者须拥有该文件的授权管理权。 */
     @GetMapping("/files/{fileId}/acl")
     List<AclView> acl(@PathVariable UUID fileId, HttpServletRequest request) {
         return approvals.acl(LocalWebConfiguration.call(request), fileId);
     }
 
+    /** 按文件编号和授权编号撤销一条直接授权。重复撤销同一条也返回 204。 */
     @DeleteMapping("/files/{fileId}/acl/{aclId}")
     ResponseEntity<Void> revoke(@PathVariable UUID fileId, @PathVariable UUID aclId, HttpServletRequest request) {
         approvals.revoke(LocalWebConfiguration.call(request), fileId, aclId);

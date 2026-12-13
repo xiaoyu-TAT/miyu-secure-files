@@ -7,11 +7,27 @@ import { RouterLink } from 'vue-router'
  * 每列是一个角色，列头按当前选项总数绘制占比。菜单中的快捷入口不另计数。
  * 从角色名跳到原配置页后仍须按角色版本提交，矩阵内没有写操作。
  */
-interface Option { code: string; name: string; shortcuts?: string }
-interface SavedRole extends Option { permissions: string[]; menus: string[]; editable: boolean }
-const props = defineProps<{ roles: SavedRole[]; permissions: Option[]; menus: Option[] }>()
+interface Option {
+  code: string;       // 权限或菜单代码，决定与哪一行匹配
+  name: string;       // 这一行显示的功能或菜单名称
+  shortcuts?: string  // 菜单附带的快捷入口说明，不参与统计
+}
+
+/** 每列对应一个已保存角色，继承的 code 和 name 分别为角色代码与岗位名称。 */
+interface SavedRole extends Option {
+  permissions: string[];  // 已授予的功能权限代码
+  menus: string[];        // 已启用的主菜单代码
+  editable: boolean       // 当前角色是否允许进入编辑流程
+}
+
+const props = defineProps<{
+  roles: SavedRole[];     // 表格的角色列，始终来自已保存的配置
+  permissions: Option[];  // 业务权限维度的候选行
+  menus: Option[]         // 可见菜单维度的候选行
+}>()
 const dimension = ref<'permissions' | 'menus'>('permissions')
 const options = computed(() => props[dimension.value])
+// 切换维度后按角色重建代码集合。单元格据此判断选项是否启用，列头据此统计数量。
 const columns = computed(() => props.roles.map(role => ({
   role, values: new Set(role[dimension.value]),
 })))

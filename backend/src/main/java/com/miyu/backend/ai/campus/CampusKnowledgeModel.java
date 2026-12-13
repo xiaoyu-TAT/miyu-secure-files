@@ -41,9 +41,24 @@ class CampusKnowledgeModel {
             只输出数组。若未指定单个校区，可选多个相关编号。如果资料和问题明显无关，输出 []。
             """;
 
-    record Selection(String state, List<Integer> indices) {}
-    private record Fact(int id, String fact) {}
-    private record PromptData(String question, String topic, List<Fact> facts) {}
+    /** 本机模型选出的事实序号。模型不可用时可沿用规则筛选出的候选。 */
+    record Selection(
+            String state, // LOCAL_MODEL 表示采用模型选择，FALLBACK 表示回退到规则结果
+            List<Integer> indices // 原资料中从 1 起算的事实编号，发布时再从对应版本取原句
+    ) {}
+
+    /** 传入子进程的一条候选事实，筛选后仍保留原始编号。 */
+    private record Fact(
+            int id, // 此句在完整事实列表中的序号
+            String fact // 本轮复核过的事实原文
+    ) {}
+
+    /** 本机推理的结构化输入，引用地址和用户身份留在服务端。 */
+    private record PromptData(
+            String question, // 用户本轮提交的问题
+            String topic, // 命中资料的标题
+            List<Fact> facts // 按校区、办理对象等条件筛选出的候选事实
+    ) {}
 
     private final boolean enabled;
     private final Path executable;
@@ -61,6 +76,7 @@ class CampusKnowledgeModel {
         this.model = root.resolve("model.gguf");
     }
 
+    /** 此开关仅决定是否尝试模型选取，不能代替成员权限和来源版本检查。 */
     boolean enabled() { return enabled; }
 
     /** 只接收问题、获准资料标题和事实条目。模型无法选出依据时仍提供经复核的摘取。 */
@@ -94,6 +110,7 @@ class CampusKnowledgeModel {
                 completion = completion.substring(0, completion.length() - COMPLETION_MARKER.length());
             }
             var selection = parseSelection(json, completion.getBytes(StandardCharsets.UTF_8), facts.size());
+            // 解析阶段只能确认编号处在全文范围，还要确认每一项属于本次允许选择的子集。空选或越界时使用规则结果。
             if (selection.indices().isEmpty() || !eligible.containsAll(selection.indices())) return fallback;
             return new Selection(selection.state(), retainCampusOptions(question, facts, eligible, selection.indices()));
         } catch (InterruptedException stopped) {
@@ -136,6 +153,7 @@ class CampusKnowledgeModel {
         return Normalizer.normalize(text, Normalizer.Form.NFKC).replaceAll("\\s+", "");
     }
 
+    /** 只序列化允许选择的事实，保留原编号，便于发布时回到同一个已复核版本取句。 */
     private byte[] prompt(String question, String title, List<String> facts, List<Integer> eligible) {
         var numbered = eligible.stream().map(i -> new Fact(i, facts.get(i - 1))).toList();
         // 转义左尖括号，避免问题或资料中的字面文本成为 Qwen 聊天模板控制符。
@@ -144,6 +162,7 @@ class CampusKnowledgeModel {
                 + "<|im_end|>\n<|im_start|>assistant\n").getBytes(StandardCharsets.UTF_8);
     }
 
+    /** 根据本轮可选编号构造输出语法，要求模型只返回空数组或至多三个编号。解析时仍须独立校验。 */
     private static String grammar(List<Integer> eligible) {
         String ids = String.join(" | ", eligible.stream().map(id -> "\"" + id + "\"").toList());
         int extra = Math.min(2, eligible.size() - 1);

@@ -34,6 +34,10 @@ public class AccessRequestController {
         this.requests = requests;
     }
 
+    /**
+     * 为路径中的文件提交权限申请，成功后按申请人身份回读并返回 201。
+     * 动作列表只允许 VIEW 和 DOWNLOAD，空列表、重复动作或其他动作均返回 400。
+     */
     @PostMapping("/files/{fileId}/access-requests")
     ResponseEntity<RequestView> submit(@PathVariable UUID fileId, @RequestBody AccessInput input,
                                                        HttpServletRequest request) {
@@ -41,10 +45,12 @@ public class AccessRequestController {
         if (actions == null || actions.isEmpty() || actions.stream().anyMatch(action -> !"VIEW".equals(action) && !"DOWNLOAD".equals(action))
                 || actions.size() != new HashSet<>(actions).size()) throw invalid();
         RequestContext call = LocalWebConfiguration.call(request);
+        // 一张申请可同时包含查看和下载，拆成两个标志供服务逐项检查已有授权和待审冲突。
         UUID submitted = requests.request(call, fileId, actions.contains("VIEW"), actions.contains("DOWNLOAD"), input.reason());
         return ResponseEntity.status(201).body(requests.submitted(call, submitted));
     }
 
+    /** 按状态分页查询本人的申请或审批队列。默认查本人，只有本人范围可以附加文件编号。 */
     @GetMapping("/access-requests")
     Page<RequestView> requests(@RequestParam(defaultValue = "MINE") String scope,
             @RequestParam(required = false) String status, @RequestParam(required = false) UUID fileId, @RequestParam(defaultValue = "1") int page,
@@ -52,6 +58,7 @@ public class AccessRequestController {
         return requests.requests(LocalWebConfiguration.call(request), AccessScope.parse(scope), status, fileId, page, size);
     }
 
+    /** 按申请单编号查详情。服务端同时核对申请人和审批权限，防止凭编号查看他人的申请。 */
     @GetMapping("/access-requests/{requestId}")
     RequestView accessRequest(@PathVariable UUID requestId, HttpServletRequest request) {
         return requests.detail(LocalWebConfiguration.call(request), requestId);

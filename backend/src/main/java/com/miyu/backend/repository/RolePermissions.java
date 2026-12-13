@@ -14,6 +14,7 @@ public final class RolePermissions {
             WHERE a.id = ? AND a.status = 'ACTIVE'
             """;
 
+    /** 按账号合并各角色授予的功能代码，同一权限只返回一次。账号停用或没有授权时返回空列表。 */
     public static List<String> permissions(JdbcClient db, UUID account) {
         return db.sql("SELECT DISTINCT rp.permission_code " + GRANTS + " ORDER BY rp.permission_code")
                 .param(account.toString()).query(String.class).list();

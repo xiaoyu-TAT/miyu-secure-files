@@ -3,7 +3,10 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, api, errorMessage, inspectShare, readShare, redeemShare } from '../api/workflow'
 import type { Capabilities, ShareAccess, ShareEntry } from '../api/workflow'
 
-const props = defineProps<{ linkToken: string }>()
+/** 收件页先核验邀请，再由本人领取凭证，最后分别请求预览页或附件。普通文件授权不在此处复用。 */
+const props = defineProps<{
+  linkToken: string  // 从邀请地址片段取得的标识，用于检查邀请和领取访问凭证
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const entry = ref<ShareEntry>()
 const access = ref<ShareAccess>()
@@ -17,6 +20,7 @@ const message = ref('')
 const status = ref('')
 let active = true
 
+/** 换页、失权和离开时释放临时预览地址，避免继续保留旧图片。 */
 function clearPreview() {
   if (preview.value) URL.revokeObjectURL(preview.value)
   preview.value = ''
@@ -24,6 +28,7 @@ function clearPreview() {
 
 onBeforeUnmount(() => { active = false; clearPreview() })
 
+/** 区分企业登录失效与短期凭证失效。前者回到登录页，后者由收件人决定是否重新领取。 */
 async function run(task: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
@@ -47,12 +52,14 @@ async function run(task: () => Promise<void>) {
   } finally { busy.value = false }
 }
 
+// 打开页面只读邀请状态和格式限制。把正式领取留给用户确认，避免刷新页面消耗领取次数。
 onMounted(() => run(async () => {
   const [inspected, limits] = await Promise.all([inspectShare(props.linkToken), api<Capabilities>('/file-capabilities')])
   entry.value = inspected
   attachmentOnly.value = limits.attachmentOnlyExtensions
 }))
 
+/** 由用户明确发起领取，成功后保存短期凭证。无论结果如何都清空输入的分享口令。 */
 function open() {
   return run(async () => {
     try { access.value = await redeemShare(props.linkToken, password.value) }
@@ -60,6 +67,7 @@ function open() {
   })
 }
 
+/** 指定预览或下载并提交本轮凭证。预览采用接口返回的实际页码，附件下载单独创建并回收临时地址。 */
 function read(mode: 'preview' | 'download', requested = 1) {
   if (!access.value) return
   const { accessTicket, fileName } = access.value

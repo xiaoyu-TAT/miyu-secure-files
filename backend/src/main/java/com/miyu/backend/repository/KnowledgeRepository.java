@@ -22,11 +22,22 @@ public class KnowledgeRepository {
     KnowledgeRepository(JdbcClient db) { this.db = db; }
 
     /** 核准的文件版本和密级。来源登记只代表候选资格，实际阅读仍须核验文件授权。 */
-    public record Source(UUID fileId, UUID versionId, String approvedLevel) {}
+    public record Source(
+            UUID fileId,          // 资料原文件编号
+            UUID versionId,       // 审核登记时文件的版本编号
+            String approvedLevel  // 该版本获准进入知识库时的密级
+    ) {}
 
     /** 检索所需的内部数据，带有私有存储元信息。控制器只展示经筛选的标题和示例。 */
-    public record Entry(Source source, String title, String category, String example, PrivateFileStorage.Stored object) {}
+    public record Entry(
+            Source source,                    // 供发布前复核的文件、版本和密级
+            String title,                     // 目录展示的资料标题
+            String category,                  // 资料所属分类
+            String example,                   // 引导提问的示例
+            PrivateFileStorage.Stored object  // 读取并校验私有原件所需的存储元数据
+    ) {}
 
+    /** 仅当账号启用且已完成必要的密码修改时取得共享锁，防止读取中途账号状态被改写。 */
     public boolean lockActiveAccount(UUID actor) {
         return db.sql("""
                 SELECT id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password FOR SHARE
@@ -41,16 +52,19 @@ public class KnowledgeRepository {
                 """).params(session.toString(), actor.toString(), now).query(String.class).optional().isPresent();
     }
 
+    /** 读取账号所有角色授予的当前功能权限，供知识库服务判断是否允许使用问答。 */
     public List<String> permissions(UUID actor) {
         return RolePermissions.permissions(db, actor);
     }
 
+    /** 按账号和知识库范围复查并锁定成员关系，其他库的成员资格不能用于当前范围。 */
     public boolean lockMembership(UUID actor, String scope) {
         return db.sql("""
                 SELECT account_id FROM knowledge_demo_members WHERE scope_id = ? AND account_id = ? FOR SHARE
                 """).params(scope, actor.toString()).query(String.class).optional().isPresent();
     }
 
+    /** 按文件编号顺序锁定该范围内已登记的来源，后续仍须逐项按文件授权过滤。 */
     public List<Source> lockSources(String scope) {
         return db.sql("""
                 SELECT file_id, version_id, approved_level FROM knowledge_demo_sources
@@ -70,6 +84,7 @@ public class KnowledgeRepository {
 
     /** 目录与问答共用此过滤查询，未获准文件的元信息也不能离开数据库。 */
     public List<Entry> teamEntries(UUID account, String scope, LocalDateTime now) {
+        // 只读取仍在用、未换版、密级未变且有加密信息的文件。还要求是所有者或有未失效的直接查看授权。
         String actor = account.toString();
         return db.sql("""
                 SELECT f.id, f.name, v.id AS version_id, s.approved_level, s.topic_name, s.example_question,
@@ -113,6 +128,7 @@ public class KnowledgeRepository {
                 .param(owner).query(Integer.class).single() > 0;
     }
 
+    /** 初始化时先锁定演示成员账号，使同一账号的并发初始化按顺序执行。 */
     public void lockDemoAccount(String member) {
         db.sql("SELECT id FROM accounts WHERE id = ? FOR UPDATE").param(member).query(String.class).single();
     }
@@ -123,11 +139,13 @@ public class KnowledgeRepository {
                 .param(scope).update() > 0;
     }
 
+    /** 将指定账号加入演示知识库。重复执行保留已有关系。 */
     public void addMember(String scope, String member) {
         db.sql("INSERT IGNORE INTO knowledge_demo_members (scope_id, account_id) VALUES (?, ?)")
                 .params(scope, member).update();
     }
 
+    /** 把来源代码绑定到明确的文件版本及获准密级，供检索和发布前对照当前文件状态。 */
     public void registerSource(String scope, String code, UUID file, UUID version, String level) {
         db.sql("""
                 INSERT INTO knowledge_demo_sources (scope_id, source_code, file_id, version_id, approved_level)

@@ -52,7 +52,7 @@ public class ApprovalServiceImpl implements ApprovalService {
 
     /**
      * 批复和审批产生的 ACL 在同一事务提交。传入空截止时间表示调用方省略该字段，
-     * 默认 7 天；显式 JSON null 应由 HTTP DTO 在进入本服务之前拒绝。
+     * 默认 7 天；显式 JSON null 由审批控制器在进入本服务前拒绝。
      */
     @Override
     public Decision decide(RequestContext call, UUID requestId, boolean approve, Instant expiresAt, String reason) {
@@ -60,6 +60,7 @@ public class ApprovalServiceImpl implements ApprovalService {
         if (!admin.permissions().contains("APPROVE_ACCESS")) {
             throw access.deny(call, "ACCESS_DECISION", null, admin.id(), requestId, null, 403, "FORBIDDEN", "NO_GRANT");
         }
+        // 第一次查询用于确定要锁哪份文件。等待锁时申请可能已被另一位审批人处理，加锁后必须重新读取状态。
         RequestRow initial = findRequest(call, requestId);
         FileRow file = access.lockedFile(call, initial.file(), "ACCESS_DECISION");
         RequestRow request = findRequest(call, requestId);
@@ -88,6 +89,7 @@ public class ApprovalServiceImpl implements ApprovalService {
         UUID grant = approve ? UUID.randomUUID() : null;
         requests.decide(requestId, status, admin.id(), now, reason);
         if (approve) {
+            // 先检查旧授权是否中断，再新建授权。否则补发的权限可能掩盖中断，让已失效的分享重新可用。
             shareAuthority.afterAuthorityChange(call, request.file(), file.info().owner(), request.applicant(), null, now);
             approvals.grant(grant, request, admin.id(), requestId, now, expiry);
         }
@@ -108,6 +110,7 @@ public class ApprovalServiceImpl implements ApprovalService {
         var target = approvals.target(grantId, fileId)
                 .orElseThrow(() -> access.deny(call, "ACL_REVOKED", fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND"));
         if (target.revokedAt() == null) {
+            // 先登记撤销时间，随后核对该账号发出的分享。若还有其他连续有效的授权，分享可继续生效。
             approvals.revoke(grantId, observedAt);
             access.audit(call, "ACL_REVOKED", "SUCCESS", fileId, target.subject(), target.request(), grantId, null);
             shareAuthority.afterAuthorityChange(call, fileId, file.info().owner(), target.subject(), grantId, observedAt);
@@ -125,11 +128,13 @@ public class ApprovalServiceImpl implements ApprovalService {
         return approvals.acl(fileId);
     }
 
+    /** 读取决定所需的原申请信息。申请不存在时记录拒绝原因并返回 404。 */
     private RequestRow findRequest(RequestContext call, UUID request) {
         return requests.findRequest(request)
                 .orElseThrow(() -> access.deny(call, "ACCESS_DECISION", null, null, request, null, 404, "NOT_FOUND", "NOT_FOUND"));
     }
 
+    /** 将截止时刻截到数据库的微秒精度。省略时默认 7 天，指定时须晚于审批时刻且不超过 30 天，否则返回 422。 */
     private static Instant calculateExpiry(Instant requested, Instant now) {
         if (requested == null) return now.plus(Duration.ofDays(APPROVAL_DEFAULT_DAYS));
         Instant expiry = requested.truncatedTo(ChronoUnit.MICROS);

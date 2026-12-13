@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 const proxy = { '^/actuator/health(?:\\?|$)': 'http://127.0.0.1:8080' }
 const host = '127.0.0.1'
 
+/** 本地开发和构建预览共用回环地址及健康检查代理，正式 HTTPS 业务入口由后端托管构建产物。 */
 export default defineConfig({
   plugins: [vue()],
   // 固定端口，端口冲突时直接提示，避免验收或书签连到另一个本机服务。

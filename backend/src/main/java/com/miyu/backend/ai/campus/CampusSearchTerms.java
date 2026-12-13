@@ -31,6 +31,7 @@ final class CampusSearchTerms {
 
     /** 外部请求只可使用本类创建的搜索词，避免其他调用者附带本地取证内容。 */
     static final class Query {
+        // 已清洗的单轮检索词，搜索和缓存查找沿用同一份文本。
         private final String text;
 
         private Query(String text) { this.text = text; }
@@ -40,6 +41,10 @@ final class CampusSearchTerms {
 
     private CampusSearchTerms() {}
 
+    /**
+     * 从用户输入中去除可识别的私密片段并处理机构简称，按 Unicode 码点限制长度。
+     * 没有剩余检索内容时返回空，由服务层标记为 SKIPPED，避免把空问题发给搜索服务。
+     */
     static Optional<Query> from(String question, HutbOrganizationDirectory directory) {
         if (question == null || question.isBlank()) return Optional.empty();
         // 先归一化全角分隔符和不可见字符，再去除可能携带内部编号或凭据的片段。

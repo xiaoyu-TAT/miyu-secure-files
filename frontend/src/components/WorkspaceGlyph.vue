@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** 工作台各入口使用同一笔画、视窗和光学中心。图标旁的文字或按钮标签提供名称。 */
-defineProps<{ name: string }>()
+defineProps<{
+  name: string  // 菜单或按钮传入的图标键，对应下方 SVG 路径表
+}>()
 const paths: Record<string, string> = {
   FILES: 'M2.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4l1.8 2h6.2A1.5 1.5 0 0 1 17.5 7v7.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z M3 7h14',
   SHARES: 'M10.5 3.5h6v6 M16.2 4.1 8.8 11.6 M8.5 5.5h-4A1.5 1.5 0 0 0 3 7v8a1.5 1.5 0 0 0 1.5 1.5h8A1.5 1.5 0 0 0 14 15v-4',

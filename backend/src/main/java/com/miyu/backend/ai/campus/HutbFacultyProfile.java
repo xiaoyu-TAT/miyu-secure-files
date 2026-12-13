@@ -25,6 +25,7 @@ final class HutbFacultyProfile {
 
     private HutbFacultyProfile() {}
 
+    /** 先按主题区分师资资料与普通校园文档。资料为空时不进入后续姓名核对。 */
     static boolean isProfile(HutbCorpus.Document document) {
         return document != null && TOPIC.equals(document.topic());
     }
@@ -38,6 +39,7 @@ final class HutbFacultyProfile {
         return source(document, candidate).map(source -> candidate);
     }
 
+    /** 同时核对师资栏目网址和来源标题中的独立姓名。找不到对应出处时放弃该姓名，避免仅凭相似标题判断。 */
     static Optional<HutbCorpus.Source> source(HutbCorpus.Document document, String candidate) {
         var sourceName = Pattern.compile("(?<!\\p{IsHan})" + Pattern.quote(candidate)
                 + "(?=$|\\P{IsHan}|" + ROLE + "|个人(?:主页|简介))");
@@ -52,7 +54,7 @@ final class HutbFacultyProfile {
         return name(document).filter(candidate -> lookup.matches(AFFILIATION_QUESTION.formatted(Pattern.quote(candidate))));
     }
 
-    /** 解析院系问法。返回的名字只有经已发布条目或校方目录核验后才能对外查询。 */
+    /** 解析院系问法。这里只提取候选姓名，需由调用方进一步核对本地名单。 */
     static Optional<String> requestedName(String question) {
         if (question == null) return Optional.empty();
         var lookup = DIRECTORY_QUESTION.matcher(normalize(question));

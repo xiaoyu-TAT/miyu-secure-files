@@ -35,6 +35,7 @@ class KnowledgeTopicController {
         this.campusEnabled = campusEnabled;
     }
 
+    /** 按 scopeId 分发到校园或团队资料服务。范围未知或对应功能未开启时返回 404。 */
     @GetMapping("/{scopeId}/topics")
     List<KnowledgeWorkflow.Topic> topics(@PathVariable String scopeId, HttpServletRequest request) {
         var subject = KnowledgeController.subject(request);

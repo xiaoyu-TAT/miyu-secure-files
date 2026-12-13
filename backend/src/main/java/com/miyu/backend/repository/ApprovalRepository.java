@@ -28,6 +28,7 @@ public class ApprovalRepository {
         this.db = db;
     }
 
+    /** 以原申请的文件、申请人和动作生成直接 ACL。关联审批人和申请单编号，按 UTC 保存截止时间。 */
     public void grant(UUID grant, RequestRow request, UUID admin, UUID requestId, LocalDateTime now, Instant expiry) {
         db.sql("""
                 INSERT INTO file_acl (id, file_id, subject_id, granted_by, source_access_request_id, permissions,
@@ -38,8 +39,13 @@ public class ApprovalRepository {
     }
 
     /** 撤权只读取目标主体、来源及撤销时间，供幂等判断和审计使用。 */
-    public record Target(UUID subject, UUID request, LocalDateTime revokedAt) {}
+    public record Target(
+            UUID subject,            // 这条授权所授予的账号编号
+            UUID request,            // 产生该授权的申请单编号，可能为空
+            LocalDateTime revokedAt  // 首次撤权的时间，空值表示尚未撤销
+    ) {}
 
+    /** 同时匹配授权编号和文件编号，防止把某个文件的管理权用于撤销另一份文件的授权。 */
     public Optional<Target> target(UUID grantId, UUID fileId) {
         return db.sql("""
                 SELECT subject_id, source_access_request_id, revoked_at FROM file_acl WHERE id = ? AND file_id = ?
@@ -48,10 +54,12 @@ public class ApprovalRepository {
                                 row.getObject("revoked_at", LocalDateTime.class))).optional();
     }
 
+    /** 在业务层已确认尚未撤销后记录撤权时刻，保留授权行以便后续追溯。 */
     public void revoke(UUID grantId, LocalDateTime observedAt) {
         db.sql("UPDATE file_acl SET revoked_at = ? WHERE id = ?").params(observedAt, grantId.toString()).update();
     }
 
+    /** 按创建时间倒序返回该账号在文件上的全部直接授权，包含失效记录，以便区分撤销、到期和从未授权。 */
     public List<Grant> grants(UUID file, UUID subject) {
         return db.sql("""
                 SELECT id, source_access_request_id, expires_at, revoked_at,
@@ -65,6 +73,7 @@ public class ApprovalRepository {
                         row.getObject("revoked_at", LocalDateTime.class))).list();
     }
 
+    /** 管理页按文件查看授权历史，联表取得被授权人姓名，并计算每条授权的当前状态。 */
     public List<AclView> acl(UUID file) {
         return db.sql("""
                 SELECT g.id, g.subject_id, a.display_name, g.permissions, g.source_access_request_id, g.created_at,
@@ -81,6 +90,7 @@ public class ApprovalRepository {
                 .filter(action -> json.contains("\"" + action + "\"")).toList();
     }
 
+    /** 将审批通过的动作编码为数据库中的权限数组。仅申请下载时不额外补授查看权。 */
     private static String permissions(boolean view, boolean download) {
         if (!view) return "[\"DOWNLOAD\"]";
         return download ? "[\"VIEW\",\"DOWNLOAD\"]" : "[\"VIEW\"]";

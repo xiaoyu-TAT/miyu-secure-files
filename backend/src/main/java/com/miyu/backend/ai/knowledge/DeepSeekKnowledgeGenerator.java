@@ -32,9 +32,16 @@ import tools.jackson.databind.json.JsonMapper;
 /** Chat Completions 只负责整理已复核的单份合成短条目。应用持有真实引用，模型只见本轮编号 1。 */
 @Component
 class DeepSeekKnowledgeGenerator {
+    /** 配置决定是否关闭生成、只访问本机模拟服务或使用固定的 DeepSeek 接口。 */
     enum Destination { OFF, LOOPBACK_STUB, DEEPSEEK }
+    /** NOT_RUN 表示流程未进入生成器，DISABLED 表示配置关闭，FALLBACK 表示改用本机原文。 */
     enum State { NOT_RUN, DISABLED, FALLBACK, LOOPBACK_STUB, DEEPSEEK }
-    record Result(State state, List<String> answer) {
+
+    /** 生成阶段的内部结果。最终引用由 KnowledgeAccess 在发布事务中构造。 */
+    record Result(
+            State state, // 本轮调用状态，区分未执行、已关闭、回退以及具体生成来源
+            List<String> answer // 通过响应校验的短句，未成功生成时为空列表
+    ) {
         boolean generated() { return state == State.LOOPBACK_STUB || state == State.DEEPSEEK; }
     }
 
@@ -87,6 +94,10 @@ class DeepSeekKnowledgeGenerator {
                 .connectTimeout(timeout).build();
     }
 
+    /**
+     * 由 KnowledgeWorkflow 传入问题与刚复核的一条候选。先核对调用限制和批准场景，再构造最小请求。
+     * 成功时返回经校验的生成短句。未获准、网络失败或响应异常时返回空列表和状态，由上游摘取原文。
+     */
     Result generate(String question, KnowledgeRetrieval.Match match) {
         if (destination == Destination.OFF) return withoutAnswer(State.DISABLED);
         // start.sh 为本进程关闭 JDK 自带的重试。缺少该约束的启动方式只能本机摘取。
@@ -170,6 +181,10 @@ class DeepSeekKnowledgeGenerator {
         return value.isIntegralNumber() && value.canConvertToInt() && value.asInt() >= 0 ? value.asInt() : null;
     }
 
+    /**
+     * 只接受一次正常结束的纯文本答复，且唯一引用须指向本次发送的编号 1。
+     * 字段结构、回答条数或长度不符时整份回退，JSON 解析异常由 generate 统一处理。
+     */
     private Result decode(JsonNode completion) {
         var choices = completion.path("choices");
         if (!choices.isArray() || choices.size() != 1) return withoutAnswer(State.FALLBACK);
@@ -203,6 +218,7 @@ class DeepSeekKnowledgeGenerator {
 
     static Result withoutAnswer(State state) { return new Result(state, List.of()); }
 
+    /** 配置缺失、越界或格式异常时返回零，使用该限制的生成请求会在发送前停止。 */
     private static int positiveLimit(String configured, int maximum) {
         try {
             int value = Integer.parseInt(configured);
@@ -220,9 +236,11 @@ class DeepSeekKnowledgeGenerator {
 
         boolean hasRemaining() { return remaining.get() > 0; }
 
+        /** 并发问答都可能先看到剩余额度，只有原子扣减前仍有余额的调用才可继续。 */
         boolean tryReserve() { return remaining.getAndUpdate(previous -> Math.max(0, previous - 1)) > 0; }
     }
 
+    /** 按实际收到的字节数限制响应，超限立即取消读取。非成功响应只保留状态，避免处理错误页正文。 */
     private static HttpResponse.BodySubscriber<byte[]> responseBody(HttpResponse.ResponseInfo info) {
         if (info.statusCode() != 200) {
             return HttpResponse.BodySubscribers.replacing(new byte[0]);

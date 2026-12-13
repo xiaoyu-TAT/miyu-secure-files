@@ -4,7 +4,7 @@
 
 ## 页码从一开始，数组从零开始
 
-在 [PdfPreview.render](../../backend/src/main/java/com/miyu/backend/storage/PdfPreview.java#L22) 中，`Loader.loadPDF(body)` 打开文档，`getNumberOfPages()` 得到总页数。接口接收的页码从 1 开始，超出范围先抛出 `400 INVALID_INPUT`。随后取页面边界时执行下面这行。
+在 [PdfPreview.render](../../backend/src/main/java/com/miyu/backend/storage/PdfPreview.java#L28) 中，`Loader.loadPDF(body)` 打开文档，`getNumberOfPages()` 得到总页数。接口接收的页码从 1 开始，超出范围先抛出 `400 INVALID_INPUT`。随后取页面边界时执行下面这行。
 
 ```java
 var bounds = document.getPage(page - 1).getCropBox();
@@ -26,9 +26,9 @@ renderer.setSubsamplingAllowed(true);
 
 ## 对比三条交付路径
 
-[FileServiceImpl.readContent](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L160) 在直接预览 PDF 时返回 PNG，同时传递当前页和总页数。[控制器](../../backend/src/main/java/com/miyu/backend/controller/FileController.java#L115) 把它们放入 `X-Preview-Page` 与 `X-Preview-Pages`。直接预览可展示的图片或文本时，当前实现按原媒体类型返回字节，仅接受第一页。
+[FileServiceImpl.readContent](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L170) 在直接预览 PDF 时返回 PNG，同时传递当前页和总页数。[控制器](../../backend/src/main/java/com/miyu/backend/controller/FileController.java#L122) 把它们放入 `X-Preview-Page` 与 `X-Preview-Pages`。直接预览可展示的图片或文本时，当前实现按原媒体类型返回字节，仅接受第一页。
 
-[SharedPreview.render](../../backend/src/main/java/com/miyu/backend/storage/SharedPreview.java#L29) 对分享预览统一重新绘制。PDF 复用前面的渲染流程，文本按每行最多 55 个码点、每页 28 行排版，图片按尺寸采样。新画布留出边缘，启用水印时在底部绘制标记。下载原件则不会经过这段预览绘制。
+[SharedPreview.render](../../backend/src/main/java/com/miyu/backend/storage/SharedPreview.java#L42) 对分享预览统一重新绘制。PDF 复用前面的渲染流程，文本按每行最多 55 个码点、每页 28 行排版，图片按尺寸采样。新画布留出边缘，启用水印时在底部绘制标记。下载原件则不会经过这段预览绘制。
 
 阅读 `SharedPreview.text` 时，再问一句，为什么用 `codePointAt` 加 `charCount` 逐个移动？部分字符由两个 UTF-16 代码单元表示，按码点推进可以避免在换行时把它们切开。排版使用码点数量，不能把它直接当作屏幕上的像素宽度。
 

@@ -19,12 +19,14 @@ public final class DeepSeekKeyFile {
         if (!configured.isAbsolute()) return "";
         Path project = projectDirectory.toAbsolutePath().normalize();
         Path path = configured.normalize();
+        // 先用仓库入口确认基准目录，再核对磁盘上的实际位置，防止父目录的符号链接指回项目。
         if (path.startsWith(project) || !Files.isRegularFile(project.resolve("start.sh"), LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                 || path.toRealPath().startsWith(project.toRealPath())) return "";
         var permissions = PosixFilePermissions.toString(Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS));
         if (!permissions.equals("rw-------") && !permissions.equals("r--------")) return "";
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            // 多读一个字节区分“恰好到上限”和“内容超长”，防止把截断后的前缀误作有效配置。
             var bytes = input.readNBytes(1025);
             if (bytes.length > 1024) return "";
             String key = new String(bytes, StandardCharsets.UTF_8).strip();

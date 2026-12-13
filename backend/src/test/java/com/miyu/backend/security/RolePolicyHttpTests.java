@@ -63,6 +63,7 @@ class RolePolicyHttpTests {
         registry.add("MIYU_SESSION_SIGNING_KEY", () -> Base64.getEncoder().encodeToString(bytes));
     }
 
+    /** 建立具有不同角色的独立会话测试账号，供本轮策略变更使用。 */
     @BeforeTransaction
     void seedAccounts() {
         fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
@@ -81,6 +82,7 @@ class RolePolicyHttpTests {
         http = MockMvcBuilders.webAppContextSetup(context).build();
     }
 
+    /** 清理本轮模拟账号和策略变更涉及的测试数据。 */
     @AfterTransaction
     void cleanFixtures() {
         fixtures.sql("DELETE FROM account_roles WHERE account_id IN (?,?)").params(member, manager).update();
@@ -89,6 +91,7 @@ class RolePolicyHttpTests {
         fixtures.sql("DELETE FROM departments WHERE id = ?").param(department).update();
     }
 
+    /** 复用已登录会话修改菜单和功能权限，验证提交后旧会话也看到新策略。 */
     @Test
     void authenticatesAndChangesBothPolicyDimensionsForAnExistingSession() throws Exception {
         assertThat(send(post("/api/v1/auth/login").contentType("application/json").content(
@@ -131,6 +134,7 @@ class RolePolicyHttpTests {
                 .param(role).query(Integer.class).single()).isEqualTo(5);
     }
 
+    /** 用户名和邮箱能定位同一账号，每次登录只能按一种标识提交。 */
     @Test
     void usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier() throws Exception {
         for (String identifier : List.of(" USER-" + member.toUpperCase(java.util.Locale.ROOT) + " ",
@@ -147,6 +151,7 @@ class RolePolicyHttpTests {
                 400).get("code").asString()).isEqualTo("INVALID_INPUT");
     }
 
+    /** 先核对请求来源和一次性验证码，账号校验失败也不能重复提交原验证码。 */
     @Test
     void requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials() throws Exception {
         send(post("/api/v1/auth/captcha"), 403);
@@ -160,7 +165,13 @@ class RolePolicyHttpTests {
                 .isEqualTo("INVALID_CAPTCHA");
     }
 
-    private record LoginInput(String email, String password, String captchaId, String captchaAnswer) {}
+    /** 登录测试请求体。不要在断言输出中打印整个对象。 */
+    private record LoginInput(
+            String email,         // 合成账号邮箱
+            String password,      // 测试中仅用于提交的密码
+            String captchaId,     // 本次签发的验证码编号
+            String captchaAnswer  // 该验证码对应的合成答案
+    ) {}
 
     /** 同一合成会话从登录到退出。只断言 Cookie 属性和等值关系，失败时也不输出凭证内容。 */
     @Test

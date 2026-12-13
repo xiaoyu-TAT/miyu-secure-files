@@ -27,13 +27,24 @@ public class ShareRepository {
         this.db = db;
     }
 
-    public record Locator(UUID id, UUID file) {}
-    public record Invite(UUID invitee, LocalDateTime revokedAt) {}
+    /** 先定位两条记录，再按统一顺序获取行锁。 */
+    public record Locator(
+            UUID id,   // 分享业务编号
+            UUID file  // 关联文件编号，先锁定该文件
+    ) {}
 
+    /** 单个收件人的邀请记录，撤回邀请保留原有记录。 */
+    public record Invite(
+            UUID invitee,            // 受邀账号编号
+            LocalDateTime revokedAt  // 该账号被单独撤回邀请的时刻，未撤回时为空
+    ) {}
+
+    /** 以共享锁固定创建者账号，角色撤权取得该账号排他锁后才能扫描并终止受影响的分享。 */
     public void lockCreator(UUID creator) {
         db.sql("SELECT id FROM accounts WHERE id = ? FOR SHARE").param(creator.toString()).query(String.class).single();
     }
 
+    /** 登记文件、创建者、期限、领取限制和校验值。原始链接与口令不进入分享表。 */
     public void insert(Share share, byte[] linkHash) {
         db.sql("""
                 INSERT INTO file_shares (id, file_id, creator_id, link_hash, permission, password_hash,
@@ -43,21 +54,25 @@ public class ShareRepository {
                         share.max()).update();
     }
 
+    /** 为指定分享新增一条受邀账号关系，后续可按账号独立撤回。 */
     public void invite(UUID id, UUID invitee) {
         db.sql("INSERT INTO file_share_invitations (share_id, invitee_id) VALUES (?, ?)")
                 .params(id.toString(), invitee.toString()).update();
     }
 
+    /** 按创建时间倒序取本人发出的分享，由业务层统一计算实时状态后再筛选和分页。 */
     public List<Share> findByCreator(UUID creator) {
         return db.sql("SELECT * FROM file_shares WHERE creator_id = ? ORDER BY created_at DESC, id")
                 .param(creator.toString()).query(ShareRepository::row).list();
     }
 
+    /** 登记创建人主动撤销整条分享的时间及原因，区别于因失权而自动终止。 */
     public void revoke(UUID id, LocalDateTime now) {
         db.sql("UPDATE file_shares SET revoked_at = ?, revocation_reason = 'MANUAL' WHERE id = ?")
                 .params(now, id.toString()).update();
     }
 
+    /** 只更新指定分享下该账号的撤回时间，保留其他收件人的邀请记录。 */
     public void revokeInvitation(UUID id, UUID recipient, LocalDateTime now) {
         db.sql("UPDATE file_share_invitations SET revoked_at = ? WHERE share_id = ? AND invitee_id = ?")
                 .params(now, id.toString(), recipient.toString()).update();
@@ -93,6 +108,7 @@ public class ShareRepository {
                 """).param(roleId).query(String.class).list();
     }
 
+    /** 按文件和分享编号顺序查找创建者仍未撤销且未到期的分享，供角色变更后逐条复查。 */
     public List<Locator> activeByCreator(String account, LocalDateTime at) {
         return db.sql("""
                 SELECT id, file_id FROM file_shares
@@ -107,16 +123,19 @@ public class ShareRepository {
                 .params(id.toString(), recipient.toString()).update();
     }
 
+    /** 用创建者账号和分享业务编号共同定位记录，其他人的分享不会出现在查询结果中。 */
     public Optional<Locator> findOwned(UUID id, UUID creator) {
         return db.sql("SELECT id, file_id FROM file_shares WHERE id = ? AND creator_id = ?")
                 .params(id.toString(), creator.toString()).query(ShareRepository::locator).optional();
     }
 
+    /** 收件人入口通过链接摘要定位分享。找到记录后仍需检查邀请、期限和凭证。 */
     public Optional<Locator> findByLink(byte[] hash) {
         return db.sql("SELECT id, file_id FROM file_shares WHERE link_hash = ?")
                 .param(hash).query(ShareRepository::locator).optional();
     }
 
+    /** 按分享编号独占分享行，串行处理领取计数、签发和撤回。调用前必须先锁文件。 */
     public Share lockShare(UUID id) {
         return db.sql("SELECT * FROM file_shares WHERE id = ? FOR UPDATE").param(id.toString())
                 .query(ShareRepository::row).single();
@@ -134,21 +153,26 @@ public class ShareRepository {
                 .optional();
     }
 
+    /** 按分享和账号查邀请。空结果表示从未受邀，存在记录时还需检查是否已撤回。 */
     public Optional<Invite> invitation(UUID id, UUID recipient) {
         return db.sql("SELECT revoked_at FROM file_share_invitations WHERE share_id = ? AND invitee_id = ?")
                 .params(id.toString(), recipient.toString()).query((row, index) -> new Invite(recipient, time(row, "revoked_at")))
                 .optional();
     }
 
+    /** 按账号编号列出分享的全部邀请，包括已撤回的记录，供创建者管理页面展示。 */
     public List<Invite> invitations(UUID id) {
         return db.sql("SELECT invitee_id, revoked_at FROM file_share_invitations WHERE share_id = ? ORDER BY invitee_id")
                 .param(id.toString()).query((row, index) -> new Invite(uuid(row, "invitee_id"),
                         time(row, "revoked_at"))).list();
     }
 
+    /** 将查询结果中的分享编号和文件编号配对，供后续按固定顺序加锁。 */
     private static Locator locator(ResultSet row, int index) throws SQLException {
         return new Locator(uuid(row, "id"), uuid(row, "file_id"));
     }
+
+    /** 映射分享规则和已用次数。领取上限使用可空整数，以便区分不限次数和已用完次数。 */
     private static Share row(ResultSet row, int index) throws SQLException {
         return new Share(uuid(row, "id"), uuid(row, "file_id"), uuid(row, "creator_id"), row.getString("permission"),
                 row.getString("password_hash"), row.getBoolean("watermark"), time(row, "created_at"),
@@ -160,6 +184,7 @@ public class ShareRepository {
         String value = row.getString(field);
         return value == null ? null : UUID.fromString(value);
     }
+    /** 按库中约定的 UTC 读取分享时间，无撤销时间等可选值时保留 null。 */
     private static LocalDateTime time(ResultSet row, String field) throws SQLException {
         return row.getObject(field, LocalDateTime.class);
     }

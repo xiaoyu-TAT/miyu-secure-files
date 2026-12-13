@@ -1,32 +1,46 @@
+/**
+ * 浏览器演示原型的入口。index.html 先加载 data.js 的合成数据，再运行本文件。
+ * 阅读时可从末尾的 render 开始，沿页面按钮的 data-action 找到 handleAction，再按表单的 data-form 查 processForm。
+ * 账号、文件元数据和审计都在浏览器内模拟。真实工作台的身份、权限和文件交付由后端独立判断。
+ */
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#overlay');
 const notice = document.querySelector('#notice');
+
+// state 保存可恢复的演示数据，ui 只服务当前页面交互，刷新后不保留选择、队列和分享凭证。
 const storageKey = 'miyu-prototype-v1';
 const state = loadState();
 const ui = {
-  page: 1,
-  view: 'list',
-  mobile: false,
-  collapsed: false,
-  q: '',
-  type: '',
-  level: '',
-  sort: 'UPDATED_DESC',
-  scope: 'ALL',
-  parentId: '',
-  auditCategory: '',
-  auditOutcome: '',
-  auditFrom: '',
-  auditTo: '',
-  auditQuery: '',
-  alertStatus: '',
-  accessTab: 'REQUESTS',
-  selected: new Set(),
-  uploadQueue: [],
-  uploading: false,
-  searchIndex: 0,
-  shareTicket: null,
+  // 文件列表与导航
+  page: 1, // 文件分页，从第 1 页开始
+  view: 'list', // 列表或网格展示方式
+  mobile: false, // 窄屏侧栏是否展开
+  collapsed: false, // 宽屏侧栏是否折叠
+  q: '', // 文件名或所有者关键词
+  type: '', // 文件扩展名筛选项
+  level: '', // 文件密级筛选项
+  sort: 'UPDATED_DESC', // 文件排序方式，默认按更新时间倒序
+  scope: 'ALL', // 文件范围，如全部、收藏或与我共享
+  parentId: '', // 当前目录编号，空串代表根目录
+
+  // 审计、告警与权限管理
+  auditCategory: '', // 审计事件类别
+  auditOutcome: '', // 审计结果，如成功或被拒绝
+  auditFrom: '', // 审计起始日，包含当日
+  auditTo: '', // 审计结束日，包含当日
+  auditQuery: '', // 审计检索词，支持追踪号和业务编号
+  alertStatus: '', // 告警处置状态筛选项
+  accessTab: 'REQUESTS', // 权限管理当前页签
+
+  // 单次交互中暂存的选择、队列与验证结果
+  selected: new Set(), // 待批量操作的文件编号，集合自动去重
+  uploadQueue: [], // 本轮选择的文件或演示条目
+  uploading: false, // 模拟进度运行期间阻止换队列
+  searchIndex: 0, // 全局搜索中键盘选中的结果下标
+  shareTicket: null, // 接收人临时凭证，仅在本页内存中保留
 };
+
+// 原型按文件名后缀演示上传筛选，实际服务另有文件内容校验和大小限制。
 const fileTypes = [
   'PDF',
   'XLSX',
@@ -42,6 +56,8 @@ const fileTypes = [
   'CSV',
   'ZIP',
 ];
+
+// 文件列表分页与演示时限。直接授权按天设置，分享验证凭证按毫秒计时，二者各自到期。
 const pageSize = 6;
 const demoShareSessionMs = 5 * 60 * 1000;
 const aclDefaultDays = 7;
@@ -53,6 +69,8 @@ const aclPermissionLabels = {
   SHARE: '创建分享',
   MANAGE_ACL: '管理文件授权',
 };
+
+// SVG 路径由 icon 统一包装，按钮和导航只需指定图标名称。
 const iconPaths = {
   shield:
     '<path d="M12 22s7-3 7-11V6l-7-3-7 3v5c0 8 7 11 7 11Z"/><path d="m9 12 2 2 4-4"/>',
@@ -83,6 +101,7 @@ const iconPaths = {
   star: '<path d="m12 3 2.7 5.6 6.2.9-4.5 4.4 1.1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.5l6.2-.9Z"/>',
 };
 
+/** 优先恢复本浏览器保存的状态，并为旧版受限文件补齐指定申请人。首次使用或读取失败时复制初始数据。 */
 function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -100,11 +119,15 @@ function loadState() {
     hasSession: true,
   };
 }
+
+/** 写入本机浏览器存储。存储受限或空间不足时仍能在内存中继续演示，刷新后可能丢失本次改动。 */
 function save() {
   try {
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch {}
 }
+
+/** 将动态文本中的 HTML 特殊字符转义，再插入页面文字或带引号的属性。 */
 function safe(value = '') {
   return String(value ?? '').replace(
     /[&<>"']/g,
@@ -114,9 +137,13 @@ function safe(value = '') {
       ],
   );
 }
+
+/** 从预设路径生成装饰性图标。缺少指定图标时用文件图标代替。 */
 function icon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.file}</svg>`;
 }
+
+/** 生成带动作名和对象编号的按钮。纯图标按钮另设可读名称，点击后由统一监听器分发。 */
 function button(
   label,
   action,
@@ -131,24 +158,32 @@ function button(
 ) {
   return `<button type="button" class="btn ${style} ${iconOnly ? 'icon-only' : ''}" data-action="${action}" data-id="${safe(id)}"${iconOnly ? ` aria-label="${safe(label)}" title="${safe(label)}"` : ''}${disabled ? ' disabled' : ''}${current ? ' aria-current="page"' : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span>${safe(label)}</span>`}</button>`;
 }
+
+// 以下模板复用表单按钮、状态标签和品牌标记，调用方只传展示内容与样式。
 const submitButton = (label) =>
   `<button class="btn primary" type="submit">${safe(label)}</button>`;
 const badge = (label, tone = '') =>
   `<span class="pill ${tone}">${safe(label)}</span>`;
 const brand = () =>
   `<div class="brand"><span class="brand-mark">${icon('shield')}</span><span>密屿</span></div>`;
+
+// 页面只查当前状态中的集合。账号按 userId 定位，旧版存档未指定账号时才取角色默认成员。
 const data = () => state.data;
 const entry = (id) => data().entries.find((item) => item.id === id);
 const person = (id) => data().users.find((item) => item.id === id);
 const user = () => person(state.userId || roleUsers[state.role]);
 const dept = (id) =>
   data().departments.find((item) => item.id === id)?.name || '—';
+
+// 先看登录与账号状态，再判断角色能否使用功能。具体某个文件还要经过 hasFilePermission。
 const can = (permission) =>
   state.hasSession &&
   user()?.status === 'ACTIVE' &&
   (data().rolePermissions[state.role] || []).includes(permission);
 const isAdmin = () => state.role === 'ADMIN';
 const demoUserIds = [...Object.values(roleUsers), 'u3'];
+
+// 审批决定、直接授权的生效状态和分享状态分开显示，审计动作则按代码转换成可读名称。
 const aclStateLabels = {
   ACTIVE: '生效中',
   EXPIRED: '授权已到期',
@@ -184,12 +219,16 @@ const accessReasonLabels = {
   DOWNLOAD_NOT_GRANTED: '你可以查看此文件，但尚无下载权限。',
   NOT_FOUND: '此文件已被移除或不可见。',
 };
+
+// 各类记录用不同前缀便于追踪。这里生成的是浏览器演示编号，不参与真实服务的身份校验。
 const uid = (prefix) =>
   prefix +
   (crypto.randomUUID?.() ||
     Date.now().toString(36) + Math.random().toString(36).slice(2));
 const now = () => new Date().toISOString();
 const typeOf = (file) => file.name.split('.').pop().toUpperCase();
+
+// 允许登记的附件中只有部分格式提供模拟预览，下载资格另行判定。
 const supportsPreview = (file) =>
   ['PDF', 'PNG', 'JPG', 'JPEG', 'TXT'].includes(typeOf(file));
 const normalize = (text) =>
@@ -197,6 +236,8 @@ const normalize = (text) =>
     .trim()
     .toLocaleLowerCase();
 const includes = (text, q) => normalize(text).includes(normalize(q));
+
+// 存档时间使用 ISO 字符串，界面统一按上海时区显示，审计和到期时间可精确到秒。
 const formatTime = (date, precise = false) =>
   date
     ? new Intl.DateTimeFormat('zh-CN', {
@@ -222,6 +263,7 @@ const fileLevel = (file) =>
     }[file.securityLevel],
   );
 
+/** 读取直接授权的截止时间。兼容只记录创建时间的旧授权，无法推算时返回空值。 */
 function grantExpiry(grant) {
   if (grant.expiresAt) return grant.expiresAt;
   const createdAt = Date.parse(grant.createdAt);
@@ -229,27 +271,37 @@ function grantExpiry(grant) {
     ? new Date(createdAt + aclDefaultDays * dayMs).toISOString()
     : null;
 }
+
+/** 撤销优先于到期。截止时间无效或已经到达时均视为失效，避免旧记录意外长期生效。 */
 function grantStatus(grant) {
   if (grant.revokedAt) return 'REVOKED';
   return Date.parse(grantExpiry(grant)) > Date.now() ? 'ACTIVE' : 'EXPIRED';
 }
+
+/** 按文件和成员同时查找，保留该成员的历史授权供审计与拒绝提示使用。 */
 function grantsFor(file, userId = user().id) {
   return data().grants.filter(
     (grant) => grant.fileId === file.id && grant.userId === userId,
   );
 }
+
+/** 只要仍有一条有效授权包含本次操作，就返回这条记录。撤销其他授权不会覆盖它。 */
 function effectiveGrant(file, permission, actor = user()) {
   return grantsFor(file, actor.id).find(
     (grant) =>
       grantStatus(grant) === 'ACTIVE' && grant.permissions.includes(permission),
   );
 }
+
+/** 成员必须处于启用状态，且角色允许进入文件工作区，才继续判断具体文件权限。 */
 function isFileMember(actor) {
   return (
     actor?.status === 'ACTIVE' &&
     (data().rolePermissions[actor.role] || []).includes('MANAGE_FILES')
   );
 }
+
+/** 原型中所有者有基础访问权。其他成员需满足共享或同部门条件，同时文件不能标记为受限或私有。 */
 function baseFileAccess(file, actor = user()) {
   return (
     file.ownerId === actor.id ||
@@ -258,6 +310,11 @@ function baseFileAccess(file, actor = user()) {
       (file.shared || file.departmentId === actor.departmentId))
   );
 }
+
+/**
+ * 文件权限判断的共同入口。先排除已删除文件和无文件功能的账号，再检查所有权、基础访问或直接授权。
+ * 共享和同部门只提供基础查看与下载，创建分享、管理授权等能力需要单独判断。
+ */
 function hasFilePermission(file, permission, actor) {
   return Boolean(
     file &&
@@ -269,28 +326,42 @@ function hasFilePermission(file, permission, actor) {
       effectiveGrant(file, permission, actor)),
   );
 }
+
+/** 查看入口要求当前浏览器有演示会话，再按当前账号核对文件。 */
 function mayView(file) {
   return state.hasSession && hasFilePermission(file, 'VIEW', user());
 }
+
+/** 重命名、移动和删除等编辑操作仅向可查看文件的所有者开放。 */
 function mayEdit(file) {
   return mayView(file) && file.ownerId === user().id;
 }
+
+/** 下载需要同时具备查看和下载能力，仅持有其中一项无法下载。 */
 function mayDownload(file) {
   return mayView(file) && hasFilePermission(file, 'DOWNLOAD', user());
 }
+
+/** 管理文件授权独立检查 MANAGE_ACL，避免把审批能力等同于管理所有文件。 */
 function mayManageAcl(file) {
   return state.hasSession && hasFilePermission(file, 'MANAGE_ACL', user());
 }
+
+/** 预览分享要求创建者具备查看与分享权。若允许接收人下载，创建者还须保有下载权。 */
 function sharePermissions(permission) {
   return permission === 'DOWNLOAD'
     ? ['VIEW', 'SHARE', 'DOWNLOAD']
     : ['VIEW', 'SHARE'];
 }
+
+/** 创建时检查当前账号，日后读取分享时可传入原创建者，复核其权限是否仍完整。 */
 function mayShare(file, permission = 'PREVIEW', actor = user()) {
   return sharePermissions(permission).every((action) =>
     hasFilePermission(file, action, actor),
   );
 }
+
+/** 确认申请人是文件所有者预先指定的在用文件成员。提交和审批时共用这项判断。 */
 function isEligibleApplicant(file, actor) {
   return Boolean(
     file &&
@@ -300,12 +371,18 @@ function isEligibleApplicant(file, actor) {
     isFileMember(actor),
   );
 }
+
+/** 判断当前登录人能否通过文件申请入口发起流程。是否已获授权由申请处理器另查。 */
 function isRequestable(file) {
   return state.hasSession && isEligibleApplicant(file, user());
 }
+
+/** 即使角色可以审批，也不能自行决定自己的申请。 */
 function mayDecide(request) {
   return can('APPROVE_ACCESS') && request.applicantId !== user().id;
 }
+
+/** 审批表单和直接授权表单共用有效期控件。短时选项方便当场观察授权到期。 */
 function aclDurationFields() {
   return (
     input(
@@ -317,6 +394,8 @@ function aclDurationFields() {
     ) + check('30 秒（仅本地演示到期）', 'demoShortAcl', false)
   );
 }
+
+/** 天数越界或不是整数时返回 null，否则按当前时间计算截止点。短时演示固定为 30 秒。 */
 function aclDeadline(values) {
   const days = Number(values.get('aclDays') ?? aclDefaultDays);
   if (!Number.isInteger(days) || days < 1 || days > aclMaxDays) return null;
@@ -324,6 +403,8 @@ function aclDeadline(values) {
     Date.now() + (values.has('demoShortAcl') ? 30000 : days * dayMs),
   ).toISOString();
 }
+
+/** 在访问被拒绝后解释原因。优先查相关授权是否失效，无权获知文件信息的账号只看到不可见提示。 */
 function denialReason(file, permission) {
   if (!file || file.trashedAt || !can('MANAGE_FILES'))
     return { reasonCode: 'NOT_FOUND' };
@@ -337,6 +418,8 @@ function denialReason(file, permission) {
     return { reasonCode: 'DOWNLOAD_NOT_GRANTED' };
   return { reasonCode: isRequestable(file) ? 'NO_GRANT' : 'NOT_FOUND' };
 }
+
+/** 按最新在前的顺序追加原型审计。id 识别这条事件，requestId 为演示追踪号，context 补充业务关联编号和结果原因。 */
 function record(
   category,
   action,
@@ -346,20 +429,22 @@ function record(
   context = {},
 ) {
   data().audits.unshift({
-    id: uid('e'),
-    requestId: uid('trace-'),
-    actorId: user().id,
-    category,
-    action,
-    targetName,
-    outcome,
-    detail,
-    occurredAt: now(),
-    sourceIp: null,
-    risk: outcome === 'DENIED' ? 'HIGH' : 'LOW',
-    ...context,
+    id: uid('e'), // 本条演示审计事件的编号
+    requestId: uid('trace-'), // 本次操作的模拟追踪号，独立于业务申请编号
+    actorId: user().id, // 默认取当前账号，分享接收等场景可由 context 指定
+    category, // 事件类别，供审计列表分组筛选
+    action, // 发生的具体业务动作
+    targetName, // 展示对象名称，拒绝时可能隐藏
+    outcome, // 本轮操作的执行结果
+    detail, // 事件的补充说明
+    occurredAt: now(), // 原型浏览器记录的发生时刻
+    sourceIp: null, // 浏览器演示不采集服务端来源地址
+    risk: outcome === 'DENIED' ? 'HIGH' : 'LOW', // 原型将被拒绝的操作标为高风险
+    ...context, // 补充或覆盖动作特有的审计字段
   });
 }
+
+/** 把查看、下载及其拒绝关联到具体授权或基础权限。对象不可见时不把文件名带入该条记录。 */
 function recordFileAccess(action, file, permission, denial) {
   const allowed = !denial;
   const grant =
@@ -385,6 +470,8 @@ function recordFileAccess(action, file, permission, denial) {
   );
 }
 let noticeTimer;
+
+/** 显示短时操作反馈。新消息会取消旧计时器，避免刚出现的提示被提前关闭。 */
 function notify(message) {
   clearTimeout(noticeTimer);
   notice.textContent = message;
@@ -399,6 +486,8 @@ function notify(message) {
     if (notice.matches(':popover-open')) notice.hidePopover();
   }, 2800);
 }
+
+/** 将主题偏好映射到根元素的 data-theme。选择跟随系统时，系统外观变化会重新计算。 */
 function setTheme() {
   document.documentElement.dataset.theme =
     state.theme === 'system'
@@ -408,9 +497,13 @@ function setTheme() {
       : state.theme;
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', setTheme);
+
+/** 从地址片段读取页名，后面的文件编号或分享标识留给具体页面解析。 */
 function locationPage() {
   return location.hash.slice(1).split('/')[0] || 'home';
 }
+
+/** 切换页面或文件范围时清空旧筛选和选择。地址不变时直接刷新，否则交给 hashchange 统一渲染。 */
 function go(page, { q = '', parentId = '', scope = 'ALL' } = {}) {
   ui.mobile = false;
   ui.q = q;
@@ -424,24 +517,34 @@ function go(page, { q = '', parentId = '', scope = 'ALL' } = {}) {
   if (locationPage() === page && location.hash) render();
   else location.hash = page;
 }
+
+/** 共用一个原生弹窗容器，替换标题和正文后聚焦首个自动聚焦控件。mode 决定普通、宽版或抽屉布局。 */
 function openDialog(title, body, mode = '') {
   dialog.className = mode;
   dialog.innerHTML = `<div class="dialog-inner"><header class="dialog-head"><h2 id="dialog-title">${safe(title)}</h2>${button('关闭', 'close', { style: 'ghost', glyph: 'close', iconOnly: true })}</header>${body}</div>`;
   if (!dialog.open) dialog.showModal();
   dialog.querySelector('[autofocus]')?.focus();
 }
+
+/** 导航和取消操作共用关闭入口，当前没有弹窗时保持原状。 */
 function closeDialog() {
   if (dialog.open) dialog.close();
 }
+
+/** 生成表单并写入提交类型与目标编号。接收人验证嵌在分享页中，使用页面自己的返回按钮。 */
 function form(name, body, label, id = '') {
   return `<form class="form" data-form="${name}" data-id="${safe(id)}">${body}<p class="form-error" role="alert"></p><div class="form-actions">${name === 'redeem' ? '' : button('取消', 'close', { style: 'ghost cancel-form' })}${submitButton(label)}</div></form>`;
 }
+
+// 基础输入控件接收展示标签、表单键与初始值。提交时按这些键从 FormData 取值。
 const input = (label, name, type = 'text', value = '', attrs = '') =>
   `<label>${safe(label)}<input name="${name}" type="${type}" value="${safe(value)}" ${attrs}></label>`;
 const area = (label, name, value = '') =>
   `<label>${safe(label)}<textarea name="${name}" rows="3" required maxlength="500">${safe(value)}</textarea></label>`;
 const check = (label, name, value) =>
   `<label class="check"><input name="${name}" type="checkbox"${value ? ' checked' : ''}>${safe(label)}</label>`;
+
+/** 将代码和中文名称的映射转为选项，按当前代码标出选中项。 */
 function options(map, value) {
   return Object.entries(map)
     .map(
@@ -455,6 +558,8 @@ const select = (label, name, map, value, attrs = '') =>
 const error = (form, message) => {
   form.querySelector('.form-error').textContent = message;
 };
+
+// 页头、分区、空状态、表格和详情列表复用相同的页面结构。
 const head = (title, summary, tools = '') =>
   `<div class="page-head"><div><h1>${safe(title)}</h1>${summary ? `<p>${safe(summary)}</p>` : ''}</div><div class="actions">${tools}</div></div>`;
 const section = (title, body, tools = '') =>
@@ -466,6 +571,7 @@ const table = (headings, rows) =>
 const detailList = (items) =>
   `<dl class="field-list">${items.map(([label, value]) => `<div><dt>${safe(label)}</dt><dd>${safe(value)}</dd></div>`).join('')}</dl>`;
 
+// 导航项依次保存标题、图标和可选的功能权限。侧栏过滤和直接访问页面共用这份定义。
 const nav = {
   home: ['工作台', 'shield'],
   files: ['全部文件', 'folder', 'MANAGE_FILES'],
@@ -477,6 +583,8 @@ const nav = {
   alerts: ['安全告警', 'alert', 'VIEW_AUDIT'],
   policy: ['安全策略', 'settings', 'MANAGE_POLICY'],
 };
+
+/** 按功能权限生成导航，只显示可读的固定空间。底部容量条使用固定演示数据。 */
 function sidebar(page) {
   const screenLink = ([key, [name, glyph]]) =>
     `<button type="button" class="nav-item ${key === page ? 'is-active' : ''}" data-action="nav" data-id="${key}" title="${name}"${key === page ? ' aria-current="page"' : ''}>${icon(glyph)}<span>${name}</span></button>`;
@@ -505,12 +613,18 @@ function sidebar(page) {
     <div class="side-bottom">${can('MANAGE_FILES') ? `<div class="storage-line"><span>存储空间</span><span>24.8 / 100 GB · 示例</span></div><progress value="24.8" max="100" aria-label="演示存储使用率"></progress>` : ''}
     <button type="button" class="account" data-action="account"><span class="account-main"><span class="avatar">${safe(user().name.slice(-1))}</span><span class="side-meta">${safe(user().name)}<small>${safe(dept(user().departmentId))} · ${roles[state.role]}</small></span></span><span class="side-meta">${icon('settings')}</span></button></div></aside>`;
 }
+
+/** 生成可点击的文件夹卡片。工作台保留的受限演示入口以锁图标区分。 */
 function folderCards(folders) {
   return `<div class="grid">${folders.map((f) => `<button type="button" class="folder-card" data-action="open" data-id="${f.id}">${icon(f.restricted && !mayView(f) ? 'lock' : 'folder')}<strong>${safe(f.name)}</strong><small>${safe(f.description || dept(f.departmentId))}</small></button>`).join('')}</div>`;
 }
+
+/** 按当前账号还原最近访问顺序，并重新排除已移除或已失权的文件。 */
 function recent() {
   return (data().recent[user().id] || []).map(entry).filter(mayView);
 }
+
+/** 按文件功能切换工作台。文件成员看到固定空间与最近文件，其他演示身份看到审计与告警概况。 */
 function workbench() {
   if (!can('MANAGE_FILES'))
     return (
@@ -542,6 +656,8 @@ function workbench() {
   ${section('最近使用', fileTable(recent().slice(0, 3), false), button('全部文件', 'nav', { id: 'files', style: 'ghost small' }))}
   <div class="strip">${button(isAdmin() ? '查看待审申请' : '查看我的申请', 'requests', { glyph: 'lock', style: 'ghost' })}${isAdmin() ? button('查看安全告警', 'nav', { id: 'alerts', glyph: 'alert', style: 'ghost' }) : ''}</div>`;
 }
+
+/** 把调用方已筛选的文件绘制为表格。首页关闭勾选，文件列表则允许批量选择。 */
 function fileTable(files, selectable = true) {
   if (!files.length)
     return empty('这里还没有文件', '上传文件后，文件会出现在这里。');
@@ -565,6 +681,8 @@ function fileTable(files, selectable = true) {
     ),
   );
 }
+
+/** 先筛出可读条目，再按业务范围、文件名或所有者及密级等条件缩小结果。输入关键词时允许跨目录查找。 */
 function matchingEntries() {
   const mine = user().id;
   const scopes = {
@@ -592,6 +710,8 @@ function matchingEntries() {
         : b.updatedAt.localeCompare(a.updatedAt),
   );
 }
+
+/** 文件夹单独显示，文件按页排列。条件变化导致总页数减少时把当前页收回有效范围。 */
 function fileResults() {
   const items = matchingEntries();
   const folders = items.filter(
@@ -626,6 +746,8 @@ function fileResults() {
       : '')
   );
 }
+
+/** 文件区与共享空间复用目录、搜索和视图控件，具体结果由 fileResults 生成。 */
 function filesPage(page) {
   const folder = entry(ui.parentId);
   const title = folder?.name || (page === 'spaces' ? '共享空间' : '全部文件');
@@ -666,9 +788,13 @@ function filesPage(page) {
     }<div id="file-results">${fileResults()}</div>`
   );
 }
+
+/** 将一组名称与数值绘制为统计卡片，计数范围由各业务页决定。 */
 function stats(items) {
   return `<div class="stat-grid">${items.map(([label, count]) => `<div class="stat"><small>${safe(label)}</small><strong>${safe(count)}</strong></div>`).join('')}</div>`;
 }
+
+/** 判断密级与分享范围是否兼容。高度机密不允许分享，持链接访问还需公开密级和策略许可。 */
 function sharePolicyAllows(file, audience) {
   return (
     file.securityLevel !== 'RESTRICTED' &&
@@ -678,6 +804,8 @@ function sharePolicyAllows(file, audience) {
       : ['INVITED', 'ORGANIZATION'].includes(audience))
   );
 }
+
+/** 检查原创建者是否仍能授予该分享包含的全部权限。首次失权就写入撤销时间并记审计，恢复权限也不重开旧链接。 */
 function terminateShareIfUnauthorized(share, cause = {}) {
   const file = entry(share.fileId);
   if (
@@ -702,6 +830,8 @@ function terminateShareIfUnauthorized(share, cause = {}) {
   });
   return true;
 }
+
+/** 逐一复核已有分享，仅在确实终止分享时保存。cause 可将失权事件关联到本次撤权操作。 */
 function reconcileShares(cause = {}) {
   let changed = false;
   for (const share of data().shares) {
@@ -709,6 +839,8 @@ function reconcileShares(cause = {}) {
   }
   if (changed) save();
 }
+
+/** 先处理创建者失权，再按撤销、文件及策略可用性、到期和次数上限计算当前分享状态。 */
 function statusOfShare(share) {
   if (terminateShareIfUnauthorized(share)) save();
   if (share.revokedAt) return 'REVOKED';
@@ -725,9 +857,13 @@ function statusOfShare(share) {
     return 'EXHAUSTED';
   return 'ACTIVE';
 }
+
+/** 新版链接标识与业务编号分开存放，旧演示存档才回退到分享编号。 */
 function linkTokenOf(share) {
   return share.linkToken || share.id;
 }
+
+/** 按内部编号查找仅属于当前创建人的分享，供详情、复制和撤销操作共用。 */
 function managedShare(id) {
   return can('MANAGE_FILES')
     ? data().shares.find(
@@ -735,6 +871,8 @@ function managedShare(id) {
       )
     : undefined;
 }
+
+/** 按访问范围核对接收身份。企业成员需启用，指定邀请还需账号一致且邀请未撤销。通过时返回 null。 */
 function shareRecipientDenial(share, account) {
   if (share.audience === 'LINK') return null;
   if (
@@ -746,6 +884,8 @@ function shareRecipientDenial(share, account) {
     ? 'SHARE_INVITATION_REVOKED'
     : null;
 }
+
+/** 记录分享创建、验证、读取和撤销。管理事件关联受邀人，读取事件关联实际接收人，拒绝记录隐藏文件名。 */
 function recordShare(
   action,
   share,
@@ -764,7 +904,7 @@ function recordShare(
     {
       actorId,
       targetId: share.fileId,
-      // Legacy demo links used the internal ID in the URL. Keep that value out of audit output.
+      // 旧演示链接曾直接使用内部编号，因此旧记录也要从审计中省略该值。
       shareId: share.linkToken ? share.id : null,
       subjectId: [
         'SHARE_CREATED',
@@ -779,6 +919,8 @@ function recordShare(
     },
   );
 }
+
+/** 已验证的分享每次读取仍要核对状态、凭证、接收人和操作。次数用尽只阻止新的验证，既有有效凭证仍可继续使用。 */
 function sharedReadDenial(share, ticket, permission) {
   const status = statusOfShare(share);
   if (!['ACTIVE', 'EXHAUSTED'].includes(status))
@@ -795,6 +937,8 @@ function sharedReadDenial(share, ticket, permission) {
     return 'PREVIEW_UNSUPPORTED';
   return null;
 }
+
+/** 只列出当前用户创建的分享，按最新状态展示到期时间、使用次数和管理入口。 */
 function sharesPage() {
   const rows = data()
     .shares.filter((s) => s.creatorId === user().id)
@@ -814,6 +958,8 @@ function sharesPage() {
         ))
   );
 }
+
+/** 列出当前所有者或管理员可见的回收项，保留截止时间按删除时刻和策略天数推算。 */
 function trashPage() {
   const rows = data()
     .entries.filter(
@@ -830,6 +976,8 @@ function trashPage() {
       : empty('回收站为空', '删除的文件会暂存在这里。', '', 'trash'))
   );
 }
+
+/** 按权限生成可用页签。切换身份后若旧页签不再可见，回到申请列表。 */
 function accessPage() {
   const tabs = {
     ACL: '文件授权',
@@ -865,6 +1013,8 @@ function accessPage() {
   };
   return header + bar + views[ui.accessTab]();
 }
+
+/** 仅列出当前账号可以维护直接授权的文件，普通可读文件不会自动进入此列表。 */
 function fileAclTable() {
   const files = data().entries.filter(
     (file) => file.kind === 'FILE' && mayManageAcl(file),
@@ -882,6 +1032,8 @@ function fileAclTable() {
     ),
   );
 }
+
+/** 审批人可看队列，普通成员仅看本人申请。审批结果与后续授权是否到期或撤销分别显示。 */
 function requestsTable() {
   const rows = data()
     .requests.filter(
@@ -910,6 +1062,8 @@ function requestsTable() {
         'lock',
       );
 }
+
+/** 将账号关联到部门和角色名称，并展示当前启停状态与编辑入口。 */
 function membersTable() {
   return table(
     ['成员', '邮箱', '部门', '角色', '状态', ['操作', 'right']],
@@ -919,6 +1073,8 @@ function membersTable() {
     ),
   );
 }
+
+/** 按角色汇总成员人数，提供角色级功能权限的查看与编辑入口。 */
 function rolesTable() {
   return table(
     ['角色', '成员数', ['操作', 'right']],
@@ -928,6 +1084,8 @@ function rolesTable() {
     ),
   );
 }
+
+/** 按部门列出直属成员数和上级部门，便于管理组织层级。 */
 function departmentsTable() {
   return table(
     ['部门', '上级部门', '成员数', ['操作', 'right']],
@@ -937,6 +1095,8 @@ function departmentsTable() {
     ),
   );
 }
+
+/** 普通成员查看被拒绝的分享活动时隐藏关联编号、权限和期限。返回副本，保留原始演示记录。 */
 function auditForViewer(event) {
   if (
     !can('VIEW_AUDIT') &&
@@ -952,6 +1112,8 @@ function auditForViewer(event) {
     };
   return event;
 }
+
+/** 先区分本人活动和团队日志，再应用可见字段、关键词与日期筛选。结束日期取上海时区次日零点之前。 */
 function filteredAudits(own) {
   return data()
     .audits.filter((a) => !own || a.actorId === user().id)
@@ -981,6 +1143,8 @@ function filteredAudits(own) {
           ].some((text) => includes(text, ui.auditQuery))),
     );
 }
+
+/** 渲染当前筛选后的记录，未命中时返回空状态，保留页面上的筛选控件。 */
 function auditTable(own = false) {
   const rows = filteredAudits(own).map(
     (a) =>
@@ -990,6 +1154,8 @@ function auditTable(own = false) {
     ? table(['时间', '操作者', '操作', '对象', '结果', ['操作', 'right']], rows)
     : empty('没有匹配的记录', '调整筛选条件，或稍后再查看。', '', 'clock');
 }
+
+/** 个人活动与团队审计共用筛选栏。仅团队页展示汇总，有导出权限时再提供 CSV 入口。 */
 function auditPage(own = false) {
   return (
     head(
@@ -1021,6 +1187,8 @@ function auditPage(own = false) {
     <input type="date" data-filter="auditFrom" aria-label="开始日期" value="${safe(ui.auditFrom)}"><input type="date" data-filter="auditTo" aria-label="结束日期" value="${safe(ui.auditTo)}"></div></div><div id="audit-results">${auditTable(own)}</div>`
   );
 }
+
+/** 按传入顺序展示告警风险、时间和处置状态，首页摘要与告警列表共用。 */
 function alertsTable(items) {
   const rows = items.map(
     (a) =>
@@ -1030,6 +1198,8 @@ function alertsTable(items) {
     ? table(['事件', '风险', '发生时间', '状态', ['操作', 'right']], rows)
     : empty('暂无匹配告警', '可切换告警处理状态。', '', 'alert');
 }
+
+/** 按全部告警统计各状态数量，再将用户选择的处理状态应用到下方明细。 */
 function alertsPage() {
   return (
     head('安全告警', '跟踪权限拦截、异常登录和完整性失败。') +
@@ -1053,6 +1223,8 @@ function alertsPage() {
     )
   );
 }
+
+/** 将本地策略回填为可编辑表单，文件大小从字节换算为页面使用的 MB。 */
 function policyPage() {
   const p = data().policy;
   return (
@@ -1060,6 +1232,8 @@ function policyPage() {
     `<div class="profile-grid"><section class="compact-panel"><h2>文件安全</h2><p class="muted">机密和高度机密文件始终要求加密。</p>${form('policy', input('上传大小上限（MB）', 'limit', 'number', p.maxUploadBytes / 1048576, 'required min="1" max="500" step="1"') + input('分享最长天数', 'shareMaxDays', 'number', p.shareMaxDays, 'required min="1" max="30"') + input('回收站保留天数', 'trashRetentionDays', 'number', p.trashRetentionDays, 'required min="1" max="365"') + check('默认加密所有文件', 'encryptAllFiles', p.encryptAllFiles) + check('允许公开级文件创建外链', 'allowPublicLinkForPublicFiles', p.allowPublicLinkForPublicFiles), '保存策略')}</section></div>`
   );
 }
+
+/** 生成演示登录页，在模拟会话过期后提示重新登录，也可直接选择内置账号。 */
 function loginPage() {
   const continued = ui.sessionExpired
     ? '会话已过期，请重新登录。'
@@ -1068,6 +1242,8 @@ function loginPage() {
     <form data-form="login" class="form">${input('企业邮箱', 'email', 'email', '', 'required placeholder="name@example.com"')}${input('演示密码', 'password', 'password', '', 'required autocomplete="off"')}${check('显示密码', 'togglePassword', false)}<p class="form-error" role="alert"></p>${submitButton('登录')}</form>
     <div class="inline">${button('忘记密码？', 'password-reset', { style: 'ghost small' })}</div><div class="compact-panel demo-box"><p class="muted">演示密码为 demo。可直接选择一个演示账号。</p><div class="actions">${demoAccountButtons()}</div></div></section></main>`;
 }
+
+/** 展示当前账号的组织资料、主题和个人活动入口，显示名称可单独修改。 */
 function profilePage() {
   const u = user();
   return (
@@ -1089,6 +1265,11 @@ function profilePage() {
     <section class="compact-panel"><h2>外观与账号</h2><div class="form">${select('主题', 'theme', { dark: '深色', light: '浅色', system: '跟随系统' }, state.theme, 'data-theme-picker')}<div class="actions">${button('修改密码', 'password')}${button('退出登录', 'logout', { style: 'danger' })}</div></div></section></div>`
   );
 }
+
+/**
+ * 整个原型的渲染入口。先复核分享并应用主题。分享接收页有独立的验证流程，其余页面按会话和功能权限选择视图。
+ * 直接打开文件地址时先绘制工作台，再由 openFile 判断能否查看该文件。
+ */
 function render() {
   reconcileShares();
   setTheme();
@@ -1135,6 +1316,8 @@ function render() {
     <div class="actions"><span class="pill accent demo-mark"><span class="status-dot"></span>本地演示</span>${can('MANAGE_FILES') ? button('全局搜索', 'search', { style: 'ghost', glyph: 'search', iconOnly: true }) : ''}${button('演示帮助', 'help', { style: 'ghost small' })}</div></header><main class="content">${content}</main></div></div>`;
   if (page === 'file') openFile(location.hash.slice('#file/'.length));
 }
+
+/** 打开目录或文件前重新检查权限。受限财务文件夹在原型中指向指定的申请样例，成功查看才更新最近访问和审计。 */
 function openFile(id) {
   const requested = entry(id);
   const file =
@@ -1149,6 +1332,8 @@ function openFile(id) {
   save();
   fileDetail(file);
 }
+
+/** 先记录被拒绝的操作，再决定是否能提示原因和申请入口。非指定申请人无法通过此弹窗查看隐藏文件详情。 */
 function showAccessDenial(file, permission, action = 'FILE_VIEW') {
   const denial = denialReason(file, permission);
   recordFileAccess(action, file, permission, denial);
@@ -1173,6 +1358,8 @@ function showAccessDenial(file, permission, action = 'FILE_VIEW') {
     `<p class="muted">${accessReasonLabels[denial.reasonCode]}</p><div class="form-actions">${button('返回文件', 'nav', { id: 'files' })}${request}</div>`,
   );
 }
+
+/** 为可读文件显示模拟预览和版本信息，再根据下载、分享与编辑权限提供对应操作。 */
 function fileDetail(file) {
   const supported = supportsPreview(file);
   const sheet = supported
@@ -1200,6 +1387,8 @@ function fileDetail(file) {
     'drawer',
   );
 }
+
+/** 目标位置包括个人根目录和当前用户可编辑的文件夹，供上传、移动及复制复用。 */
 function targetOptions() {
   return {
     '': '全部文件（个人根目录）',
@@ -1210,6 +1399,8 @@ function targetOptions() {
     ),
   };
 }
+
+/** 每次打开上传表单都重置队列与进度。当前目录不可选时默认使用个人根目录。 */
 function showUpload() {
   ui.uploadQueue = [];
   ui.uploading = false;
@@ -1227,6 +1418,8 @@ function showUpload() {
     ),
   );
 }
+
+/** 文件选择、拖放和内置示例共用此入口。队列只展示文件名与大小，模拟上传期间忽略替换。 */
 function queueFiles(files) {
   if (ui.uploading || !dialog.querySelector('#upload-queue')) return;
   ui.uploadQueue = files;
@@ -1237,6 +1430,11 @@ function queueFiles(files) {
     )
     .join('');
 }
+
+/**
+ * 先校验指定申请人、文件大小、后缀和重名冲突，整批通过后才启动模拟进度。
+ * 进度完成时创建文件和首个版本的元数据，并逐项记审计。原型不上传、加密或保存所选正文。
+ */
 function uploadFiles(formElement, values) {
   const queue = ui.uploadQueue;
   if (!queue.length)
@@ -1249,6 +1447,7 @@ function uploadFiles(formElement, values) {
     !Object.hasOwn(applicantOptions(), requestApplicantId)
   )
     return error(formElement, '请选择有效的企业员工。');
+  // 将目标目录已有名称和本批刚检查过的名称放入同一集合，批内同名也会被拒绝。
   const conflict = new Set(
     data()
       .entries.filter((f) => f.parentId === parentId && !f.trashedAt)
@@ -1275,6 +1474,7 @@ function uploadFiles(formElement, values) {
     '取消上传';
   let percent = 0;
   const timer = setInterval(() => {
+    // 用户关闭或替换表单表示取消本轮操作，进度定时器不得再创建文件。
     if (!dialog.open || !formElement.isConnected) {
       clearInterval(timer);
       ui.uploading = false;
@@ -1302,6 +1502,7 @@ function uploadFiles(formElement, values) {
           ['CONFIDENTIAL', 'RESTRICTED'].includes(securityLevel),
         sizeBytes: item.size,
         updatedAt: createdAt,
+        // 指定申请人后将文件标记为私有，防止同部门的基础访问绕过申请演示。
         ...(requestApplicantId ? { private: true, requestApplicantId } : {}),
         versions: [
           {
@@ -1326,6 +1527,8 @@ function uploadFiles(formElement, values) {
     notify('已登记 ' + created.length + ' 个演示文件');
   }, 170);
 }
+
+/** 打开全局搜索并初始化键盘选中位置，空查询默认展示最近访问。 */
 function showSearch() {
   ui.searchIndex = 0;
   openDialog(
@@ -1335,6 +1538,8 @@ function showSearch() {
   );
   updateGlobalSearch();
 }
+
+/** 只在可查看范围内搜索文件或所有者。最多显示七条，并把键盘选中位置限制在新结果内。 */
 function updateGlobalSearch() {
   const query = dialog.querySelector('#global-search')?.value || '';
   const files = (
@@ -1357,6 +1562,8 @@ function updateGlobalSearch() {
         .join('')
     : `<p class="callout">没有找到相关文件。 ${button('清除搜索', 'clear-global', { style: 'ghost small' })}</p>`;
 }
+
+/** 根据创建者权限和文件密级决定可选范围。创建者具备下载权时，才展示允许接收人下载的选项。 */
 function showShare(file) {
   if (
     !state.hasSession ||
@@ -1424,9 +1631,13 @@ function showShare(file) {
       ),
   );
 }
+
+/** 使用当前原型页面和分享标识拼接本机接收入口，依赖同一浏览器里的演示数据。 */
 function shareURL(share) {
   return location.href.split('#')[0] + '#s/' + linkTokenOf(share);
 }
+
+/** 展示分享状态和管理操作。新建成功时额外显示可复制的入口，失权终止时说明旧链接不会恢复。 */
 function shareDetail(share, created = false) {
   const status = statusOfShare(share);
   openDialog(
@@ -1438,6 +1649,11 @@ function shareDetail(share, created = false) {
     <div class="form-actions">${button('返回文件', 'nav', { id: 'files' })}${created ? button('复制链接', 'copy-share', { id: share.id, style: 'primary' }) : ''}${button('打开演示接收页', 'open-share', { id: share.id })}${!share.revokedAt && share.audience === 'INVITED' && !share.invitationRevokedAt ? button('撤销此成员邀请', 'revoke-invitation', { id: share.id }) : ''}${!share.revokedAt ? button('撤销分享', 'revoke-share', { id: share.id, style: 'danger' }) : ''}</div>`,
   );
 }
+
+/**
+ * 接收页先用地址定位分享，再检查内存中的临时凭证。凭证可用时显示预览，否则按当前分享状态显示验证表单或失效原因。
+ * 已有下载失败提示时只刷新页面，避免将同一次反馈再记录为新的预览操作。
+ */
 function renderShareLink(message = '') {
   const linkToken = location.hash.slice(3);
   const share = data().shares.find((item) => linkTokenOf(item) === linkToken);
@@ -1518,6 +1734,8 @@ function renderShareLink(message = '') {
   }
   app.innerHTML = `<main class="public-center"><article class="compact-panel">${brand()}${message ? `<p class="callout" role="status">${safe(message)}</p>` : ''}${body}</article></main>`;
 }
+
+/** 浏览器在本地计算演示口令的摘要，用于比对输入。该原型流程仅供合成数据演示。 */
 async function digest(value) {
   const raw = await crypto.subtle.digest(
     'SHA-256',
@@ -1527,6 +1745,8 @@ async function digest(value) {
     b.toString(16).padStart(2, '0'),
   ).join('');
 }
+
+/** 优先调用浏览器剪贴板。权限不足或环境不支持时改为选中文本，便于用户手动复制。 */
 async function copyText(value) {
   try {
     await navigator.clipboard.writeText(value);
@@ -1539,12 +1759,16 @@ async function copyText(value) {
     dialog.querySelector('[data-autoselect]').select();
   }
 }
+
+/** 共用确认弹窗。用户确认后才由 processForm 按表单名和对象编号执行实际变更。 */
 function confirmAction(title, message, name, id, label = '确认') {
   return openDialog(
     title,
     `<p class="muted">${safe(message)}</p>` + form(name, '', label, id),
   );
 }
+
+/** 以版本列表首项为当前版本，下载与恢复分别按下载权和编辑权展示。 */
 function showVersions(file) {
   openDialog(
     '版本记录',
@@ -1561,6 +1785,8 @@ function showVersions(file) {
     'drawer',
   );
 }
+
+/** 生成可切换的内置账号按钮。停用账号不可选，切换面板还会禁用当前账号。 */
 function demoAccountButtons(disableCurrent = false) {
   return demoUserIds
     .map((id) => {
@@ -1574,6 +1800,8 @@ function demoAccountButtons(disableCurrent = false) {
     })
     .join('');
 }
+
+/** 显示当前演示身份和可切换账号，便于在同一份浏览器数据中演示跨角色操作。 */
 function showAccount() {
   openDialog(
     '当前演示账号',
@@ -1581,6 +1809,8 @@ function showAccount() {
   <h3 class="strip">切换演示账号</h3><div class="actions strip">${demoAccountButtons(true)}</div>`,
   );
 }
+
+/** 上传时只能指定其他启用且有文件功能的账号为申请人，留空表示不指定。 */
 function applicantOptions() {
   return {
     '': '不指定',
@@ -1596,6 +1826,8 @@ function applicantOptions() {
     ),
   };
 }
+
+/** 所有者为指定申请人展示文件申请入口。地址只定位文件，访问仍需经过查看权限判断。 */
 function showRequestLink(file) {
   if (!mayEdit(file) || !file.requestApplicantId) return;
   const url = location.href.split('#')[0] + '#file/' + file.id;
@@ -1607,6 +1839,8 @@ function showRequestLink(file) {
       </div>`,
   );
 }
+
+/** 列出该文件全部直接授权及其当前状态。新增授权时仅展示操作者自己具备的权限。 */
 function showFileAcl(file) {
   if (!mayManageAcl(file)) return;
   const list = data().grants.filter((g) => g.fileId === file.id);
@@ -1647,6 +1881,8 @@ function showFileAcl(file) {
     'drawer',
   );
 }
+
+/** 新增和编辑成员共用表单，部门选项来自当前组织数据，只有已有成员才展示账号启停设置。 */
 function showMember(member) {
   const departments = Object.fromEntries(
     data().departments.map((d) => [d.id, d.name]),
@@ -1679,6 +1915,8 @@ function showMember(member) {
     'drawer',
   );
 }
+
+// 角色功能决定模块与操作入口，单份文件的直接授权另由 aclPermissionLabels 描述。
 const functionPermissions = {
   MANAGE_FILES: '进入文件工作区',
   MANAGE_USERS: '管理组织成员',
@@ -1689,6 +1927,7 @@ const functionPermissions = {
   HANDLE_ALERTS: '处置安全告警',
 };
 
+/** 优先通过 aclId 找到审批产生的授权。旧记录缺少该编号时再按文件、申请人和截止时间匹配。 */
 function requestGrant(request) {
   return data().grants.find(
     (grant) =>
@@ -1700,6 +1939,8 @@ function requestGrant(request) {
         grant.expiresAt === request.expiresAt),
   );
 }
+
+/** 申请人或审批人可查看申请详情。待审且非本人申请时才向审批人展示决定表单，已批准仍需重新检查文件权限。 */
 function showRequest(request) {
   if (!request || (!can('APPROVE_ACCESS') && request.applicantId !== user().id))
     return;
@@ -1752,6 +1993,8 @@ function showRequest(request) {
     'drawer',
   );
 }
+
+/** 按文件名和版本号生成演示文本供下载，原型没有保存用户选择的原件。 */
 function downloadSample(file, version) {
   const blob = new Blob(
     [
@@ -1765,6 +2008,8 @@ function downloadSample(file, version) {
   );
   downloadBlob(blob, file.name + '.demo.txt');
 }
+
+/** 将内存中的 Blob 暂时转为下载地址，触发浏览器下载后延迟释放地址。 */
 function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -1773,6 +2018,8 @@ function downloadBlob(blob, name) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+
+/** 按当前团队审计筛选条件生成 CSV，导出后再记录本次操作。每列单独引用和转义，疑似公式的开头按文本处理。 */
 function exportAudit() {
   const field = (value) => {
     let normalized = String(value ?? '');
@@ -1833,6 +2080,8 @@ function exportAudit() {
   save();
   notify('已导出演示日志');
 }
+
+/** 列表按钮和右键菜单共用此入口，依据当前文件操作权限展示编辑、复制、分享等选项。 */
 function actionMenu(file) {
   openDialog(
     '文件操作',
@@ -1843,6 +2092,8 @@ function actionMenu(file) {
     ${mayDownload(file) ? button('复制到目录', 'copy-file', { id: file.id }) : ''}</div>`,
   );
 }
+
+/** 团队审计员或事件本人可查看详情。先按可见范围处理字段，再用业务编号串联文件、申请、授权和分享。 */
 function auditDetail(id) {
   const event = data().audits.find((item) => item.id === id);
   if (!event || !(can('VIEW_AUDIT') || event.actorId === user().id)) return;
@@ -1876,6 +2127,8 @@ function auditDetail(id) {
     'drawer',
   );
 }
+
+/** 展示告警及处理记录。只有具备处置能力且告警尚未关闭时，才提供下一步状态和说明表单。 */
 function alertDetail(id) {
   const a = data().alerts.find((item) => item.id === id);
   if (!a) return;
@@ -1906,6 +2159,8 @@ function alertDetail(id) {
     'drawer',
   );
 }
+
+/** 在同一浏览器切换演示账号。清除旧的分享凭证，更新身份和申请页签，记录模拟登录后返回首页。 */
 function loginAs(member) {
   if (!member || member.status !== 'ACTIVE')
     return notify('此演示账号已停用。');
@@ -1920,15 +2175,23 @@ function loginAs(member) {
   go('home');
   notify('当前身份为' + member.name + ' · ' + roles[member.role]);
 }
+
+/** 只更新文件结果区域，保留搜索框焦点和现有筛选控件。 */
 function redrawFileResults() {
   const result = app.querySelector('#file-results');
   if (result) result.innerHTML = fileResults();
 }
+
+/** 按当前页选择个人活动或团队审计，局部更新列表，避免搜索输入被重置。 */
 function redrawAuditResults() {
   const result = app.querySelector('#audit-results');
   if (result) result.innerHTML = auditTable(locationPage() === 'activity');
 }
 
+/**
+ * 点击事件的分发入口。action 对应按钮的 data-action，id 按动作表示文件、成员、分享等对象，trigger 是触发控件。
+ * 只读操作可直接渲染详情，需填写或确认的操作先打开表单，随后由 processForm 处理。
+ */
 function handleAction(action, id, trigger) {
   const file = entry(id);
   const handlers = {
@@ -1949,6 +2212,7 @@ function handleAction(action, id, trigger) {
     'login-user': () => {
       if (demoUserIds.includes(id)) loginAs(person(id));
     },
+    // 退出或模拟会话过期时同时清除接收页凭证，防止下一位演示用户沿用。
     logout: () => {
       ui.shareTicket = null;
       state.hasSession = false;
@@ -1993,6 +2257,7 @@ function handleAction(action, id, trigger) {
     'file-menu': () => actionMenu(file),
     upload: showUpload,
     'choose-files': () => dialog.querySelector('#uploads').click(),
+    // 演示文件只需名称和大小，与手动选取的文件共用同一套上传校验。
     'sample-upload': () =>
       queueFiles([
         {
@@ -2131,6 +2396,7 @@ function handleAction(action, id, trigger) {
         ? copyText(file.sha256)
         : notify('该演示文件暂无摘要。');
     },
+    // 触发下载时重新检查权限，避免菜单打开到点击之间授权已经到期。
     download: () => {
       if (!mayDownload(file))
         return showAccessDenial(file, 'DOWNLOAD', 'FILE_DOWNLOAD');
@@ -2139,6 +2405,7 @@ function handleAction(action, id, trigger) {
       save();
       notify('已生成演示下载副本');
     },
+    // 历史版本按文件和版本两个编号定位，仍使用当前文件的下载授权。
     'download-version': () => {
       const [fileId, versionId] = id.split('|');
       const f = entry(fileId);
@@ -2171,6 +2438,7 @@ function handleAction(action, id, trigger) {
         id,
         '恢复为新版本',
       ),
+    // 完整性按钮仅切换演示状态并留下记录，不对用户文件执行真实校验。
     integrity: () => {
       file.integrityStatus = 'VERIFIED';
       record('INTEGRITY', 'SHA-256 校验', file.name, 'SUCCESS', '模拟通过。');
@@ -2218,6 +2486,7 @@ function handleAction(action, id, trigger) {
         '撤销邀请',
       );
     },
+    // 分享读取使用接收页凭证，不能使用当前工作台用户的直接授权替代。
     'shared-download': () => {
       const share = data().shares.find((item) => item.id === id);
       if (!share || location.hash !== '#s/' + linkTokenOf(share)) return;
@@ -2259,6 +2528,7 @@ function handleAction(action, id, trigger) {
           '打开入口',
         ),
       ),
+    // 打开申请表之前先查现有待审批记录。提交表单时还会再查一次。
     request: () => {
       if (!isRequestable(file) || mayView(file)) return openFile(id);
       const existing = pendingRequest(id);
@@ -2341,6 +2611,7 @@ function handleAction(action, id, trigger) {
         ),
       ),
     'audit-detail': () => auditDetail(id),
+    // 按文件追溯时移除其他条件，避免前一轮筛选遗漏相关申请、授权或分享事件。
     'audit-file': () => {
       ui.auditQuery = id;
       ui.auditCategory = '';
@@ -2386,6 +2657,8 @@ function handleAction(action, id, trigger) {
   };
   handlers[action]?.(trigger);
 }
+
+/** 检查同一目录内未删除条目的名称。重命名和移动时传入 except，避免自己与自己冲突。 */
 function duplicate(name, parentId, except = '') {
   return data().entries.some(
     (f) =>
@@ -2395,6 +2668,8 @@ function duplicate(name, parentId, except = '') {
       normalize(f.name) === normalize(name),
   );
 }
+
+/** 常用的表单成功收尾流程。保存状态并关闭弹窗，按需跳转、刷新或重新打开文件，最后展示反馈。 */
 function commit(message, { next = '', detail = '' } = {}) {
   save();
   closeDialog();
@@ -2403,6 +2678,8 @@ function commit(message, { next = '', detail = '' } = {}) {
   if (detail) openFile(detail);
   notify(message);
 }
+
+/** 新上传和恢复旧版本都向列表头部追加新记录，同步当前大小与摘要，并清除上一版本的模拟校验状态。 */
 function appendVersion(file, sizeBytes, note, sha256 = '') {
   const createdAt = now();
   file.versions.unshift({
@@ -2419,6 +2696,8 @@ function appendVersion(file, sizeBytes, note, sha256 = '') {
   file.integrityStatus = '';
   file.updatedAt = createdAt;
 }
+
+/** 按当前申请人与文件编号定位尚未处理的申请。同一文件上其他人的申请不影响本次判断。 */
 function pendingRequest(fileId) {
   return data().requests.find(
     (request) =>
@@ -2427,6 +2706,8 @@ function pendingRequest(fileId) {
       request.status === 'PENDING',
   );
 }
+
+/** 重复提交时记录拦截事件并打开原申请，避免生成第二条待审记录。 */
 function showDuplicateRequest(request) {
   record(
     'PERMISSION',
@@ -2445,6 +2726,8 @@ function showDuplicateRequest(request) {
   showRequest(request);
   notify('已有待审批申请，已打开原申请');
 }
+
+/** 审批通过和手动授权共用的写入入口。先检查创建者此前是否已失权，避免新授权让应当终止的旧分享继续生效。 */
 function addGrant(
   fileId,
   userId,
@@ -2454,17 +2737,19 @@ function addGrant(
 ) {
   reconcileShares();
   const grant = {
-    id: uid('g'),
-    fileId,
-    userId,
-    permissions,
-    expiresAt,
-    accessRequestId,
-    createdAt: now(),
+    id: uid('g'), // 直接授权记录编号，按此编号单独撤销
+    fileId, // 本次授权涉及的文件
+    userId, // 被授权的成员
+    permissions, // 允许该成员执行的文件操作
+    expiresAt, // 到达该时刻后授权自动失效
+    accessRequestId, // 审批产生的授权关联原申请，手动授权时为空串
+    createdAt: now(), // 本条授权的创建时间
   };
   data().grants.unshift(grant);
   return grant;
 }
+
+/** 将直接授权映射为统一审计字段。手动授权没有来源申请，关联申请编号留空。 */
 function grantContext(grant) {
   return {
     targetId: grant.fileId,
@@ -2475,6 +2760,11 @@ function grantContext(grant) {
     expiresAt: grantExpiry(grant),
   };
 }
+
+/**
+ * 表单提交的分发入口。kind 选择业务处理器，id 定位目标，values 保存本次输入，formNode 用于就地显示错误。
+ * 各分支先核对当前状态，再写入演示集合和审计。需要异步计算的分享流程还会确认原表单仍然有效。
+ */
 async function processForm(kind, id, values, formNode) {
   const file = entry(id);
   const get = (key) => String(values.get(key) || '').trim();
@@ -2512,6 +2802,7 @@ async function processForm(kind, id, values, formNode) {
       go('files', { parentId });
       notify('文件夹已创建');
     },
+    // 创建时重新检查访问范围、下载能力、受邀账号和限额，不能仅依靠表单中可见的选项。
     share: async () => {
       const audience = get('audience');
       const inviteeId = audience === 'INVITED' ? get('inviteeId') : '';
@@ -2542,21 +2833,22 @@ async function processForm(kind, id, values, formNode) {
         return reject('请检查分享有效期和访问次数。');
       const passwordHash = get('password') ? await digest(get('password')) : '';
       if (!dialog.open || !formNode.isConnected) return;
+      // 业务编号关联分享管理、临时凭证和审计，地址另用独立标识，口令摘要仅供本地验证。
       const share = {
-        id: uid('s'),
-        linkToken: uid('link-'),
-        fileId: id,
-        fileName: file.name,
-        creatorId: user().id,
-        audience,
-        inviteeId,
-        permission,
-        createdAt: now(),
-        expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
-        passwordHash,
-        maxAccessCount,
-        usedAccessCount: 0,
-        watermark: values.has('watermark'),
+        id: uid('s'), // 内部业务编号，供管理和审计关联
+        linkToken: uid('link-'), // 接收页定位此分享使用的独立标识
+        fileId: id, // 指向原文件，后续读取时重新判断其可用性
+        fileName: file.name, // 创建分享当时的文件名称
+        creatorId: user().id, // 需要持续保有分享能力的创建者
+        audience, // 限定指定成员、企业内部或持链接者
+        inviteeId, // 仅指定成员分享需要接收人编号
+        permission, // 仅预览，或允许预览与下载
+        createdAt: now(), // 创建这条分享的时间
+        expiresAt: new Date(Date.now() + days * 86400000).toISOString(), // 链接截止时间，也是临时凭证的最晚截止点
+        passwordHash, // 演示口令的本地摘要，未设置时为空串
+        maxAccessCount, // 允许成功验证的总次数，零表示不设上限
+        usedAccessCount: 0, // 验证成功才增加，预览和下载不重复扣减
+        watermark: values.has('watermark'), // 预览页是否显示水印示意
       };
       data().shares.unshift(share);
       recordShare('SHARE_CREATED', share, user().id);
@@ -2564,6 +2856,7 @@ async function processForm(kind, id, values, formNode) {
       shareDetail(share, true);
       notify('分享链接已创建');
     },
+    // 接收人先验证链接、受邀资格和可选口令。失败只记录拒绝原因，不占访问次数。
     redeem: async () => {
       const share = data().shares.find((item) => item.id === id);
       if (!share || location.hash !== '#s/' + linkTokenOf(share))
@@ -2596,14 +2889,15 @@ async function processForm(kind, id, values, formNode) {
       if (!formNode.isConnected) return;
       if (!passwordMatches)
         return refuse('SHARE_PASSWORD_INVALID', '分享口令错误。');
+      // 等待摘要计算期间分享可能到期。再次检查后扣减一次额度，临时凭证不得晚于链接过期。
       const latestStatus = statusOfShare(share);
       if (latestStatus !== 'ACTIVE')
         return refuse(unavailableReason(latestStatus), '分享链接不可用。');
       share.usedAccessCount++;
       ui.shareTicket = {
-        shareId: share.id,
-        actorId,
-        expiresAt: Math.min(
+        shareId: share.id, // 仅供本次验证的分享使用
+        actorId, // 演示接收账号，持链接访问时为空
+        expiresAt: Math.min( // 毫秒时间戳，取链接与临时凭证中更早的到期时间
           Date.parse(share.expiresAt),
           Date.now() + demoShareSessionMs,
         ),
@@ -2623,6 +2917,7 @@ async function processForm(kind, id, values, formNode) {
       }
       commit('分享已撤销', { next: 'shares' });
     },
+    // 单独撤销成员邀请不会删除该成员在文件上的直接授权。
     'revoke-invitation': () => {
       const share = managedShare(id);
       if (!share || share.audience !== 'INVITED')
@@ -2633,6 +2928,7 @@ async function processForm(kind, id, values, formNode) {
       }
       commit('成员邀请已撤销', { next: 'shares' });
     },
+    // 申请入口必须指向当前原型的同源同路径地址，只取文件编号交给 openFile。
     'request-link': () => {
       let url;
       try {
@@ -2650,6 +2946,7 @@ async function processForm(kind, id, values, formNode) {
       if (location.hash === url.hash) openFile(url.hash.slice('#file/'.length));
       else location.hash = url.hash;
     },
+    // 提交只追加待审记录。选择下载时连同查看一起申请，此时还没有生效的授权。
     request: () => {
       if (!isRequestable(file)) return reject('此文件已被移除或不可见。');
       if (mayView(file)) return reject('你已拥有此文件的查看权限。');
@@ -2659,13 +2956,13 @@ async function processForm(kind, id, values, formNode) {
       const permissions =
         get('permission') === 'DOWNLOAD' ? ['VIEW', 'DOWNLOAD'] : ['VIEW'];
       const request = {
-        id: uid('r'),
-        fileId: id,
-        applicantId: user().id,
-        permissions,
-        reason: get('reason'),
-        status: 'PENDING',
-        createdAt: now(),
+        id: uid('r'), // 申请单编号，串联提交、审批与获批后的直接授权
+        fileId: id, // 申请访问的文件
+        applicantId: user().id, // 当前提出申请的账号
+        permissions, // 本次申请的查看或查看及下载权限
+        reason: get('reason'), // 申请人填写的用途说明
+        status: 'PENDING', // 初始状态待审，处理后改为已批准或已驳回
+        createdAt: now(), // 提交时间，与后续的审批时间分开保存
       };
       data().requests.unshift(request);
       record(
@@ -2683,6 +2980,7 @@ async function processForm(kind, id, values, formNode) {
       );
       commit('访问申请已提交', { next: 'access' });
     },
+    // 审批人、申请人和文件分别记录。自审与重复处理都会写拒绝事件，仅批准会创建直接授权。
     decision: () => {
       if (!can('APPROVE_ACCESS')) return reject('当前账号没有审批权限。');
       const request = data().requests.find((item) => item.id === id);
@@ -2730,6 +3028,7 @@ async function processForm(kind, id, values, formNode) {
       request.decidedBy = user().id;
       if (approved) {
         request.expiresAt = expiresAt;
+        // 保存申请与授权两个方向的关联，后续可从审批记录定位具体授权及其到期或撤销状态。
         const grant = addGrant(
           request.fileId,
           request.applicantId,
@@ -2750,6 +3049,7 @@ async function processForm(kind, id, values, formNode) {
       );
       commit('审批结果已保存');
     },
+    // 管理授权的资格与可授予的动作分开核对，操作者不能转授自己不具备的权限。
     grant: () => {
       if (!mayManageAcl(file)) return reject('当前账号没有文件授权权限。');
       const member = person(get('userId'));
@@ -2785,6 +3085,7 @@ async function processForm(kind, id, values, formNode) {
       showFileAcl(file);
       notify('授权已添加');
     },
+    // 撤销前后各复核一次分享。只有创建者因此失去最后一份所需权限时，才将终止原因关联到本次撤销。
     'revoke-acl': () => {
       const grant = data().grants.find((item) => item.id === id);
       const target = grant && entry(grant.fileId);
@@ -2806,6 +3107,7 @@ async function processForm(kind, id, values, formNode) {
       showFileAcl(target);
       notify('直接授权已撤销，分享邀请单独管理');
     },
+    // 批量操作逐个筛选仍可编辑的文件。移入回收站同时标记旧分享失效，恢复文件也不清除此标记。
     'trash-files': () => {
       const ids = id === 'batch' ? [...ui.selected] : [id];
       const items = ids.map(entry).filter(mayEdit);
@@ -2853,6 +3155,7 @@ async function processForm(kind, id, values, formNode) {
       record('FILE', '移动文件', file.name);
       commit('文件已移动');
     },
+    // 复制件由当前账号拥有，从新编号和首个版本开始，原件已有的直接授权不会随之迁移。
     'copy-file': () => {
       const parentId = get('parentId');
       if (duplicate(file.name, parentId))
@@ -2901,6 +3204,7 @@ async function processForm(kind, id, values, formNode) {
       showVersions(file);
       notify('已登记新版本');
     },
+    // 恢复历史版本会追加新版本，保留全部已有记录供后续追溯。
     'restore-version': () => {
       const f = entry(fileId),
         version = f.versions.find((v) => v.id === versionId);
@@ -2939,6 +3243,7 @@ async function processForm(kind, id, values, formNode) {
         data().users.some((m) => m.id !== id && m.email === email)
       )
         return reject('请输入姓名并使用未被占用的邮箱。');
+      // 保留可用的内置管理账号，避免原型失去跨角色审批和演示维护入口。
       if (
         roleUsers.ADMIN === id &&
         (get('role') !== 'ADMIN' || get('status') !== 'ACTIVE')
@@ -2970,6 +3275,7 @@ async function processForm(kind, id, values, formNode) {
         )
       )
         return reject('请输入可用且不重复的部门名称。');
+      // 从拟定的上级逐层向上查找，遇到本部门说明这次调整将造成循环。
       let ancestor = parentId;
       while (ancestor) {
         if (ancestor === id) return reject('此调整会产生循环层级。');
@@ -2981,6 +3287,7 @@ async function processForm(kind, id, values, formNode) {
       record('ADMIN', '更新部门', name);
       commit('部门已保存');
     },
+    // 角色权限只接受该角色允许的子集，保存后重新判断创建者是否仍具备分享能力。
     role: () => {
       if (id === 'ADMIN') return reject('内置管理员保留全部必需权限。');
       const allowed =
@@ -2991,6 +3298,7 @@ async function processForm(kind, id, values, formNode) {
       reconcileShares({ actorId: user().id });
       commit('角色权限已保存');
     },
+    // 表单按 MB 填写，内部按字节比较。原型配置只影响当前浏览器中的演示。
     policy: () => {
       Object.assign(data().policy, {
         maxUploadBytes: Number(get('limit')) * 1048576,
@@ -3023,12 +3331,15 @@ async function processForm(kind, id, values, formNode) {
   await handlers[kind]?.();
 }
 
+// 统一监听页面事件。各视图通过 innerHTML 重建后，新按钮仍能按 data-action 分发。
 document.addEventListener('click', (event) => {
   const trigger = event.target.closest('[data-action]');
   if (trigger)
     handleAction(trigger.dataset.action, trigger.dataset.id || '', trigger);
   else if (event.target === dialog) closeDialog();
 });
+
+// 文件行的右键菜单与普通操作按钮共用同一组权限判断。
 document.addEventListener('contextmenu', (event) => {
   const row = event.target.closest('[data-file-row]');
   if (row) {
@@ -3036,6 +3347,8 @@ document.addEventListener('contextmenu', (event) => {
     actionMenu(entry(row.dataset.fileRow));
   }
 });
+
+// 同一张表单处于异步提交期间时忽略重复点击，成功或异常结束后都释放提交标记。
 document.addEventListener('submit', async (event) => {
   const formNode = event.target.closest('[data-form]');
   if (!formNode) return;
@@ -3057,6 +3370,8 @@ document.addEventListener('submit', async (event) => {
     delete formNode.dataset.pending;
   }
 });
+
+// 搜索输入只刷新对应结果，文件条件改变后清空旧勾选和页码。
 document.addEventListener('input', (event) => {
   const { target } = event;
   if (target.id === 'file-search') {
@@ -3074,6 +3389,8 @@ document.addEventListener('input', (event) => {
     updateGlobalSearch();
   }
 });
+
+// 文件选择、业务筛选、主题和勾选状态共用 change 监听器，按控件标记更新相应状态。
 document.addEventListener('change', ({ target }) => {
   if (target.id === 'uploads') queueFiles(Array.from(target.files));
   if (target.dataset.filter) {
@@ -3106,6 +3423,8 @@ document.addEventListener('change', ({ target }) => {
       ? 'text'
       : 'password';
 });
+
+// 文件成员可在工作区用快捷键搜索。方向键循环选择结果，回车复用正常打开流程。
 document.addEventListener('keydown', (event) => {
   if (
     (event.metaKey || event.ctrlKey) &&
@@ -3136,6 +3455,8 @@ document.addEventListener('keydown', (event) => {
     }
   }
 });
+
+// 仅在上传区域接管拖放事件，离开整个区域才移除高亮。拖放和文件选择共用上传队列。
 document.addEventListener('dragover', (event) => {
   const zone = event.target.closest('#drop-zone');
   if (zone) {
@@ -3156,9 +3477,13 @@ document.addEventListener('drop', (event) => {
     queueFiles(Array.from(event.dataTransfer.files));
   }
 });
+
+// 浏览器前进、后退或应用内跳转改变地址片段时关闭旧弹窗，重新判断当前页面并回到顶部。
 window.addEventListener('hashchange', () => {
   closeDialog();
   render();
   window.scrollTo(0, 0);
 });
+
+// 初次进入时没有地址变更事件，需要主动绘制首页或地址指定的页面。
 render();

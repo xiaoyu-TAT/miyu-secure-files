@@ -82,6 +82,7 @@ function attachWalks(p){
   $('article p')?.after(strip)
 }
 
+/** 按业务分组构造函数目录，展开当前组并将所选条目滚入可见区域。 */
 function walkNavigation(w){
   if(!$('#walkTree')){
     const nav=document.createElement('nav')
@@ -111,6 +112,7 @@ function walkNavigation(w){
   })
 }
 
+/** 把字段名、合成示例值和业务解释三列对应起来，用文本转义保留泛型和特殊字符。 */
 function explainValues(rows){
   return '<dl class="explainValues">'+rows.map(([k,s,n])=>'<div><dt><code>'+escapeText(k)+'</code><span>示例</span><samp>'+escapeText(s)+'</samp></dt><dd>'+escapeText(n)+'</dd></div>').join('')+'</dl>'
 }
@@ -143,6 +145,7 @@ const basics=[
   ['@PathVariable','后端从请求地址中提取一段值，交给后面声明的参数。'],
   ['@RequestBody','后端把请求正文按声明的类型读成一个对象。']
 ]
+/** 只从当前代码行匹配语法提示与本函数的字段释义，避免跨函数误解同名编号。 */
 function lineHelp(w,line){
   const wrap=$('#lineHelp')
   // 完整标识符匹配，不把 fileId 拆成 id，也不在其他对象的 .id 旁显示局部参数 id。
@@ -252,6 +255,7 @@ function experimentFor(w){
   }
 }
 
+/** 取出当前函数的源码片段，联动输入输出说明、分步高亮与可选的交互示例。 */
 function walkPage(w){
   walkNavigation(w)
   const idx=WALKS.indexOf(w),before=WALKS[idx-1],after=WALKS[idx+1]

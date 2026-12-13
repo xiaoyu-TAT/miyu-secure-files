@@ -17,6 +17,7 @@ FIXTURES = {'PUBLIC_NOTICE': 'PUBLIC', 'INTERNAL_GUIDE': 'INTERNAL',
             'CONFIDENTIAL_RECORD': 'CONFIDENTIAL', 'RESTRICTED_POLICY': 'RESTRICTED'}
 
 
+# 用已登记的样例编号请求本机推理，复核模型版本与建议可用状态。
 def suggest(client, fixture, status='AVAILABLE'):
     result = client.send(SUGGESTIONS, 'POST', {'fixtureId': fixture}, timeout=12)
     advice = expect(result, 200)
@@ -29,6 +30,7 @@ def suggest(client, fixture, status='AVAILABLE'):
     return advice
 
 
+# 将样例载入、模型建议和文件上传串起来，检查建议能否与实际样例正确对应。
 def run(mode):
     credentials = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {role: Client() for role in ('OWNER', 'APPLICANT', 'AUDITOR')}

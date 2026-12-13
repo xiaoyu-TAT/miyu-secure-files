@@ -20,6 +20,7 @@ for old in "$runtime_dir"/miyu-*.jar "$runtime_dir"/.miyu-*.tmp; do
     fi
 done
 
+# 先在同一目录完整复制并设置只读权限，再改名发布，防止加载未复制完的归档。
 runtime_copy="$runtime_dir/.miyu-$$.tmp"
 runtime_jar="$runtime_dir/miyu-$$.jar"
 trap 'rm -f -- "$runtime_copy"' EXIT

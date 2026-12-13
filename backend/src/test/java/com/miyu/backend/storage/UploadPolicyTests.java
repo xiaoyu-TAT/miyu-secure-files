@@ -13,8 +13,10 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+/** 用小样本验证扩展名、字节内容和单件大小三项约束。 */
 class UploadPolicyTests {
 
+    /** 将允许上传的扩展名和实际内容配对验证，防止只凭文件名放行。 */
     @Test
     void acceptsOnlyMatchingSupportedPayloads() throws Exception {
         UploadPolicy policy = new UploadPolicy(20_000, 100_000);
@@ -47,6 +49,7 @@ class UploadPolicyTests {
         }
     }
 
+    /** 用小额字节上限检查临界值和超限行为，避免为边界测试分配大文件。 */
     @Test
     void configuredByteBoundaryIsUsedWithoutLargeFiles() {
         byte[] content = "1234".getBytes(StandardCharsets.UTF_8);

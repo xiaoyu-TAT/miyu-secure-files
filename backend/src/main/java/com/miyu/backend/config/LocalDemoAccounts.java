@@ -30,6 +30,7 @@ public class LocalDemoAccounts implements ApplicationRunner {
 
     LocalDemoAccounts(Environment environment) { this.environment = environment; }
 
+    /** 先于知识库初始化执行。用独立迁移连接在同一事务中补齐账号，缺少必需配置或创建失败时终止启动。 */
     @Override
     public void run(ApplicationArguments args) {
         var dataSource = new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
@@ -61,5 +62,13 @@ public class LocalDemoAccounts implements ApplicationRunner {
         });
     }
 
-    private record Demo(String key, String suffix, String shortName, String campusName, String legacyName, String role) {}
+    /** 初始化演示账号时使用的命名和角色配置，不保存口令内容。 */
+    private record Demo(
+            String key,        // 查找本机演示凭据所用的变量后缀
+            String suffix,     // 拼接固定演示账号 ID 的末两位
+            String shortName,  // 校园演示账号短名，也是邮箱前缀
+            String campusName, // 校园模式下展示的名称
+            String legacyName, // 兼容旧演示环境的名称
+            String role        // 创建账号时分配的角色代码
+    ) {}
 }

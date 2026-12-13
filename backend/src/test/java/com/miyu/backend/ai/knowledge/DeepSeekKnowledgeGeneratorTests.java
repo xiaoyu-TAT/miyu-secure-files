@@ -18,10 +18,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 在本机检查生成预算、批准范围和配置文件边界，不需要真实服务密钥。 */
 class DeepSeekKnowledgeGeneratorTests {
     @TempDir
     Path temporaryDirectory;
 
+    /** 没有可用预算时停止生成，以防意外发出付费调用。 */
     @ParameterizedTest
     @ValueSource(strings = {"", "0", "-1", "1.5", "101", "4294967296", "unconfigured"})
     void unavailableBudgetPermitsNoCall(String configuration) {
@@ -30,6 +32,7 @@ class DeepSeekKnowledgeGeneratorTests {
         assertThat(budget.tryReserve()).isFalse();
     }
 
+    /** 并发尝试共用预算，已占用的额度不因一次失败重新释放。 */
     @Test
     void concurrentAttemptsShareOneReservationWithoutRefund() throws Exception {
         var budget = new DeepSeekKnowledgeGenerator.CallBudget("1");
@@ -53,6 +56,7 @@ class DeepSeekKnowledgeGeneratorTests {
         }
     }
 
+    /** 逐一替换问题、来源和材料，只有完整匹配的用例才能继续。 */
     @Test
     void approvedCaseRequiresExactQuestionSourceAndItems() {
         var approval = "REIMBURSEMENT_MATERIALS";
@@ -65,6 +69,7 @@ class DeepSeekKnowledgeGeneratorTests {
         assertThat(KnowledgeFixtures.MATERIALS.matchesApprovedCase(approval, question, List.of("另一条合成资料"))).isFalse();
     }
 
+    /** 按实际文件位置检查访问权限和项目边界，目录别名不改变判断。 */
     @Test
     void keyMustBePrivateAndOutsideProjectEvenThroughDirectoryAlias() throws Exception {
         var project = Files.createDirectory(temporaryDirectory.resolve("project"));

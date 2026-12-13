@@ -29,7 +29,7 @@ WHERE file_id = ? AND subject_id = ?
 ORDER BY expires_at;
 ```
 
-从 [ApprovalRepository.grants](../../backend/src/main/java/com/miyu/backend/repository/ApprovalRepository.java) 查找真实查询。它会保留一些历史信息用于解释拒绝原因。再对照 [KnowledgeRepository.teamEntries](../../backend/src/main/java/com/miyu/backend/repository/KnowledgeRepository.java#L72)，后者需要先限制候选，不该把过期行交给排序器。
+从 [ApprovalRepository.grants](../../backend/src/main/java/com/miyu/backend/repository/ApprovalRepository.java) 查找真实查询。它会保留一些历史信息用于解释拒绝原因。再对照 [KnowledgeRepository.teamEntries](../../backend/src/main/java/com/miyu/backend/repository/KnowledgeRepository.java#L86)，后者需要先限制候选，不该把过期行交给排序器。
 
 > 自测：当 expires_at 与本轮判断时刻完全相等，会被第二条查询选中吗？
 

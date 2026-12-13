@@ -9,15 +9,37 @@ import WorkspaceGlyph from './WorkspaceGlyph.vue'
  * 七个上海自然日来自同一次服务端聚合。切换趋势图只改变展示口径，
  * 右侧分布始终以七日全部事件为分母，不能用分页日志或浏览器本地日期推算。
  */
-const props = defineProps<{ canOpenEvents: boolean; canOpenDenied: boolean }>()
+const props = defineProps<{
+  canOpenEvents: boolean;  // 能否进入事件检索页面
+  canOpenDenied: boolean   // 能否进入拒绝事件专页
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 type OutcomeKey = 'success' | 'denied' | 'failure'
-interface AuditDay { date: string; success: number; denied: number; failure: number }
-interface AuditSummary {
-  timeZone: string; from: string; through: string; days: AuditDay[]
-  todayOperations: number; activeActors: number; blockedOperations: number
+
+/** 趋势图的一天，服务端会为没有事件的日期补零。 */
+interface AuditDay {
+  date: string;     // 上海自然日，作为图表横轴标签和明细查询条件
+  success: number;  // 当天处理成功的事件数
+  denied: number;   // 当天被拒绝的事件数
+  failure: number   // 当天处理失败的事件数
 }
-const outcomes: { key: OutcomeKey; name: string; code: string }[] = [
+
+/** 审计概览与当天指标共用同一次聚合响应，避免页面跨午夜时两处口径错位。 */
+interface AuditSummary {
+  timeZone: string;          // 服务端汇总所用的时区
+  from: string;              // 统计首日，包含当天
+  through: string;           // 统计末日，作为下方“今日”指标的日期
+  days: AuditDay[]           // 按日期升序排列的七日数据
+  todayOperations: number;   // 今日所有审计事件的数量
+  activeActors: number;      // 今日去重后的操作账号数
+  blockedOperations: number  // 今日被拒绝的事件数
+}
+// 同一组定义驱动趋势筛选、结果分布与明细跳转，按名称翻译后仍保留接口原码。
+const outcomes: {
+  key: OutcomeKey;  // 每日汇总记录中的字段名
+  name: string;     // 图例上展示的中文结果
+  code: string      // 进入明细时使用的结果代码
+}[] = [
   { key: 'success', name: '成功', code: 'SUCCESS' },
   { key: 'denied', name: '已拒绝', code: 'DENIED' },
   { key: 'failure', name: '失败', code: 'FAILURE' },
@@ -64,6 +86,7 @@ function ratio(value: number) {
   return total.value ? displayRatio(value / total.value) : '—'
 }
 
+/** 挂载与手动刷新共用读取器。统计失败时显示错误，保留手动重试入口。 */
 function load() {
   return read(signal => api<AuditSummary>('/audit-summary', { signal }))
 }

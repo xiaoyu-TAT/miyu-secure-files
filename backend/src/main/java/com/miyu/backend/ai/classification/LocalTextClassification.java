@@ -36,14 +36,17 @@ public class LocalTextClassification {
         this.modelDirectory = directory.resolve(MODEL_VERSION).toAbsolutePath();
     }
 
+    /** 报告是否启用本机样例分类。模型能否就某个样例给出建议，还要看实际推理结果。 */
     public boolean enabled() { return enabled; }
 
+    /** 把前端可选的样例编号映射到应用资源。分类服务从这里读取文件，调用者无法指定磁盘路径。 */
     public enum Fixture {
         PUBLIC_NOTICE("public-notice.txt", "合成展馆公告"),
         INTERNAL_GUIDE("internal-guide.txt", "合成员工工作指引"),
         CONFIDENTIAL_RECORD("confidential-record.txt", "合成客户业务记录"),
         RESTRICTED_POLICY("restricted-policy.txt", "合成安全保管说明");
 
+        // 资源文件名只供服务端查找，展示名另存，便于前端使用中文标题。
         private final String resource;
         private final String displayName;
 
@@ -52,6 +55,7 @@ public class LocalTextClassification {
             this.displayName = displayName;
         }
 
+        /** 读取样例原始字节。缺少资源、空文件或超限表示部署异常，读取失败则保留原始 I/O 异常。 */
         public byte[] read() {
             try (var input = LocalTextClassification.class.getResourceAsStream("/classification/" + resource)) {
                 if (input == null) throw new IllegalStateException("缺少合成分类样例");
@@ -63,12 +67,17 @@ public class LocalTextClassification {
             }
         }
 
+        /** 仅加载页面展示所需的文件名和文字，获取样例时无需占用推理进程。 */
         public SampleFile description() {
             return new SampleFile(displayName + ".txt", new String(read(), StandardCharsets.UTF_8));
         }
     }
 
-    public record SampleFile(String name, String text) {}
+    /** 返回上传页的合成样例。服务端按枚举重新读取推理输入。 */
+    public record SampleFile(
+            String name, // 上传页加载样例时使用的中文文件名
+            String text // 内置样例的 UTF-8 文本，供用户核对内容
+    ) {}
 
     /**
      * 子进程只读预编译模型与标准输入，禁止网络和写文件。只有本模块认可的短标签才从 stdout 返回。
@@ -102,6 +111,7 @@ public class LocalTextClassification {
             Thread.currentThread().interrupt();
             return Optional.empty();
         } finally {
+            // 超时或中断也要收回本轮子进程并释放名额，后续请求才能继续使用本机模型。
             if (process != null && process.isAlive()) process.destroyForcibly();
             inferenceSlot.release();
         }

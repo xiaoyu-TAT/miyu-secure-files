@@ -13,11 +13,13 @@ enum KnowledgeFixtures {
             "垫付费用后要准备什么凭证？", "报销需要哪些材料？"),
     TIMING("reimbursement-timing.txt", "什么时候可以受理报销？", "什么时候可以办理费用申领？");
 
+    // 四项依次表示完整原文、检索用参考问法、首选生成问法和附加测试问法，分别用于候选核对和调用准入。
     private final String text;
     private final String searchQuestion;
     private final String primaryQuestion;
     private final Set<String> additionalQuestions;
 
+    /** 初始化时读取内置资源。缺失或读取失败直接报告部署异常，避免把空文本当作已批准资料。 */
     KnowledgeFixtures(String filename, String searchQuestion, String primaryQuestion, String... additionalQuestions) {
         this.searchQuestion = searchQuestion;
         this.primaryQuestion = primaryQuestion;
@@ -30,6 +32,7 @@ enum KnowledgeFixtures {
         }
     }
 
+    /** 逐字核对正文。用户文件即使与演示资料同名，也只有原文完全相同时才匹配。 */
     static Optional<KnowledgeFixtures> exactMatch(String text) {
         for (var fixture : values()) {
             if (fixture.text.equals(text)) return Optional.of(fixture);
@@ -37,6 +40,7 @@ enum KnowledgeFixtures {
         return Optional.empty();
     }
 
+    /** 未指定批准场景的回环测试使用这份问句集合，真实调用另由 matchesApprovedCase 严格限定。 */
     boolean allowsQuestion(String question) {
         return primaryQuestion.equals(question) || additionalQuestions.contains(question);
     }

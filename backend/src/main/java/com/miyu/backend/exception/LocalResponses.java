@@ -60,8 +60,15 @@ class LocalResponses {
             Map.entry("HUTB_CORPUS_INVALID", "校园语料目录、清单或条目格式有误，原版本已保留"),
             Map.entry("HUTB_VERSION_CHANGED", "资料已换版，请刷新后确认当前版本"));
 
-    record ErrorBody(String code, String message, UUID requestId, Map<String, Object> details) {}
+    /** 所有业务接口共用的错误响应，避免暴露底层异常和存储细节。 */
+    record ErrorBody(
+            String code,                 // 稳定的业务错误码，前端据此选择处理分支
+            String message,              // 适合向用户展示的错误说明
+            UUID requestId,              // 本次请求追踪号，与响应头 X-Request-Id 一致
+            Map<String, Object> details  // 允许返回的补充信息，例如可申请的动作列表
+    ) {}
 
+    /** 保留业务层选择的状态和错误码，服务端故障只记录可供排查的追踪号与代码。 */
     @ExceptionHandler(FileWorkflowException.class)
     ResponseEntity<ErrorBody> business(FileWorkflowException error, HttpServletRequest request) {
         // 用户可凭响应中的请求号报障。预期的服务故障只记录稳定代码，不输出文件路径、正文或异常消息。
@@ -71,16 +78,20 @@ class LocalResponses {
         return error(error.status(), error.code(), error.details(), request);
     }
 
+    /** 容器在控制器执行前拒绝大文件时，也按上传接口的约定返回 413。 */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     ResponseEntity<ErrorBody> size(HttpServletRequest request) { return error(413, "FILE_TOO_LARGE", Map.of(), request); }
 
+    /** 请求体、绑定参数或表单无法解析时统一返回 400，不回显原始请求。 */
     @ExceptionHandler({HttpMessageNotReadableException.class, ServletRequestBindingException.class,
             MethodArgumentTypeMismatchException.class, MultipartException.class})
     ResponseEntity<ErrorBody> invalid(HttpServletRequest request) { return error(400, "INVALID_INPUT", Map.of(), request); }
 
+    /** 找不到请求的资源时使用统一的 404 错误体。 */
     @ExceptionHandler(NoResourceFoundException.class)
     ResponseEntity<ErrorBody> missing(HttpServletRequest request) { return error(404, "NOT_FOUND", Map.of(), request); }
 
+    /** 保留框架已判定的客户端错误状态，未识别的内部故障返回 500，避免泄露异常消息。 */
     @ExceptionHandler(Exception.class)
     ResponseEntity<ErrorBody> unexpected(Exception exception, HttpServletRequest request) {
         if (exception instanceof ErrorResponse frameworkError && frameworkError.getStatusCode().is4xxClientError()) {
@@ -90,6 +101,7 @@ class LocalResponses {
         return error(500, "INTERNAL_ERROR", Map.of(), request);
     }
 
+    /** 根据状态设置缓存、认证或重试响应头，结合可公开的业务详情生成用户可执行的提示。 */
     private ResponseEntity<ErrorBody> error(int status, String code, Map<String, Object> details, HttpServletRequest request) {
         UUID trace = LocalWebConfiguration.trace(request);
         var response = ResponseEntity.status(status).header(HttpHeaders.CACHE_CONTROL, "private, no-store")

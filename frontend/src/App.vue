@@ -10,6 +10,7 @@ import { workspaces } from './workspaces'
 // 侧栏和健康探测在路由之间共用。浏览其他角色页面时，仅替换 RouterView 内的内容，
 // 让真实检查结果和重试状态保留下来，同时避免发出重复请求。
 const route = useRoute()
+// HTTPS 从会话入口开始，直接打开文件或分享地址也会先核对身份。HTTP 仅展示入口和合成样例。
 const live = window.location.protocol === 'https:'
 </script>
 

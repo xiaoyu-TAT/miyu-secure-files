@@ -16,6 +16,7 @@
 .traceBar,.noteHead{font-size:13px;line-height:1.6;color:var(--muted);padding:12px 18px}
 .traceBar span,.explainValues samp{font-family:"SF Mono",Menlo,Consolas,monospace}
 .traceBar button{white-space:nowrap;color:var(--accent);font-weight:540}
+/* 同一行可以包含多个计算步骤，高亮跟随当前讲解，行号仍对应原文件。 */
 #traceRows{padding:10px 0;background:var(--code);max-height:min(34vh,315px);overflow:auto;text-align:left;overscroll-behavior-y:auto}
 #traceRows>*{width:100%;align-items:start;display:grid;grid-template-columns:38px 1fr;padding:3px 14px 3px 5px;gap:12px;font:13px/1.78 "SF Mono",Menlo,monospace;text-align:left}
 #traceRows code{padding:0;background:none;white-space:pre-wrap;color:var(--body);font-size:inherit}
@@ -25,6 +26,7 @@
 #traceRows button:focus-visible{outline-offset:-2px}
 .noteHead{padding:16px 20px 8px}
 #walkNote{line-height:1.85;padding:0 20px;margin:0;font-size:15.5px}
+/* 词语说明在当前代码附近展开，减少正文与释义间的跳转。 */
 #lineHelp{margin:14px 20px 0;font-size:13px}
 #lineHelp>div{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;color:var(--muted)}
 #lineHelp button{font:13px/1.9 "SF Mono",Menlo,monospace;color:var(--blue);text-decoration:underline dotted;text-underline-offset:4px}

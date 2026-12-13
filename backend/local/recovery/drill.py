@@ -68,6 +68,7 @@ def business_check(build, state, port, phase, key):
     run(["mvn", "-o", "-B", "-ntp", "-Dtest=LocalRecoveryDrill", "test"], build, env)
 
 
+# 从演练实例获取可复核的数据库导出字节，供加密和恢复比对。
 def dump(mysql):
     # 停写后按主键顺序导出，以便逐字节比较。禁止 DROP 与表锁，二进制摘要和 nonce 按十六进制保存。
     return mysql("mysqldump", "--single-transaction", "--set-gtid-purged=OFF", "--no-tablespaces",
@@ -106,6 +107,7 @@ def reject_corrupt_snapshot(root, mysql, key, encrypted, digest):
     print("损坏的 SQL 快照认证失败，未输出 SQL，目标库仍为空。", flush=True)
 
 
+# 按文件名建立密文的摘要表，校验恢复后是否缺失、替换或多出文件。
 def objects(directory):
     return {path.name: hashlib.sha256(path.read_bytes()).digest() for path in directory.iterdir()}
 
@@ -121,6 +123,7 @@ def counts(mysql):
         """).decode().split()
 
 
+# 在不同的临时实例中分别准备、加密、还原和复核，检查原件可读且已撤销的授权仍被拒绝。
 def drill(root):
     # 在临时副本构建，避开原项目的 .local、构建结果和正在运行的工作台。
     build, backup, source, target = (root / name for name in ("build", "backup", "source", "target"))

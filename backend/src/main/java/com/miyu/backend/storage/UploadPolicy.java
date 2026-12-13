@@ -24,16 +24,21 @@ import org.springframework.stereotype.Component;
 @Profile("mysql")
 public class UploadPolicy {
 
+    // 可预览格式和仅作附件的格式都能上传，能否实际打开还取决于本次访问的授权结果。
     public static final List<String> PREVIEWABLE_EXTENSIONS = List.of("pdf", "txt", "png", "jpg", "jpeg");
     public static final List<String> ATTACHMENT_EXTENSIONS = List.of("docx", "xlsx", "pptx", "zip");
     public static final List<String> EXTENSIONS = java.util.stream.Stream.concat(
             PREVIEWABLE_EXTENSIONS.stream(), ATTACHMENT_EXTENSIONS.stream()).toList();
     private static final Set<String> PREVIEWABLE_MEDIA = Set.of("application/pdf", "text/plain", "image/png", "image/jpeg");
+    // 请求体还包含分段边界和表单参数。额外空间只用于 HTTP 传输，不提高原件的大小上限。
     private static final long FORM_OVERHEAD = 65_536;
     private static final long DECODE_SAMPLE_PIXELS = 4_000_000;
+    // 单份原件允许的最大字节数。
     private final long maxFileBytes;
+    // 单个账号的总配额，文件服务结合已用空间另行检查。
     private final long quotaBytes;
 
+    /** 启动时检查单文件和配额配置。上传使用内存字节数组，必须能同时容纳文件和请求表单开销。 */
     public UploadPolicy(@Value("${miyu.upload.max-file-bytes}") long maxFileBytes,
                         @Value("${miyu.upload.account-quota-bytes}") long quotaBytes) {
         if (maxFileBytes < 1 || maxFileBytes > Integer.MAX_VALUE - FORM_OVERHEAD || quotaBytes < 1) {
@@ -45,6 +50,7 @@ public class UploadPolicy {
 
     public long maxFileBytes() { return maxFileBytes; }
 
+    /** 计算整个表单的传输上限，额外空间留给分段边界与表单字段，原件大小仍单独校验。 */
     public long maxRequestBytes() { return maxFileBytes + FORM_OVERHEAD; }
 
     public long quotaBytes() { return quotaBytes; }
@@ -54,7 +60,10 @@ public class UploadPolicy {
         return mediaType != null && PREVIEWABLE_MEDIA.contains(mediaType);
     }
 
-    /** 先拒绝空正文、超限和非法文件名，再按后缀调用对应的真实解析器。 */
+    /**
+     * 上传服务传入文件名和原始字节。先检查正文、文件名和大小，再按后缀调用解析器，成功后返回服务端确认的媒体类型。
+     * 输入缺失或名称非法返回 400，单文件超限返回 413，类型不支持或内容不匹配返回 415。
+     */
     public String mediaType(String name, byte[] body) {
         if (body == null || body.length == 0 || name == null || name.isBlank() || name.length() > 255
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.codePoints().anyMatch(Character::isISOControl)) {
@@ -77,6 +86,7 @@ public class UploadPolicy {
         }
     }
 
+    /** 要求正文能按 UTF-8 严格解码，并且只含换行、回车或制表这三种允许的控制字符。 */
     private static String textType(byte[] body) throws IOException {
         var decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body));
         if (decoded.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t')) {
@@ -94,6 +104,7 @@ public class UploadPolicy {
         }
     }
 
+    /** 从文件内容选取解码器，核对图片格式与后缀一致，再抽样读取第一帧。无法解析或解码告警时拒绝上传。 */
     private static String imageType(byte[] body, String format, String mediaType) throws IOException {
         try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(body))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);

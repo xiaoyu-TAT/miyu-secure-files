@@ -36,6 +36,7 @@ class KnowledgeMenuAcceptance {
     @MockitoSpyBean LoginCaptchas captchas;
     MockMvc http;
 
+    /** 切换已保存的角色菜单，再从目录和问答两处验证具体文档的访问资格。 */
     @Test
     void menusTrackSavedRoleAndCatalogsRequireDocumentRights() throws Exception {
         http = MockMvcBuilders.webAppContextSetup(context).build();

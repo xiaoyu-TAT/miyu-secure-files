@@ -53,6 +53,7 @@
         </dependency>
         <dependency>
             <groupId>org.apache.pdfbox</groupId>
+            <!-- PDF 预览按页渲染图片，原件仍由受控下载入口交付。 -->
             <artifactId>pdfbox</artifactId>
             <version>3.0.8</version>
         </dependency>
@@ -64,10 +65,12 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>
+            <!-- 登录和分享口令使用摘要核对，业务代码不需要从摘要还原原文。 -->
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>
+            <!-- 会话服务签发与校验访问凭证时用到的签名组件。 -->
             <artifactId>spring-security-oauth2-jose</artifactId>
         </dependency>
         <dependency>

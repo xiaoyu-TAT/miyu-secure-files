@@ -16,7 +16,10 @@ public interface FileService {
     /** 按指定申请人上传文件，不使用分级建议。 */
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId);
 
-    /** 核对配额和建议引用，写入加密正文与首个版本，失败时清理已写入的对象。 */
+    /**
+     * 核对配额和建议引用，写入加密正文与首个版本，失败时清理已写入的对象。
+     * applicantId 指可申请查看的人，上传不会直接给他授权。suggestionRequest 指向本次上传关联的分级建议。
+     */
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId, UUID suggestionRequest);
 
     /** 核验查看权并写审计，返回当前版本信息。 */
@@ -28,10 +31,16 @@ public interface FileService {
     /** 读取正文，预览默认第一页。 */
     FilePayload readContent(RequestContext call, UUID fileId, boolean download);
 
-    /** 在文件锁内判断权限、核验完整性并按页交付。 */
+    /**
+     * 在文件锁内判断权限、核验完整性并按页交付。
+     * download 为 true 时读取原件，否则按预览规则处理。PDF 预览返回选定页的图片，其余格式只接受第一页。
+     */
     FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page);
 
-    /** 在知识库事务中核对版本、权限和密级，必要时读取文本。 */
+    /**
+     * 在知识库事务中核对版本、权限和密级，必要时读取文本。
+     * read 为 false 时仅复核可用性。资料失权、换版或密级不同会返回空结果，不再作为问答依据。
+     */
     Optional<KnowledgeText> knowledgeText(UUID actor, UUID id, UUID versionId, String approvedLevel, boolean read);
 
     /** 团队资料登记时校验实际加密正文及版本。 */

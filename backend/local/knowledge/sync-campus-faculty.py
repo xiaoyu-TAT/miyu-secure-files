@@ -14,14 +14,15 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
+# 每个学院的名单抓取范围，限定站点、分页路径和可接受的资料地址。
 @dataclass(frozen=True)
 class Roster:
-    host: str
-    college: str
-    first_page: str
-    pagination_stem: str
-    profile_prefix: str
-    max_pages: int
+    host: str  # 该学院允许访问的主机
+    college: str  # 在索引中显示的学院名称
+    first_page: str  # 名单入口路径
+    pagination_stem: str  # 用于识别其他页的地址前缀
+    profile_prefix: str  # 学校师资主页的路径前缀
+    max_pages: int  # 单个名单最多读取的页数
 
 
 # 只处理校方已公开的名单页面和可核对的分页；不会访问个人主页正文或将用户问句发送给校方。
@@ -41,11 +42,13 @@ NAME_LABEL = re.compile(
 STATE = Path(__file__).resolve().parents[2] / ".local"
 
 
+# 不跟随重定向，保证抓取范围与已核对的站点配置一致。
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, file, status, message, headers, new_url):
         return None
 
 
+# 收集名单链接及可见文字，后续再区分分页和师资主页。
 class RosterPage(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -76,6 +79,7 @@ class RosterPage(HTMLParser):
             self.anchor = None
 
 
+# 相对路径按当前页面展开，只接受指定站点内的路径。
 def same_host_path(base, href, host):
     try:
         url = urlsplit(urljoin(base, href.strip()))
@@ -86,6 +90,7 @@ def same_host_path(base, href, host):
     return None
 
 
+# 读取单页名单并分别返回合格条目和后续页码。
 def fetch_roster_page(opener, roster, page):
     url = f"https://{roster.host}{page}"
     request = Request(url, headers={"User-Agent": "Miyu public faculty directory", "Accept": "text/html"})
@@ -119,6 +124,7 @@ def fetch_roster_page(opener, roster, page):
     return entries, pages
 
 
+# 逐个核对学院目录和分页结果，汇总可用的公开索引。
 def collect(opener):
     entries = set()
     for roster in ROSTERS:
@@ -134,6 +140,7 @@ def collect(opener):
     return entries
 
 
+# 先完整写入临时文件，再替换索引，防止运行中的查询读到半份名单。
 def save_index(entries):
     directory = STATE / "hutb-faculty"
     if STATE.is_symlink() or directory.is_symlink():
@@ -155,6 +162,7 @@ def save_index(entries):
     return target
 
 
+# 仅当采集与核验全部完成时更新本机名单，失败返回非零退出码。
 def main():
     try:
         entries = collect(build_opener(ProxyHandler({}), NoRedirect()))

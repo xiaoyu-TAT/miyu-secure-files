@@ -8,7 +8,7 @@ public byte[] download(RequestContext call, UUID fileId) {
     return readContent(call, fileId, true).body();
 }
 ```
-来自 [FileServiceImpl](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L149)。`public` 表示公开可见，`byte[]` 是字节数组，`RequestContext` 封装这次调用的上下文，`UUID` 是标识对象。`true` 在这里表示下载。`readContent` 返回一份包含正文和元数据的结果，`body()` 取出正文字节。控制器直接走 `readContent`，因为响应还需要名称和类型。按名称猜调用链很容易漏掉这个差别。
+来自 [FileServiceImpl](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L155)。`public` 表示公开可见，`byte[]` 是字节数组，`RequestContext` 封装这次调用的上下文，`UUID` 是标识对象。`true` 在这里表示下载。`readContent` 返回一份包含正文和元数据的结果，`body()` 取出正文字节。控制器直接走 `readContent`，因为响应还需要名称和类型。按名称猜调用链很容易漏掉这个差别。
 
 ## 遇到这些写法怎么翻译
 | 写法 | 可以怎样读 |
@@ -23,7 +23,7 @@ public byte[] download(RequestContext call, UUID fileId) {
 | throw | 中断当前正常路径，交给能处理它的上层 |
 
 ## 练习一次
-从 [FileAccessPolicy.checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L64) 找到 `filter` 和 `findFirst`。把它读成「保留允许下载且仍有效的行，找其中一条」。再看 `activeView`。两个动作允许由不同来源满足，因此只翻第一行授权会得出错误结论。继续读 [FileWorkflowException](../../backend/src/main/java/com/miyu/backend/exception/FileWorkflowException.java)，划出状态码和业务码。
+从 [FileAccessPolicy.checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L65) 找到 `filter` 和 `findFirst`。把它读成「保留允许下载且仍有效的行，找其中一条」。再看 `activeView`。两个动作允许由不同来源满足，因此只翻第一行授权会得出错误结论。继续读 [FileWorkflowException](../../backend/src/main/java/com/miyu/backend/exception/FileWorkflowException.java)，划出状态码和业务码。
 
 > 自测：为什么要将调用上下文和文件编号分别传入？
 

@@ -60,15 +60,18 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         boolean owns = file.info().owner().equals(caller.id());
         boolean hasView = owns || current.stream().anyMatch(Grant::view);
         boolean hasDownload = owns || current.stream().anyMatch(Grant::download);
+        // 尚无查看权时，只有文件指定的申请人可以发现该文件。对其他账号隐藏文件是否存在。
         if (!hasView && !FileAccessPolicy.isDesignated(caller, file)) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
         }
+        // 申请人可一次申请查看和下载。只申请下载时，则必须已经能查看该文件。
         if (!view && !hasView) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 403, "ACCESS_REQUESTABLE", "NO_GRANT");
         }
         if ((view && hasView) || (download && hasDownload)) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 409, "ALREADY_AUTHORIZED", "ALREADY_AUTHORIZED");
         }
+        // 例如已有查看申请待审，再提交“查看和下载”也会冲突。返回原申请编号，方便前端定位进度。
         Optional<String> pending = requests.pending(fileId, caller.id(), view, download);
         if (pending.isPresent()) {
             throw access.deny(call, "ACCESS_REQUEST_DUPLICATE", fileId, caller.id(), UUID.fromString(pending.get()),
@@ -81,6 +84,7 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         return request;
     }
 
+    /** 按申请状态和范围读取分页数据。本人记录需要文件功能，审批队列需要审批权限，未知状态返回 400。 */
     @Override
     public Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file, int page, int size) {
         if (status != null && !List.of("PENDING", "APPROVED", "REJECTED").contains(status)) {
@@ -93,6 +97,7 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         return requests.requests(call.actorId(), review, status, file, page, size);
     }
 
+    /** 从当前权限推断审批视角。普通用户还须具备文件功能，仓库只返回其本人的申请。 */
     @Override
     public RequestView detail(RequestContext call, UUID id) {
         var permissions = users.permissions(call.actorId());
@@ -101,6 +106,7 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         return requests.request(call.actorId(), id, review);
     }
 
+    /** 提交成功后固定按本人身份回读新申请。即使申请人兼具审批权，也不能用此入口读取他人信息。 */
     @Override
     public RequestView submitted(RequestContext call, UUID id) {
         return requests.request(call.actorId(), id, false);

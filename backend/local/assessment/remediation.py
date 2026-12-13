@@ -23,26 +23,31 @@ class InvalidRecord(ValueError):
     """仅携带固定错误说明，避免回显输入内容、私有路径或人员代号。"""
 
 
+# 校验不通过时抛出统一的台账异常，阻止用不完整证据计算比例。
 def require(condition, message):
     if not condition:
         raise InvalidRecord(message)
 
 
+# 从 JSON 原始键值对构建字典，重复键会丢失原值，必须在解析阶段拒绝。
 def unique_object(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), "JSON 字段重复")
     return result
 
 
+# 逐项核对字段集合，避免遗漏必须信息或混入未经审核的字段。
 def fields(record, names):
     require(isinstance(record, dict) and record.keys() == set(names.split()), "记录字段不完整或含额外字段")
 
 
+# 只接受规定格式的摘要，随后才可用于定位和核对证据。
 def digest(value):
     require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "缺少有效 SHA-256")
     return value
 
 
+# 读取普通文件，按需要核实摘要，返回解析后的记录与实际摘要。
 def read_record(path, expected=None):
     require(path.is_file() and not path.is_symlink(), "记录缺失或不是普通文件")
     raw = path.read_bytes()
@@ -51,17 +56,20 @@ def read_record(path, expected=None):
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object), actual
 
 
+# 只接受年、月、日齐全且确实存在的日期。
 def day(value):
     require(isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value), "日期格式有误")
     return date.fromisoformat(value)
 
 
+# 复算时使用非负整数，避免分母由无效值产生。
 def count(value):
     # JSON 布尔值在 Python 中能参与整数运算，不允许用 true/false 代替数量或退出码。
     require(type(value) is int and value >= 0, "计数必须为非负整数")
     return value
 
 
+# 限制引用编号的字符和长度，防止把自由文本带入台账关联字段。
 def refs(record, names):
     for name in names.split():
         value = record[name]
@@ -101,6 +109,7 @@ def validate_closure(row, assessment, proof, completed, cutoff):
             "测评、修复、复测和关闭时间顺序有误")
 
 
+# 按问题级别分别核对测评数量和独立复测结果，缺少测评时保留未测状态。
 def application_rates(application, directory, cutoff):
     fields(application, "assessmentSha256 closures")
     closures = application["closures"]
@@ -172,6 +181,7 @@ def dependency_rates(snapshot, directory, cutoff):
                 rates={level: rate(target, 0, 0) for level, target in TARGETS.items()})
 
 
+# 在同一截止日汇总应用和依赖两部分结果，输出仅包含允许留档的信息。
 def summarize(path=LEDGER, evidence=EVIDENCE):
     ledger, sha = read_record(path)
     fields(ledger, "asOf application dependencySnapshot engineeringRechecked")
@@ -186,6 +196,7 @@ def summarize(path=LEDGER, evidence=EVIDENCE):
                 dependencies=deps, engineering=dict(rechecked=len(fixes), includedInRates=False))
 
 
+# 默认读取脱敏台账，指定复核模式时再与当日留档逐字节比较。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ledger", type=Path, default=LEDGER, help="指定脱敏台账，默认读取同目录 ledger.json")

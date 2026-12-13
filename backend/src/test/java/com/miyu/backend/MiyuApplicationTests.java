@@ -24,6 +24,7 @@ class MiyuApplicationTests {
     @LocalServerPort
     private int port;
 
+    /** 健康检查只暴露服务整体状态，避免把内部组件信息返回给匿名访问者。 */
     @Test
     void healthReportsOnlyOverallStatus() throws IOException, InterruptedException {
         HttpResponse<String> response = get("/actuator/health");
@@ -32,6 +33,7 @@ class MiyuApplicationTests {
         assertThat(response.body()).isEqualTo("{\"status\":\"UP\"}");
     }
 
+    /** 直接访问管理入口和环境信息，确认未开放的接口不会被自动暴露。 */
     @Test
     void actuatorDiscoveryAndEnvironmentAreUnavailable() throws IOException, InterruptedException {
         assertThat(get("/actuator").statusCode()).isEqualTo(404);

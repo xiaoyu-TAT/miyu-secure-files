@@ -7,7 +7,10 @@ import smallHarbour from '../assets/harbour-small.webp'
  * 首屏的灯塔场景。插画与光影共用正方形坐标系，改变视窗时一起裁切，灯室始终对齐。
  * 父层只传入暂停意愿和介绍序号，动画不读取表单，也不参与会话或权限判断。
  */
-defineProps<{ paused: boolean; chapter: number }>()
+defineProps<{
+  paused: boolean;  // 用户手动暂停的意愿，另会叠加页面和视口的可见状态
+  chapter: number   // 介绍页序号，决定灯束方向
+}>()
 const stage = ref<HTMLElement>()
 const visible = ref(true)
 const hidden = ref(document.hidden)
@@ -21,6 +24,7 @@ onMounted(() => {
   observer = new IntersectionObserver(([entry]) => { visible.value = entry.isIntersecting })
   observer.observe(stage.value)
 })
+// 离开登录界面后解除观察和监听，避免后台回调继续持有已销毁的插画节点。
 onBeforeUnmount(() => {
   observer?.disconnect()
   document.removeEventListener('visibilitychange', syncVisibility)

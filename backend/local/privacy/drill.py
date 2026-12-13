@@ -17,9 +17,9 @@ from datetime import UTC, date, datetime, timedelta
 class Entry:
     """一份合成档案。主体编号只参与本地比对，不在查阅结果中返回。"""
 
-    subject: int
-    display: str
-    restricted: bool = False
+    subject: int  # 所属主体的合成编号
+    display: str  # 允许返回的展示内容
+    restricted: bool = False  # 是否已限制查阅
 
 
 def request(entry: Entry, actor: int | None, action: str, *,
@@ -56,12 +56,13 @@ def review(archive_day: date, today: date, category: str, *, hold: bool = False)
     return "REVIEW" if today >= first_review else "KEEP"
 
 
+# 恢复演练中独立于快照保存的处置决定，恢复前按序号逐一复核。
 @dataclass(frozen=True)
 class Decision:
-    sequence: int
-    object_id: int
-    subject: int
-    action: str
+    sequence: int  # 处置顺序，从 1 开始且必须连续
+    object_id: int  # 快照中需要处理的档案编号
+    subject: int  # 核对档案归属的主体编号
+    action: str  # 处置动作，限制使用或清除
 
 
 def replay(snapshot: dict[int, Entry], ledger: list[Decision], latest: int) -> dict[int, Entry]:
@@ -88,6 +89,7 @@ def replay(snapshot: dict[int, Entry], ledger: list[Decision], latest: int) -> d
     return restored
 
 
+# 检查主体身份、最少展示范围与删除审批是否分别生效。
 class Rights(unittest.TestCase):
     sample = Entry(1, "合成甲")
 
@@ -110,6 +112,7 @@ class Rights(unittest.TestCase):
             self.assertEqual(result, (expected, {}))
 
 
+# 核对月末、闰年和冻结状态，满足期限只能进入复核。
 class Retention(unittest.TestCase):
     def test_calendar_months_and_final_day(self):
         # 3 月至 9 月跨过多个 31 天月份，固定按 180 天会过早送审。
@@ -137,6 +140,7 @@ class Retention(unittest.TestCase):
         self.assertEqual(review(day, now, "BUSINESS_AUDIT"), "POLICY_REQUIRED")
 
 
+# 验证恢复时重放最新决定，不能重新交付已清除或受限的资料。
 class Recovery(unittest.TestCase):
     def setUp(self):
         self.old = {10: Entry(1, "合成甲"), 20: Entry(2, "合成乙"), 30: Entry(3, "合成丙")}

@@ -15,6 +15,7 @@ class HutbOrganizationDirectoryTests {
 
     @TempDir Path temporary;
 
+    /** 核对唯一机构名及公开的组合名称均能正确识别。 */
     @Test
     void readsUniqueOrganizationsAndTheirPublishedCompoundNames() throws IOException {
         var directory = load(EXAMPLE + EXAMPLE + "示例事务部（学术服务中心）\thttps://example.hutb.edu.cn/office\n");
@@ -26,6 +27,7 @@ class HutbOrganizationDirectoryTests {
         assertThat(directory.find("另一所学院")).isEmpty();
     }
 
+    /** 命中多个机构或官方链接互相冲突时不推断唯一结果。 */
     @Test
     void declinesMultipleOrganizationsAndConflictingOfficialLinks() throws IOException {
         var directory = load(EXAMPLE + "样例学院\thttps://sample.hutb.edu.cn/\n"
@@ -35,6 +37,7 @@ class HutbOrganizationDirectoryTests {
         assertThat(directory.find("冲突学院简介")).isEmpty();
     }
 
+    /** 缺少本机覆盖文件或内容无效时回退到随项目提供的目录快照。 */
     @Test
     void usesBundledSnapshotForMissingOrInvalidOverride() throws IOException {
         var bundled = new HutbOrganizationDirectory(temporary.resolve("missing.tsv"));

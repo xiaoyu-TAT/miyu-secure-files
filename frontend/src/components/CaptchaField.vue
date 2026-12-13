@@ -6,7 +6,10 @@ import { fetchCaptcha, type CaptchaChallenge } from '../api/workflow'
  * 图片与输入属于同一份一次性挑战。请求编号、到期时间与输入只保存在本组件内；
  * 父表单在邮箱和密码通过校验后调用 validate，再把编号及用户填写的答案交给登录接口。
  */
-const props = defineProps<{ attempt: number; busy: boolean }>()
+const props = defineProps<{
+  attempt: number;  // 父表单尝试登录失败后递增，触发换图
+  busy: boolean     // 提交期间禁止重复验证和换图
+}>()
 const challenge = ref<CaptchaChallenge>()
 const answer = ref('')
 const error = ref('')
@@ -17,6 +20,7 @@ let current: AbortController | undefined
 let deadline = 0
 let timer: number | undefined
 
+/** 到期时连同输入一起作废，避免把上一张图的答案交给下一次挑战。 */
 function expire() {
   challenge.value = undefined
   answer.value = ''
@@ -53,8 +57,8 @@ async function refresh(focusInput = false) {
   }
 }
 
+/** 当前图片解码失败时禁止提交。旧图片可能仍有未触发的错误事件，先按图片地址识别所属挑战。 */
 function brokenImage(event: Event) {
-  // 解码失败时不再允许提交这张图。已被更新的图片可能仍有旧的 load/error 事件在队列中。
   if ((event.target as HTMLImageElement).getAttribute('src') !== challenge.value?.image) return
   window.clearTimeout(timer)
   challenge.value = undefined
@@ -63,6 +67,7 @@ function brokenImage(event: Event) {
   error.value = '图片未能显示，请换一张重试。'
 }
 
+/** 供父表单在提交前调用。再核对实际截止时间，防止后台标签页的计时器延迟。仅返回格式合格的编号和答案，正确性由服务端判定。 */
 function validate() {
   if (props.busy) return
   if (state.value === 'ready' && Date.now() >= deadline) expire()

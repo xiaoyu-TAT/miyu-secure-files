@@ -4,6 +4,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/environment.sh"
 cd "$defense_project"
 umask 077
 
+# 根据参数选择手动浏览、接口或浏览器验收。自动验收的结果按轮次放在答辩实例目录。
 case "${1:-}" in
     api|browser|manual) ;;
     *)

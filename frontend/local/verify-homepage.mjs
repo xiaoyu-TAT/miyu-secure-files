@@ -16,6 +16,7 @@ const phone = { width: 390, height: 844 }
 async function checkNotice({ page, state, button }, size) {
   const trigger = button('隐私说明')
   const modal = page.getByRole('dialog', { name: '隐私说明' })
+  // 记录打开说明前的验证码请求数，关闭弹窗后应保持不变，避免打断正在填写的表单。
   const before = state.challenges
   await trigger.press('Enter')
   await modal.waitFor()
@@ -45,6 +46,7 @@ async function open(browser, viewport, secure = true) {
   const images = new Set()
   const state = { images, challenges: 0, logins: 0, changes: 0, unexpected: 0, previous: randomUUID(), next: randomUUID() }
   page.on('pageerror', () => { state.unexpected++ })
+  // 仅在隔离页面生成固定的合成验证码图，配合下方模拟接口检查换图与输入流程。
   const image = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 112
@@ -66,6 +68,7 @@ async function open(browser, viewport, secure = true) {
     }
     if (req.isNavigationRequest() && pathname === '/') return route.fulfill({ path: resolve(dist, 'index.html') })
     const request = req.method() + ' ' + pathname
+    // HTTP 首页仅允许健康探测。实际登录预期只在 HTTPS 分支出现，未列出的调用均计入失败。
     if (!secure) return request === 'GET /actuator/health' ? route.fulfill({ json: { status: 'UP' } }) : reject()
     if (request === 'POST /api/v1/auth/refresh') return route.fulfill({ status: 401, json: { code: 'UNAUTHENTICATED' } })
     if (request === 'POST /api/v1/auth/captcha') {

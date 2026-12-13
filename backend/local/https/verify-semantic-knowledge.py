@@ -21,10 +21,12 @@ TIMING_QUERY = '什么时候可以办理费用申领？'
 GENERATED = '请准备合成申请单、合成收据及项目编号 ZX-42。'
 
 
+# 回环服务模拟生成接口，记录本轮请求次数，并允许测试线程在生成过程中改变授权。
 class Stub(ThreadingHTTPServer):
     problem = False
     scenario = 'success'
 
+    # 每次启动独立准备调用计数、并发锁和暂停信号，避免不同用例共享状态。
     def __init__(self, port, output_tokens):
         super().__init__(('127.0.0.1', port), Handler)
         self.calls = 0
@@ -37,9 +39,11 @@ class Stub(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     """只接收回环合成请求。所有例行诊断均省略正文、请求头和源标识。"""
 
+    # 禁用 HTTP 服务默认的请求行日志。
     def log_message(self, *args):
         pass
 
+    # 统计实际到达的生成请求，按场景模拟正常响应、延迟或故障。
     def do_POST(self):
         with self.server.call_lock:
             self.server.calls += 1
@@ -85,6 +89,7 @@ class Handler(BaseHTTPRequestHandler):
             content += ' {}'
         self.respond(200, {'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': content}}]})
 
+    # 把模拟状态码和响应体写回本机调用方，便于验证上层的回退分支。
     def respond(self, status, payload):
         body = json.dumps(payload, ensure_ascii=False).encode()
         try:
@@ -97,21 +102,25 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+# 确认问答请求正常返回，再由具体场景核对回答方式和依据。
 def infer(client, question):
     return expect(knowledge.ask(client, question), 200)
 
 
+# 资料不可用时同时核对回答、引用和内部处理状态都没有泄露。
 def refused(client, question):
     result = knowledge.none(knowledge.ask(client, question))
     check(result['retrieval'] == 'NONE' and result['generation'] == 'NOT_RUN', '未发布答复暴露了检索或生成状态')
     return result
 
 
+# 生成失败时只允许退回授权范围内的摘录，并校验返回的材料。
 def fallback(result):
     check(result['mode'] == 'EXTRACTIVE' and result['generation'] == 'FALLBACK'
           and result['answer'] == knowledge.MATERIALS, '材料答复没有按原授权摘取回退')
 
 
+# 对照模拟服务的实际请求次数，区分关闭、禁止、预算不足和并发等情况。
 def verify_call_limits(suite, stub, owner, applicant, owner_password):
     if suite in ('blocked', 'off'):
         result = infer(owner, MATERIAL_QUERY)
@@ -176,6 +185,7 @@ def verify_call_limits(suite, stub, owner, applicant, owner_password):
         expect(other.send('/auth/logout', 'POST'), 204)
 
 
+# 按选择的测试组建立身份，用回环模拟服务验证问答发布与授权复查。
 def run(stub, suite):
     credentials = dict(line.split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     owner, applicant, admin, auditor = (Client() for _ in range(4))

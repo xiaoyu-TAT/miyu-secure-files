@@ -5,9 +5,21 @@ import { api, ApiError, errorMessage } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 
 /** 目录只使用服务端按成员和原件版本筛出的结果。浏览器内筛选和分页不扩展可见范围。 */
-interface Source { topic: string; title: string; question: string; fileId: string; versionId: string }
-const props = defineProps<{ scopeId: string }>()
-const emit = defineEmits<{ example: [question: string]; sessionExpired: [] }>()
+interface Source {
+  topic: string;     // 资料所属主题
+  title: string;     // 在目录中显示并参与搜索的标题
+  question: string;  // 选择后交给问答框的示例问题
+  fileId: string;    // 来源原件的文件编号
+  versionId: string  // 本条资料登记的原件版本，打开时校验
+}
+
+const props = defineProps<{
+  scopeId: string  // 当前知识库标识，用来选择可见目录
+}>()
+const emit = defineEmits<{
+  example: [question: string];  // 把示例问题回填到上层输入框，由用户确认是否发送
+  sessionExpired: []            // 登录已失效，通知工作台清理当前身份
+}>()
 const sources = ref<Source[]>([])
 const topic = ref('')
 const search = ref('')
@@ -22,6 +34,7 @@ const filtered = computed(() => sources.value.filter(item =>
 const rows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 watch([topic, search], () => { page.value = 1 })
 
+/** 取消前一次目录查询，重新读取可见资料。只接收本轮响应，失败时显示原因并允许重试。 */
 async function load() {
   request?.abort()
   const current = new AbortController()
@@ -45,6 +58,7 @@ async function load() {
   }
 }
 
+/** 用户从原件页返回时，资料或成员范围可能已变化，因此重新核对目录。 */
 function visibleAgain() { if (!document.hidden) void load() }
 onMounted(() => { void load(); document.addEventListener('visibilitychange', visibleAgain) })
 onBeforeUnmount(() => { request?.abort(); document.removeEventListener('visibilitychange', visibleAgain) })

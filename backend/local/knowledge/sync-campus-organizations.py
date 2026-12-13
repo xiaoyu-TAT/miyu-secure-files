@@ -22,6 +22,7 @@ NAME = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff、（）]{2,48}")
 WRAPPED_LINK = re.compile(r"javascript:openexternallink\('([A-Za-z0-9+/=]{1,256})'\)")
 
 
+# 禁止自动跳至未配置的目录地址，避免把跳转页误作有效名单。
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, file, status, message, headers, new_url):
         return None
@@ -76,6 +77,7 @@ class DirectoryPage(HTMLParser):
             self.content_depth -= 1
 
 
+# 拼接标签内的多段文字，消除排版空白带来的名称差异。
 def clean_label(fragments):
     return "".join("".join(fragments).split())
 
@@ -94,6 +96,7 @@ def official_link(base, href):
     return None
 
 
+# 从页面提取机构名与公开链接，先过滤再交给目录完整性检查。
 def parse_rows(page, source):
     entries = set()
     for label, raw_links in page.rows:
@@ -110,6 +113,7 @@ def parse_rows(page, source):
     return entries
 
 
+# 核对目录页面与最低条目数，避免将错误页当作空目录发布。
 def fetch_directory(opener, slug, label, minimum):
     source = f"https://{DOMAIN}/jgsz/{slug}"
     request = Request(source, headers={"User-Agent": "Miyu public organization directory", "Accept": "text/html"})
@@ -129,6 +133,7 @@ def fetch_directory(opener, slug, label, minimum):
     return entries
 
 
+# 先在目标目录写好完整临时文件，再替换原索引。
 def save_index(target, entries):
     if target.parent.is_symlink() or target.parent.parent.is_symlink():
         raise ValueError("机构索引目录须位于项目内")
@@ -148,6 +153,7 @@ def save_index(target, entries):
             staged.unlink(missing_ok=True)
 
 
+# 合并通过检查的机构目录，任一来源异常时保留上次的有效结果。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", action="store_true", help="更新随代码发布的校方机构目录快照")

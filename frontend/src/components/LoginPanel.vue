@@ -5,11 +5,18 @@ import AccessPassword from './AccessPassword.vue'
 import CaptchaField from './CaptchaField.vue'
 
 /** 登录与强制改密共用表单。凭据仅停留在当前组件，登录需另外取得一次性图片挑战。 */
-const props = defineProps<{ waiting: boolean; changing: boolean; busy: boolean; message: string; updated: boolean; attempt: number }>()
+const props = defineProps<{
+  waiting: boolean;   // 正在尝试恢复会话，完成前不接受提交
+  changing: boolean;  // 是否转入强制改密步骤
+  busy: boolean;      // 登录或改密操作正在进行
+  message: string;    // 上层返回的提交结果
+  updated: boolean;   // 改密成功标记，用于区分成功通知与失败警告
+  attempt: number     // 登录失败后改变，通知验证码组件刷新图片
+}>()
 const emit = defineEmits<{
-  login: [loginName: string, password: string, captchaId: string, captchaAnswer: string]
-  change: [password: string, next: string]
-  logout: []
+  login: [loginName: string, password: string, captchaId: string, captchaAnswer: string]  // 带上当前挑战及答案，请求父组件登录
+  change: [password: string, next: string]  // 原密码和新密码交给父组件提交
+  logout: []                            // 放弃当前会话，返回登录页
 }>()
 const loginName = ref('')
 const password = ref('')
@@ -26,11 +33,13 @@ watch(() => props.changing, async changing => {
   if (!props.waiting) focusField(changing || loginName.value ? 'password' : 'loginName')
 })
 
+/** 按表单控件名定位输入框，让键盘用户直接修正首个错误。 */
 function focusField(name: string) {
   const input = form.value?.elements.namedItem(name)
   if (input instanceof HTMLInputElement) input.focus()
 }
 
+/** 先按流程检查账号和密码，再决定发送登录或改密事件。登录额外检查验证码，任何一项有误都保留在当前步骤。 */
 function validate() {
   if (props.busy || props.waiting) return
   const messages: Record<string, string> = {}
@@ -50,6 +59,7 @@ function validate() {
       messages.loginName = '账号须以字母或数字开头，可包含点、短横线和下划线。'
     }
   }
+  // 密码上限按 UTF-8 编码后的字节数计算，中文等多字节字符不能仅靠字符串长度判断。
   if (!password.value) messages.password = props.changing ? '请输入当前密码。' : '请输入密码。'
   else if (new TextEncoder().encode(password.value).length > 72) messages.password = '密码最多支持 72 个 UTF-8 字节。'
   if (props.changing) {

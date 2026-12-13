@@ -81,6 +81,7 @@ class SecurityTransportDrill {
         return new RequestContext(user.account(), UUID.randomUUID(), IP);
     }
 
+    /** 用本次签发的证书访问本机服务，对照正常交付和明文请求的拒绝结果。 */
     @Test
     void deliversOnlyThroughTrustedHttps() throws Exception {
         String ownerHeader = login("jw", "OWNER"), readerHeader = login("js", "APPLICANT");

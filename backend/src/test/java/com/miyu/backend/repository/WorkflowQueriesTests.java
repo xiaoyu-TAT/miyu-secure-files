@@ -70,6 +70,7 @@ class WorkflowQueriesTests {
         }
     }
 
+    /** 分别用中文和业务编号查询审计，再验证本人申请列表不会返回其他账号的记录。 */
     @Test
     void auditTextAndIdsUseTheirOwnCharacterSetsAndMineStaysWithinApplicant() {
         var queries = new AuditRepository(db);
@@ -137,6 +138,7 @@ class WorkflowQueriesTests {
         }
     }
 
+    /** 人员选择器依据当前角色能力过滤候选，并排除发起人本人。 */
     @Test
     void directoryUsesCurrentFileCapabilityForEveryRoleAndOmitsTheCaller() {
         JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
@@ -174,6 +176,7 @@ class WorkflowQueriesTests {
         }
     }
 
+    /** 用上海零点两侧的事件检查七日窗口，未发生操作的日期也应保留零值。 */
     @Test
     void auditSummaryIncludesSevenShanghaiDatesWithMidnightBoundariesAndEmptyDays() {
         var queries = new AuditRepository(db);

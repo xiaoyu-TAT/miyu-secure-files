@@ -16,6 +16,7 @@ function intro(){
   update()
 }
 const labs={arch:'系统架构',path:'请求追踪',acl:'权限判断',data:'记录变化',db:'表间关系',atlas:'离线图册'}
+/** 按实验编号重建交互区域，切换实验时重新初始化本页的合成数据。 */
 function lab(name){
   activeLab=Object.hasOwn(labs,name)?name:'arch'
   $('#main').innerHTML='<div class="lab"><h1>交互实验室</h1><p class="muted">使用合成数据推演关键分支。切换实验会重置模拟，不会访问业务系统。</p><nav class="switches">'+Object.entries(labs).map(([id,s])=>'<button class="soft" data-go="lab-'+id+'" aria-pressed="'+(activeLab===id)+'">'+s+'</button>').join('')+'</nav><div id="experiment"></div></div>'
@@ -32,6 +33,7 @@ function gallery(){
   $('#plate').onchange=show
   show()
 }
+/** 从收录的源码路径中定位文件和起始行，找不到文件时不生成跳转按钮。 */
 function codeJump(file,line=1){
   const path=Object.keys(SOURCES).find(s=>s.endsWith('/'+file))
   return path?'<button class="link" data-file="'+path+'" data-line="'+line+'">'+file+(line>1?' · '+line+' 行':'')+'</button>':''
@@ -40,10 +42,11 @@ function codeJump(file,line=1){
 function lessonLine(file,method){
   return WALKS.find(w=>w.file===file&&w.name===method).start
 }
+/** 按下载请求的调用顺序关联页面、接口、服务、仓库和私有存储，供读者逐层对照源码。 */
 function architecture(){
   const nodes=[
-    ['浏览器','FileDetails.vue','根据详情里的权限显示按钮，下载时进入 run，旧信息不能保证下次请求获准。','04-10',225],
-    ['请求封装','workflow.ts','合并路径和身份信息，按状态读取错误。成功后用 Blob 保存原件。','04-05',204],
+    ['浏览器','FileDetails.vue','根据详情里的权限显示按钮，下载时进入 run，旧信息不能保证下次请求获准。','04-10',245],
+    ['请求封装','workflow.ts','合并路径和身份信息，按状态读取错误。成功后用 Blob 保存原件。','04-05',393],
     ['控制器','FileController.java','GET 映射从路径取文件编号，从已核对的会话得到操作者。','05-03',lessonLine('FileController.java','download')],
     ['文件服务','FileServiceImpl.java','控制器通过 FileService 接口进入这里。服务调用 FileAccessPolicy 判断权限，通过文件仓库读取版本，交付前记录审计。','08-08',lessonLine('FileServiceImpl.java','readContent')],
     ['数据访问','FileRepository.java','由仓库执行 SQL。文件表保存当前版本指针，授权按账号和有效期分别筛选，原件单独存放。','05-05',lessonLine('FileRepository.java','file')],
@@ -61,12 +64,12 @@ function architecture(){
 /** 跟着同一请求逐步前进。授权拒绝不会进入原件读回路径，避免模拟图误导。 */
 function trace(){
   const common=[
-    ['点击下载','FileDetails.vue','旧页面保存着上一次的 permissions。点击进入 download()。',225],
-    ['发送请求','workflow.ts','GET /api/v1/files/{fileId}/download。客户端在同源请求里携带登录身份。',204],
+    ['点击下载','FileDetails.vue','旧页面保存着上一次的 permissions。点击进入 download()。',245],
+    ['发送请求','workflow.ts','GET /api/v1/files/{fileId}/download。客户端在同源请求里携带登录身份。',393],
     ['进入控制器','FileController.java','download() 调用 files.readContent(LocalWebConfiguration.call(request), fileId, true)，末尾的 true 表示原件。',lessonLine('FileController.java','download')],
     ['检查文件与授权','FileAccessPolicy.java','checkRead 查询当前文件和有效授权。假设乙拥有查看权，下载授权另有一行。',lessonLine('FileAccessPolicy.java','checkRead')]]
-  const success=[['读取加密原件','PrivateFileStorage.java','按版本的元数据读回并解密校验，成功才能继续。',lessonLine('PrivateFileStorage.java','read')],['写入成功审计','FileAccessPolicy.java','记录 FILE_DOWNLOAD 和 SUCCESS，控制器交付附件。',lessonLine('FileAccessPolicy.java','auditRead')],['浏览器开始下载','FileDetails.vue','将 Blob 转换成临时地址并触发保存。服务端无法证明用户最终保存到哪里。',225]]
-  const denied=[['拒绝并记录','FileAccessPolicy.java','下载授权已撤销且没有其他下载来源。记录 DENIED，返回 403 ACL_REVOKED，不再读取正文。',lessonLine('FileAccessPolicy.java','checkRead')],['刷新当前详情','FileDetails.vue','run 捕获 403，清除旧内容并按新详情重建可用操作。',174]]
+  const success=[['读取加密原件','PrivateFileStorage.java','按版本的元数据读回并解密校验，成功才能继续。',lessonLine('PrivateFileStorage.java','read')],['写入成功审计','FileAccessPolicy.java','记录 FILE_DOWNLOAD 和 SUCCESS，控制器交付附件。',lessonLine('FileAccessPolicy.java','auditRead')],['浏览器开始下载','FileDetails.vue','将 Blob 转换成临时地址并触发保存。服务端无法证明用户最终保存到哪里。',245]]
+  const denied=[['拒绝并记录','FileAccessPolicy.java','下载授权已撤销且没有其他下载来源。记录 DENIED，返回 403 ACL_REVOKED，不再读取正文。',lessonLine('FileAccessPolicy.java','checkRead')],['刷新当前详情','FileDetails.vue','run 捕获 403，清除旧内容并按新详情重建可用操作。',192]]
   $('#experiment').innerHTML='<h2>追踪一次下载</h2><label>请求发出前的状态<select id="scenario" class="field"><option>查看和下载均有效</option><option>保留查看，撤销下载</option></select></label><div id="journey"></div><div id="step" aria-live="polite"></div><div class="spread"><button id="back" class="soft">上一步</button><span class="muted" id="where"></span><button id="forward" class="primary">下一步</button></div>'
   let i=0,steps=[]
   function show(){
@@ -81,6 +84,7 @@ function trace(){
   $('#scenario').onchange=()=>{i=0;show()}
   $('#back').onclick=()=>{i--;show()};$('#forward').onclick=()=>{i=(i+1)%steps.length;show()};show()
 }
+/** 在同一个合成场景里分别判断直接访问和受邀分享，切换条件不会改变真实授权。 */
 function permissions(){
   $('#experiment').innerHTML='<h2>分别判断两个入口</h2><p>假设账号已登录，PDF 原件正常。分享由另一名始终有权的创建人发出，受邀者已领取，票据和分享期限内有效。这里只切换列出的条件。</p><label>当前身份<select class="field" id="role"><option>协作成员 · 有文件功能</option><option>文件所有者 · 有文件功能</option><option>审批员 · 有文件功能</option><option>审计员 · 无文件功能</option></select></label><div class="checks">'+['直接查看有效','直接下载有效','分享邀请有效','分享允许下载'].map((s,i)=>'<label><input type="checkbox" id="c'+i+'" '+(i===0||i===2?'checked':'')+'>'+s+'</label>').join('')+'</div><div id="decision" aria-live="polite"></div><p class="muted">只推演 PDF 读取。账号切换为示例身份，未模拟所有策略与收件人校验。直接授权按每项动作的所有来源合并。</p><div class="spread">'+codeJump('FileAccessPolicy.java',lessonLine('FileAccessPolicy.java','checkRead'))+codeJump('ShareServiceImpl.java',lessonLine('ShareServiceImpl.java','content'))+'</div>'
   function show(){
@@ -94,6 +98,7 @@ function permissions(){
   }
   $$('#experiment input,#experiment select').forEach(e=>e.onchange=show);show()
 }
+/** 让同一份文件依次经历申请、审批等阶段，分开观察申请状态与授权是否仍然生效。 */
 function lifecycle(){
   const rows=[
     ['上传','09:00','—','—','登记 F1 并指向版本 V1。指定乙为申请人。'],

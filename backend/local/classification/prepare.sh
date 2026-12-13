@@ -7,6 +7,7 @@ runtime_dir="${MIYU_CLASSIFICATION_DIRECTORY:-$source_dir/../../.local/classific
 target_dir="$runtime_dir/miyu-zh-v1"
 umask 077
 mkdir -p "$runtime_dir"
+# 同一版本需要推理程序和已编译模型两部分，缺少任一项都要重新准备。
 if [[ -x "$target_dir/miyu-classifier" && -d "$target_dir/model.mlmodelc" ]]; then
     exit 0
 fi

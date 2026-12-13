@@ -23,7 +23,7 @@ public record Grant(UUID id, UUID request, boolean view, boolean download, boole
 
 ## 从集合中筛选
 
-下面是 [activeView](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L110) 的核心语句。
+下面是 [activeView](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L116) 的核心语句。
 
 ```java
 return grants.stream().filter(grant -> grant.view() && grant.activeAt(observedAt)).findFirst();
@@ -31,13 +31,13 @@ return grants.stream().filter(grant -> grant.view() && grant.activeAt(observedAt
 
 `List<Grant>` 表示一组授权记录，尖括号约束元素类型。`stream()` 让后面的步骤依次处理这些元素。`grant ->` 是一个简短函数，箭头左侧代表正在判断的元素，右侧给出保留条件。`filter` 同时要求记录含查看权且当前有效。`findFirst` 找到第一条符合条件的记录就能返回。
 
-这里的“第一条”由 [grants 查询](../../backend/src/main/java/com/miyu/backend/repository/ApprovalRepository.java#L55) 决定，按创建时间倒序、编号升序排列。返回值 `Optional<Grant>` 可以表示找到一条或一条也没有。沿 [FileAccessPolicy.checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L64) 往下读，`isPresent()` 检查有值，`isEmpty()` 检查缺失，已确认存在才取出授权。
+这里的“第一条”由 [grants 查询](../../backend/src/main/java/com/miyu/backend/repository/ApprovalRepository.java#L63) 决定，按创建时间倒序、编号升序排列。返回值 `Optional<Grant>` 可以表示找到一条或一条也没有。沿 [FileAccessPolicy.checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L65) 往下读，`isPresent()` 检查有值，`isEmpty()` 检查缺失，已确认存在才取出授权。
 
 ## 同一批记录可回答不同问题
 
 假设列表按顺序有三条记录。甲刚获下载权，乙有查看权但已撤销，丙有查看权且未到期。运行上面的查看筛选时，甲缺少查看动作，乙不满足有效性，保留下来的是丙。下载筛选独立执行，可能得到甲。现在把丙的截止时间改成当前时刻，再走一遍。
 
-这一页学到的写法还可以用在 [SessionRepository.profile](../../backend/src/main/java/com/miyu/backend/repository/SessionRepository.java#L115) 中。找到 `memberships.stream().map(Membership::code).toList()`。`map` 把每条成员记录转换成角色代码，`toList` 收集转换结果。试着说清楚它与前面的筛选有什么差别。
+这一页学到的写法还可以用在 [SessionRepository.profile](../../backend/src/main/java/com/miyu/backend/repository/SessionRepository.java#L136) 中。找到 `memberships.stream().map(Membership::code).toList()`。`map` 把每条成员记录转换成角色代码，`toList` 收集转换结果。试着说清楚它与前面的筛选有什么差别。
 
 > 自测：为什么有一条仍有效的 DOWNLOAD 记录，普通非所有者却可能无法下载？
 

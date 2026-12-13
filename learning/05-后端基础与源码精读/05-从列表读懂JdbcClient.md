@@ -4,7 +4,7 @@
 
 ## 一条查询分几段
 
-先看 [FileController.files](../../backend/src/main/java/com/miyu/backend/controller/FileController.java#L85)。控制器把请求参数交给 [FileServiceImpl.files](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L231)。服务先确认 `MANAGE_FILES`，然后把当前账号与搜索条件传给 [FileRepository.files](../../backend/src/main/java/com/miyu/backend/repository/FileRepository.java#L120)。这里使用 Spring JDBC 的 `JdbcClient` 直接执行 SQL，搜索表名通常比查找实体类更快。
+先看 [FileController.files](../../backend/src/main/java/com/miyu/backend/controller/FileController.java#L89)。控制器把请求参数交给 [FileServiceImpl.files](../../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java#L244)。服务先确认 `MANAGE_FILES`，然后把当前账号与搜索条件传给 [FileRepository.files](../../backend/src/main/java/com/miyu/backend/repository/FileRepository.java#L132)。这里使用 Spring JDBC 的 `JdbcClient` 直接执行 SQL，搜索表名通常比查找实体类更快。
 
 在文件顶部找到 `FILE_COLUMNS`、`FILE_FROM`，再跳回方法里的 `where`。它们依次回答取哪些字段、从哪些表取数据、哪些行可以进入结果。核心条件是下面这段。
 
@@ -18,7 +18,7 @@ WHERE f.state = 'ACTIVE' AND (f.owner_id = :actor OR access.may_view = 1)
 
 ## 一页数据如何生成
 
-查看 [paged](../../backend/src/main/java/com/miyu/backend/repository/QuerySupport.java#L21) 的两次查询。
+查看 [paged](../../backend/src/main/java/com/miyu/backend/repository/QuerySupport.java#L24) 的两次查询。
 
 ```java
 long total = db.sql("SELECT COUNT(*) " + from).params(args).query(Long.class).single();

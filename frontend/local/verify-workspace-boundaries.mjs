@@ -6,8 +6,10 @@ const actor = { id: 'reviewer', name: '合成审核员' }
 const info = id => ({ id, name: id + '.txt', permissions: ['VIEW', 'DOWNLOAD'], previewAvailable: true,
   owner: { id: 'owner', name: '合成所有者' }, sizeBytes: 12, securityLevel: 'INTERNAL', requestApplicantId: null })
 
+/** 在指定来源下创建隔离页面，按预设顺序模拟审批冲突、审计翻页、重复申请和授权变化，场景结束后关闭页面。 */
 export async function verifyWorkspaceBoundaries(context, origin) {
   const page = await context.newPage()
+  // 默认每页二十条。末页只放一张申请，模拟被他人处理后整页消失。
   const queue = Array.from({ length: 21 }, (_, i) => ({
     id: 'r' + i, fileId: 'f' + i, fileName: '合成记录-' + i + '.txt', applicant: i ? { id: 'member', name: '合成员工' } : actor,
     permissions: ['VIEW'], status: 'PENDING', reason: '核对合成数据', createdAt: stamp,
@@ -20,6 +22,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     occurredAt: i === 50 ? stamp : '2026-12-06T15:59:59.999Z', outcome: 'DENIED',
     reasonCode: 'ACL_REVOKED', knowledgeSources: [], requestId: 'read-' + i,
   }))
+  // 在上海自然日两端各放入一条相邻日期的记录，检查查询是否包含首日零点并排除次日零点。
   audit.unshift({ ...audit[0], id: 'next-midnight', occurredAt: '2026-12-06T16:00:00.000Z' })
   audit.push({ ...audit[0], id: 'earlier', occurredAt: '2026-12-05T15:59:59.999Z' },
     { ...audit[0], id: 'success', outcome: 'SUCCESS' })
@@ -44,6 +47,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
   let decidedOnRefresh = false
   let failed = ''
   const json = (route, data, status = 200) => route.fulfill({ status, json: data })
+  /** 按查询参数构造分页回执。待审队列缩小时保留请求的页码，交给页面决定是否回到上一页。 */
   function paginate(rows, p) {
     const at = Number(p.get('page') ?? 1), size = Number(p.get('size') ?? 20)
     return { items: rows.slice((at - 1) * size, at * size), total: rows.length, size, page: at }
@@ -207,6 +211,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await activity.getByText('这七天内没有审计事件。').waitFor()
     onlyOverview = false
 
+    // 服务端发现同类申请仍待审时，页面应链接到原申请，避免再建一张申请单。
     await page.goto(origin + '/files/dup')
     await page.getByLabel('申请理由').fill('合成并发申请')
     await btn('提交申请').click()
@@ -231,6 +236,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await progress.getByRole('status').filter({hasText:'已驳回'}).waitFor()
     assert.equal(await btn('提交申请').count(), 0)
     canRequestAccess = true
+    // 撤销一条授权后仍可能有等效权限。旧正文先清空，可用动作依据最新详情重新计算。
     await page.goto(origin + '/files/equivalent')
     await btn('查看正文').click()
     await page.getByText('合成旧预览').waitFor()

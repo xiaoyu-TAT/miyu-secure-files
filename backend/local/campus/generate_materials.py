@@ -65,6 +65,7 @@ def tasks():
     return records
 
 
+# 按同一任务的两组数值计算有符号的差额，无差异的条目不写入说明。
 def difference(task):
     return "；".join(
         f"{name}差额 {b - a:+d} {task['计量']}"
@@ -330,6 +331,7 @@ def ledger(path, t):
             notes.set_row(i, 36)
 
 
+# 每个场景分别生成指引、案例、底稿和台账。按原始字节取摘要，供 Java 导入端再次核对。
 def generate(output):
     material_types = [
         ("guide", "操作指引", "txt", guide),
@@ -373,6 +375,7 @@ def generate(output):
     return len(rows), sum(row["size"] for row in rows)
 
 
+# 校验输出目录和中文字体后再生成整批合成资料，避免覆盖已有材料。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(

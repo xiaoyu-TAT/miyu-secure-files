@@ -82,6 +82,7 @@ def render(row):
     return title + ".txt", ("\n".join(lines) + "\n").encode("utf-8"), qa
 
 
+# 逐条生成原件和清单，文件摘要用于后端导入时确认内容一致。
 def generate(destination):
     """先在同卷临时目录生成全套原件与摘要，再一次性发布至新目录或空目录。"""
     records = load_playbooks()

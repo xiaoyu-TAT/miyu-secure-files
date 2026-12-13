@@ -20,6 +20,7 @@ export async function checkBackendHealth(signal: AbortSignal): Promise<void> {
     throw new Error(`健康检查返回 HTTP ${response.status}`)
   }
 
+  // 先按未知数据解析再逐层检查，避免把代理返回的其他 JSON 对象误判为正常。
   const result: unknown = await response.json()
   if (typeof result !== 'object' || result === null || !('status' in result) || result.status !== 'UP') {
     throw new Error('健康检查未返回 UP 状态')

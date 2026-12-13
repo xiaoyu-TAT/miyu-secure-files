@@ -3,11 +3,32 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, ApiError, errorMessage } from '../api/workflow'
 
+/** 校园知识库引用详情。公开出处与整理后的条目分开展示，便于核对适用范围和时效。 */
 type OfficialSource = {
-  title: string; url: string; published: string; applicable: string; checkedOn: string; scope: string; uncertainty: string
+  title: string;       // 校方公开信息标题
+  url: string;         // 访问原始网页的地址
+  published: string;   // 原信息标注的发布时间
+  applicable: string;  // 适用的时间、范围或条件
+  checkedOn: string;   // 最近核验日期
+  scope: string;       // 该来源能够支持的内容范围
+  uncertainty: string  // 使用这条依据时需要注意的限制
 }
-type Detail = { revision: number; document: { title: string; topic: string; facts: string[]; sources: OfficialSource[] } }
-const props = defineProps<{ documentId: string; versionId: string }>()
+
+type Detail = {
+  revision: number;                     // 当前引用对应的版次
+  // 该版本的整理条目及其公开依据
+  document: {
+    title: string;             // 资料标题
+    topic: string;             // 所属专题
+    facts: string[];           // 可供阅读的改写条目
+    sources: OfficialSource[]  // 支撑这些条目的公开来源
+  }
+}
+
+const props = defineProps<{
+  documentId: string;  // 引用链接中的资料编号
+  versionId: string    // 本轮答复所依据的确切版本
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const detail = ref<Detail>()
 const status = ref('')

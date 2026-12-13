@@ -2,11 +2,34 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, updateJson } from '../api/workflow'
 
+/** 校园资料维护页。通过服务端同步资料、发布指定版本或调整阅读成员，会话失效由上层统一处理。 */
 const emit = defineEmits<{ sessionExpired: [] }>()
 type Status = 'DRAFT' | 'PUBLISHED' | 'REMOVED'
-type DocumentRow = { id: string; versionId: string; revision: number; status: Status; title: string; topic: string }
-type Catalog = { documents: DocumentRow[]; members: Array<{ id: string; name: string; active: boolean }> }
-type Imported = { added: number; changed: number; unchanged: number }
+type DocumentRow = {
+  id: string;         // 资料的稳定编号，换版后仍指向同一条目
+  versionId: string;  // 当前版本编号，发布与移出操作须精确匹配
+  revision: number;   // 展示给维护人员的版次
+  status: Status;     // 草稿、已发布或已移出检索
+  title: string;      // 资料标题
+  topic: string       // 所属专题，供当前目录筛选
+}
+
+type Catalog = {
+  documents: DocumentRow[];             // 允许管理的资料及其当前版本
+  // 账号的阅读资格与资料发布状态分开控制。
+  members: Array<{
+    id: string;      // 账号编号
+    name: string;    // 成员显示名
+    active: boolean  // 是否已开通校园资料阅读权
+  }>
+}
+
+/** 同步结果分项计数，重复导入同一份资料不必新增版本。 */
+type Imported = {
+  added: number;     // 本次新建的资料数
+  changed: number;   // 已有资料中产生新版的数量
+  unchanged: number  // 内容未变化的资料数
+}
 
 const base = '/knowledge-bases/hutb-public/management'
 const catalog = ref<Catalog>()
@@ -24,6 +47,7 @@ const visible = computed(() => catalog.value?.documents.filter(entry =>
   (!topic.value || entry.topic === topic.value) && (!state.value || entry.status === state.value)) ?? [])
 const states: Record<Status, string> = { DRAFT: '待发布', PUBLISHED: '已发布', REMOVED: '已移出' }
 
+/** 可选执行一次修改，再重新读取完整目录。失败时撤下旧清单，避免继续操作无法核对的版本。 */
 async function perform(change?: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
@@ -43,6 +67,7 @@ async function perform(change?: () => Promise<void>) {
   }
 }
 
+/** 让服务端按既有清单同步资料，展示新增、换版和未变化的数量。 */
 async function synchronize() {
   await perform(async () => {
     // 服务端使用预配置目录。管理界面不提交文件路径，避免把普通文件入口当作语料源。
@@ -51,6 +76,7 @@ async function synchronize() {
   })
 }
 
+/** 按当前资料状态尝试发布或移出检索，提交目标版本编号，由服务端确认该版本仍有效。 */
 async function setStatus(entry: DocumentRow) {
   const published = entry.status !== 'PUBLISHED'
   await perform(async () => {
@@ -60,6 +86,7 @@ async function setStatus(entry: DocumentRow) {
   })
 }
 
+/** 翻转指定账号的阅读资格，成功后收起确认提示并刷新成员列表。 */
 async function setMember(account: Catalog['members'][number]) {
   await perform(async () => {
     await updateJson(base + '/members/' + account.id, { enabled: !account.active })

@@ -22,13 +22,19 @@ final class HutbFacultyDirectory {
         this.index = index;
     }
 
-    record Entry(String name, String college, String profileUrl) {}
+    /** 一条校方公开师资索引，多个不同档案使用相同姓名时不选取其中任意一条。 */
+    record Entry(
+            String name, // 已核对的师资姓名
+            String college, // 名单中登记的所属学院
+            String profileUrl // 校方师资栏目下对应的档案地址
+    ) {}
 
-    /** 只接受单人院系问法和唯一的官方师资条目。名单缺失、超限或同名时不生成联网查询。 */
+    /** 只接受单人院系问法和唯一的官方师资条目。名单缺失、超限或同名存在歧义时返回空结果。 */
     Optional<Entry> find(String question) {
         return HutbFacultyProfile.requestedName(question).flatMap(this::findName);
     }
 
+    /** 按姓名精确筛选本地索引的三列记录，再核对学院名称和师资链接。文件异常或匹配不唯一时返回空。 */
     private Optional<Entry> findName(String name) {
         if (!Files.isRegularFile(index, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         try (var input = Files.newInputStream(index, LinkOption.NOFOLLOW_LINKS)) {

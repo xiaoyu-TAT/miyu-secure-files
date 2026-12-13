@@ -8,10 +8,20 @@ import { actionLabels, auditObjectName, auditSearchIds, outcomeLabels, policyTex
 
 // 审计页只负责呈现和检索已有事件。编号保留给追踪使用，列表优先展示操作和涉及的业务对象。
 const emit = defineEmits<{ sessionExpired: [] }>()
-const props = defineProps<{ deniedOnly?: boolean }>()
+const props = defineProps<{
+  deniedOnly?: boolean  // 拒绝事件专页固定使用 DENIED，通用检索页允许选择其他结果
+}>()
 const route = useRoute()
 const router = useRouter()
-interface Filters { q: string; action: string; outcome: string; from: string; to: string }
+
+/** 筛选框允许保留尚未提交的修改，翻页时始终使用上一次已应用的条件。 */
+interface Filters {
+  q: string;        // 操作人、文件名或业务编号等检索词
+  action: string;   // 动作代码，空值表示不限
+  outcome: string;  // 成功、拒绝或失败的结果代码
+  from: string;     // 起始日，包含当天
+  to: string        // 截止日，发起查询时转换为次日零点
+}
 const emptyFilters = (): Filters => ({ q: '', action: '', outcome: props.deniedOnly ? 'DENIED' : '', from: '', to: '' })
 const filters = ref(emptyFilters())
 const applied = ref(emptyFilters())
@@ -27,8 +37,18 @@ const canClear = computed(() => [applied.value, filters.value].some(item =>
 const size = 50
 const page = ref(1)
 const total = ref(0)
-const related = ref<{ kind: string; id: string }>()
-let original: { filters: Filters; draft: Filters; page: number; scroll: number; rowId: string } | undefined
+// 联查时临时改用业务编号检索。原筛选、未提交的草稿及行位置分别保留，返回时仍可继续编辑。
+const related = ref<{
+  kind: string;  // 联查入口的类型，如文件或申请
+  id: string     // 本次联查提交给检索接口的业务编号
+}>()
+let original: {
+  filters: Filters;  // 联查前已经生效的条件，返回时按它重新读取
+  draft: Filters;    // 尚在编辑的筛选条件，只用于恢复表单
+  page: number;      // 原结果所在的页码
+  scroll: number;    // 原页面的纵向滚动距离
+  rowId: string      // 需重新展开并聚焦的审计事件编号
+} | undefined
 let generation = 0
 let active = true
 onUnmounted(() => { active = false; generation++ })
@@ -52,6 +72,7 @@ function boundary(date: string, nextDay = false) {
   return new Date(midnight + (nextDay ? 86_400_000 : 0)).toISOString()
 }
 
+/** 取当前筛选条件下的指定页。每轮递增序号，迟到的响应和错误都不得覆盖新结果，页码越界时重查末页。 */
 async function find(at = page.value) {
   const ticket = ++generation
   loading.value = true
@@ -78,6 +99,7 @@ async function find(at = page.value) {
   } finally { if (ticket === generation) loading.value = false }
 }
 
+/** 以新条件开始独立查询，退出关联追踪模式。复制筛选对象可避免输入时改写已应用条件。 */
 function applyFilters(next: Filters) {
   related.value = undefined
   original = undefined
@@ -114,6 +136,7 @@ async function follow(kind: string, id: string, rowId: string) {
   if (active) document.getElementById('audit-title')?.focus()
 }
 
+/** 返回联查起点时重新读取该页。表格渲染后再展开原记录并恢复键盘焦点和滚动位置。 */
 async function back() {
   if (!original) return
   const previous = original
@@ -131,6 +154,7 @@ async function back() {
   }
   window.scrollTo(0, previous.scroll)
 }
+
 /** 下钻链接只接受真实日历日期和已定义的处理结果、操作类型。 */
 function calendarDate(value: unknown) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''

@@ -18,6 +18,7 @@ fi
 
 # 优先使用已安装的 Firefox，其次使用项目验收同款浏览器的本机缓存。
 browser_cache="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+# 向调用者返回可用的浏览器路径。找不到时由外层分支安装项目指定版本后重试。
 find_firefox() {
     local candidate cached=''
     for candidate in /Applications/Firefox.app "$HOME/Applications/Firefox.app"; do

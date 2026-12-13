@@ -17,28 +17,33 @@ const owner = { id: uuid(100), name: '合成所有者' }
 const other = { id: uuid(101), name: '合成成员' }
 const capabilities = { allowedExtensions: ['txt', 'docx'], attachmentOnlyExtensions: ['docx'], maxUploadBytes: 10000000,
   quotaBytes: 250000000, classificationDemoAvailable: true, localClassificationEnabled: false }
+/** 按序号生成稳定的文件编号。更换所有者后用不同数据集检查旧账号内容是否残留。 */
 const makeFile = (i, name, person = owner) => ({
   id: uuid(i), name, owner: person, permissions: ['VIEW', 'DOWNLOAD'], sizeBytes: 20,
   securityLevel: 'INTERNAL', previewAvailable: false, requestApplicantId: null,
 })
+// 每页 20 条，专门让最后一条落在第二页，验证翻页、返回和单笔批复查询。
 const files = Array.from({length: 21}, (_, i) => makeFile(i + 1, '合成工作台长文件名用于列表换行与查找' + String(i + 1).padStart(2, '0') + '.txt'))
 const requests = files.map((file, i) => ({ id: uuid(i + 200), fileId: file.id, fileName: file.name, applicant: owner,
   permissions: ['VIEW'], status: 'PENDING', reason: '合成查阅用途 ' + i, createdAt: '2026-12-01T08:00:00Z' }))
 requests[20] = { ...requests[20], status: 'REJECTED', decisionReason: '请补充合成项目编号', decidedAt: '2026-12-02T01:00:00Z' }
 const memberFile = makeFile(99, '新账号的合成文件.txt', other)
 
+/** 按请求页码截取模拟结果，保留筛选后的总数，确保页面没有用当前行数代替总量。 */
 function paginate(url, list) {
   const page = Number(url.searchParams.get('page') ?? 1)
   const size = Number(url.searchParams.get('size') ?? 20)
   return { items: list.slice((page - 1) * size, page * size), total: list.length, page, size }
 }
 
+/** 返回等待任务及主动放行函数，用它精确安排换账号、换图和旧响应的先后顺序。 */
 function deferred() {
   let release
   const wait = new Promise(resolve => { release = resolve })
   return { release, wait }
 }
 
+/** 在独立浏览器上下文安装模拟路由，返回页面、可调整的接口状态和请求记录，不接触真实业务服务。 */
 async function prepare(context) {
   const state = { person: owner, features: ['MANAGE_FILES', 'UPLOAD_FILES', 'REQUEST_ACCESS'], uploadPosts: 0, refreshExpired: false, directoryDown: false, policyDown: false,
     fileFailure: false, requestFailure: false, uploadMode: 'ok', unknownName: '', delayedSearch: undefined, captchaCount: 0 }
@@ -212,6 +217,7 @@ async function exerciseFileDetails(page, state) {
   console.log('通过文件详情的原件缺失、完整性校验、断线、恢复预览、版本变更、收回权限及错误请求号校验。')
 }
 
+/** 使用同一页面依次核对文件与本人申请、分页返回、上传回执、登录切换和验证码更新。 */
 async function exercise(page, state, routes) {
   const button = name => page.getByRole('button', {name, exact:true})
   const text = name => page.getByText(name, {exact:true})
@@ -471,6 +477,7 @@ async function exercise(page, state, routes) {
   await page.getByRole('heading',{name:'登录工作台'}).waitFor()
   await text('会话已失效，请重新登录。').waitFor()
 
+  // 依次模拟换图失败和有效期很短的成功回执，两种情况都必须废弃旧答案。
   const refreshImage = button('换一张验证码')
   await captcha.fill('A2B6')
   state.failNextImage = true
@@ -500,6 +507,7 @@ async function exercise(page, state, routes) {
   await page.getByRole('link',{name:files[0].name}).waitFor()
 }
 
+/** 测量任务按钮组底部、页面宽度与可视区大小，用于判断缩放后能否直接看到全部三个入口。 */
 async function taskPositions(page) {
   return page.getByRole('navigation',{name:'文件工作台任务'}).evaluate(nav => {
     const buttons = [...nav.querySelectorAll('button')]

@@ -15,10 +15,12 @@ PATH = f'/knowledge-bases/{SCOPE}/questions'
 MATERIALS = ['合成申请单', '合成收据', '项目编号 ZX-42']
 
 
+# 以给定账号发送合成问题，保留接口响应供调用者区分拒绝与无依据。
 def ask(client, question=QUESTION):
     return client.send(PATH, 'POST', {'question': question})
 
 
+# 资料不足时检查回答和引用均已清空，不能残留上一次的内容。
 def none(result):
     body = expect(result, 200)
     check(body['status'] == 'INSUFFICIENT_EVIDENCE' and not body['answer'] and not body['citations'],
@@ -26,6 +28,7 @@ def none(result):
     return body
 
 
+# 按实例中已有的资料范围选择校验场景，对照不同身份实际能看到的回答和出处。
 def run():
     credentials = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {role: Client() for role in ('OWNER', 'APPLICANT', 'ADMIN', 'AUDITOR')}

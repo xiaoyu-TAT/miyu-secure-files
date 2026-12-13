@@ -43,8 +43,18 @@ public class LoginCaptchas {
     LoginCaptchas() { this(Clock.systemUTC()); }
     LoginCaptchas(Clock clock) { this.clock = clock; }
 
-    public record Challenge(String challengeId, String image, long expiresIn) {}
-    private record Pending(String answer, Instant expiresAt) {}
+    /** 发给浏览器的题目，答案仅保存在服务端。 */
+    public record Challenge(
+            String challengeId, // 提交登录表单时一同传回的题目编号
+            String image,       // 供浏览器显示的 PNG 图片数据地址
+            long expiresIn      // 题目有效秒数
+    ) {}
+
+    /** 按题目编号暂存在本机内存的校验信息。 */
+    private record Pending(
+            String answer,     // 用于一次性校验的正确答案
+            Instant expiresAt  // 题目截止时刻，到点即失效
+    ) {}
 
     /** 清理到期条目；满额时返回限流错误，已经发出的有效题仍可使用。 */
     public synchronized Challenge issue() {
@@ -60,6 +70,7 @@ public class LoginCaptchas {
 
     /** 每次提交消耗对应的题，包括打错、留空及随后密码不符的情况。并发请求中仅第一个有机会通过。 */
     public synchronized void consume(String id, String input) {
+        // 先取出并移除，再核验答案。方法同步执行，防止多个请求同时消费同一题。
         Pending entry = pending.remove(id);
         if (entry == null || !entry.expiresAt().isAfter(clock.instant()) || input == null
                 || input.length() != 4 || !input.chars().allMatch(c -> c < 128)

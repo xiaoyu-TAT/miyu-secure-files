@@ -6,7 +6,7 @@
 
 [main.ts](../../frontend/src/main.ts) 先引入 [style.css](../../frontend/src/style.css)，随后引入 [workspace.css](../../frontend/src/workspace.css)。第一份在 `:root` 定义通用变量，第二份在 `.workspace-shell` 重新声明局部颜色。只有落在工作台外壳内的后代才继承这里的强调色。登录页可以沿用自己的配色。
 
-在浏览器样式面板里选中工作台外壳，找到 `grid-template-columns`，再对照 [工作台媒体查询](../../frontend/src/workspace.css#L82) 中的关键声明。
+在浏览器样式面板里选中工作台外壳，找到 `grid-template-columns`，再对照 [工作台媒体查询](../../frontend/src/workspace.css#L85) 中的关键声明。
 
 ```css
 .workspace-shell { grid-template-columns: 236px minmax(0, 1fr); }
@@ -26,7 +26,7 @@
 
 [AccessLayout.vue](../../frontend/src/components/AccessLayout.vue) 在源码中先放表单区域，再放介绍插画。桌面端使用网格区域把插画放在左侧。于是视觉上先看到左图，按 Tab 却能优先进入表单。`slot` 给登录和改密内容保留位置，外壳不需要读取输入值。
 
-进入工作台后，`skip-link` 平常移出可见区域，获得焦点时出现。[LiveWorkspace.vue](../../frontend/src/components/LiveWorkspace.vue#L216) 的 `focusContent` 把焦点交给主内容。窄屏菜单处理 Esc 后还会尝试把焦点还给打开菜单的按钮。
+进入工作台后，`skip-link` 平常移出可见区域，获得焦点时出现。[LiveWorkspace.vue](../../frontend/src/components/LiveWorkspace.vue#L245) 的 `focusContent` 把焦点交给主内容。窄屏菜单处理 Esc 后还会尝试把焦点还给打开菜单的按钮。
 
 ## 动画停止时，内容还可以变化吗
 

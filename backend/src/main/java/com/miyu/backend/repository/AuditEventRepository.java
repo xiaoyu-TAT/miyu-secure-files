@@ -21,8 +21,14 @@ public class AuditEventRepository {
         this.db = db;
     }
 
-    public record PriorSuggestion(String status, String fixture, LocalDateTime expiresAt) {}
+    /** 从该上传者尚未使用的分级建议审计中取出的信息。 */
+    public record PriorSuggestion(
+            String status,           // 调用建议服务时的可用状态
+            String fixture,          // 本机模型使用的内置样本编号，固定演示场景为空
+            LocalDateTime expiresAt  // 样本建议的引用截止时间，固定演示场景可为空
+    ) {}
 
+    /** 按上传者和请求追踪号查找可关联的建议，已关联成功上传的建议不得再次使用。 */
     public Optional<PriorSuggestion> priorSuggestion(UUID owner, UUID suggestionRequest) {
         return db.sql("""
                 SELECT suggestion.classification_status, suggestion.classification_fixture, suggestion.expires_at
@@ -37,10 +43,15 @@ public class AuditEventRepository {
                                 row.getObject("expires_at", LocalDateTime.class))).optional();
     }
 
+    /**
+     * 追加文件或权限事件。call 标识操作者和请求来源，subject 表示受影响账号，request 指业务申请单。
+     * 优先记录实际 ACL 的权限，无授权时回读原申请的动作。即使没有关联记录，也要保留这条审计事件。
+     */
     public void append(RequestContext call, String action, String outcome, UUID file, UUID subject, UUID request,
                        UUID grant, String reason, ClassificationAudit classification, LocalDateTime occurredAt) {
         // 审计只记录结构化业务关联。文件正文、自由文本和凭证永远不作为参数传入。
         String category = action.startsWith("FILE_") || action.startsWith("CLASSIFICATION_") ? "FILE" : "PERMISSION";
+        // 以传入的编号构造一行，再左联授权和申请。这样没有申请单的上传或访问拒绝也能写入审计。
         db.sql("""
                 INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, target_id, subject_id,
                     access_request_id, acl_id, reason_code, source_ip, permissions, expires_at, occurred_at,

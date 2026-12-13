@@ -53,10 +53,27 @@ class CampusDataImport {
             "jw", campusId(11), "js", campusId(12), "sp", campusId(13), "sj", campusId(14), "gl", campusId(15));
     private static final Set<String> KINDS = Set.of("guide", "case", "handoff", "ledger");
 
-    record Item(String name, String path, String level, String owner, String category, String scenario,
-                String kind, String applicant, String sha256) {}
-    record Manifest(List<Item> files) {}
-    record Access(UUID file, UUID applicant) {}
+    /** 一份校园演示材料的清单项。先校验原件，再按指定身份上传。 */
+    record Item(
+            String name,      // 导入后的文件名
+            String path,      // 清单中的原件相对路径
+            String level,     // 上传确认的文件密级
+            String owner,     // 所有者账号短名
+            String category,  // 演示材料所属业务类别
+            String scenario,  // 演示的具体办理场景
+            String kind,      // 材料类型，例如指南或台账
+            String applicant, // 预设的申请人账号短名
+            String sha256     // 用于核对磁盘原件的 SHA-256 摘要
+    ) {}
+    /** 导入文件的顶层结构。 */
+    record Manifest(
+            List<Item> files  // 本批次准备登记的所有合成材料
+    ) {}
+    /** 记录模拟办理环节涉及的文件和申请人。 */
+    record Access(
+            UUID file,      // 模拟申请访问的文件 ID
+            UUID applicant  // 执行申请的账号 ID
+    ) {}
 
     @Autowired JdbcClient db;
     @Autowired FileService files;
@@ -67,6 +84,7 @@ class CampusDataImport {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired SampleClock clock;
 
+    /** 检查目标库和清单，按模拟时间准备上传、申请、审批和分享场景。 */
     @Test
     void importIntoEmptyCampusWorkspace() throws IOException {
         Path manifest = Path.of(System.getenv("MIYU_CAMPUS_MANIFEST")).toRealPath();
@@ -77,6 +95,7 @@ class CampusDataImport {
         var tx = new TransactionTemplate(transactionManager);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         tx.executeWithoutResult(status -> {
+    /** 预先确认校园账号和目标库初始状态，避免覆盖既有业务数据。 */
             ensureEmptyCampus();
             importItems(manifest.getParent(), items);
         });
@@ -144,6 +163,7 @@ class CampusDataImport {
         }
     }
 
+    /** 抽查演示原件的预览交付，避免只登记元数据却无法读取内容。 */
     private void verifyPreview(UUID owner, UUID file, Item item) {
         switch (item.kind()) {
             case "guide" -> {

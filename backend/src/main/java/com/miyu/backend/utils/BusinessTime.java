@@ -14,10 +14,12 @@ import org.springframework.stereotype.Component;
 public class BusinessTime {
     private final Clock clock;
 
+    /** 优先使用测试或应用提供的时钟，未配置时读取系统 UTC 时间。 */
     public BusinessTime(ObjectProvider<Clock> clocks) {
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
     }
 
+    /** 按数据库 DATETIME(6) 的精度截断到微秒，避免同一截止时刻在写入前后产生不同的判断。 */
     public LocalDateTime now() {
         return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }

@@ -6,7 +6,10 @@ import type { CampusWebAnswer, KnowledgeAnswer, KnowledgeScope } from '../api/wo
 import HutbKnowledgeManagement from './HutbKnowledgeManagement.vue'
 import KnowledgeDirectory from './KnowledgeDirectory.vue'
 
-const props = defineProps<{ scope: KnowledgeScope }>()
+/** 按知识库范围组织阅读、提问和管理入口。团队查询本地资料，校园问答另行展示公开网页及其摘要。 */
+const props = defineProps<{
+  scope: KnowledgeScope  // 服务端确认的当前范围，包含知识库编号、阅读资格和维护资格
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const campus = computed(() => props.scope.id === 'hutb-public')
 // 阅读和维护有各自入口。只具备管理资格时入口直接展示管理工具，不加载问答和目录。
@@ -26,6 +29,7 @@ const webCitations = computed(() => web.value?.citations.flatMap(cite => {
   return host ? [{ ...cite, host }] : []
 }) ?? [])
 const summarySources = computed(() => summary.value?.citations.map(cite => cite.url) ?? [])
+// 摘要至少有一条引用能与当前可见来源匹配时才展示正文，让用户可以回到实际网页核对。
 const webAnswer = computed(() => {
   const result = summary.value ?? web.value
   const hasVisibleSource = result?.citations.some(cite => webCitations.value.some(source => source.url === cite.url))
@@ -45,6 +49,7 @@ function webSourceHost(value: string): string {
   }
 }
 
+/** 带时刻的发布时间按上海日期显示。只有年份、日期或其他非标准说明时保留原文。 */
 function publishedDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return value
   const date = new Date(value)
@@ -73,6 +78,7 @@ function answerMode(result: KnowledgeAnswer) {
   return '摘取式答复'
 }
 
+/** 同时中止资料检索和校园网页请求，清除展示内容与进度，避免旧答复留在新问题下方。 */
 function resetAnswer() {
   activeRequest?.abort()
   activeRequest = undefined
@@ -93,6 +99,7 @@ watch([() => props.scope.id, () => props.scope.canRead], resetAnswer, { flush: '
 // 上层按账号和知识库范围挂载工作台，切换会话或范围时不保留旧答复。
 onBeforeUnmount(resetAnswer)
 
+/** 登录失效通知上层。校园库拒绝访问或已不可用时清除本轮结果，返回值指示错误是否已处理。 */
 function handleAccessFailure(error: unknown) {
   if (!(error instanceof ApiError)) return false
   if (error.status === 401) {
@@ -108,6 +115,7 @@ function handleAccessFailure(error: unknown) {
   return false
 }
 
+/** 先检索公开网页，拿到可展示的来源再请求摘要。独立核对两次回执是否属于当前问题。 */
 async function loadWeb(current: string, controller: AbortController) {
   web.value = undefined
   summary.value = undefined
@@ -142,6 +150,7 @@ async function loadKnowledge(current: string, controller: AbortController) {
   }
 }
 
+/** 对同一问题只发起一轮查询，共用取消信号。校园查询要等两路任务结束后才解除当前提交标记。 */
 async function submit() {
   const current = question.value.trim()
   if (!current || activeRequest) return

@@ -24,14 +24,16 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * 首条链路的私有文件存储。正文与元数据分离，磁盘路径只用内部 UUID 构造。
- * 读取由文件服务在鉴权通过后调用，存储层不提供静态路径或 URL。
+ * 文件服务、分享服务和知识库共用的私有文件存储。正文与元数据分离，磁盘路径只用内部 UUID 构造。
+ * 从 write 看密文落盘与版本元数据的生成，再看 read 如何验证并还原正文。调用方负责鉴权，存储层不提供静态路径或 URL。
  */
 @Component
 @Profile("mysql")
 public class PrivateFileStorage {
 
+    // 私有密文存放目录，路径在构造时转为绝对路径并规范化。
     private final Path directory;
+    // 由运行环境提供的密钥配置，仅供加解密使用，不随版本元数据写入数据库。
     private final String configuredKey;
     private final SecureRandom random = new SecureRandom();
 
@@ -42,7 +44,12 @@ public class PrivateFileStorage {
     }
 
     /** 明文长度取自已登记的版本，和密文分开保存，恢复时必须同时匹配。 */
-    public record Stored(UUID key, byte[] nonce, byte[] digest, long size) {}
+    public record Stored(
+            UUID key, // 定位密文文件的随机编号，独立于业务文件编号和加密密钥
+            byte[] nonce, // 本次 AES-GCM 加密生成的 12 字节随机值，解密须使用同一值
+            byte[] digest, // 写入前明文的 SHA-256 摘要，读回后用于完整性比对
+            long size // 原始明文字节数，不含密文附带的认证标签
+    ) {}
 
     /** 已过访问校验但正文交付失败。错误码用于用户提示与审计，响应不包含磁盘路径。 */
     public static final class ReadFailure extends FileWorkflowException {
@@ -104,6 +111,7 @@ public class PrivateFileStorage {
         }
     }
 
+    /** 上传事务回滚时按存储编号清理已写入的密文。对象已不存在则无需处理，其他磁盘错误保留异常。 */
     public void delete(UUID key) {
         try {
             Files.deleteIfExists(resolve(key));
@@ -116,6 +124,7 @@ public class PrivateFileStorage {
         return directory.resolve(key.toString());
     }
 
+    /** 以相同的密钥、随机值和存储编号完成加解密。加密返回附带认证标签的字节，解密只有在认证通过后才交付明文。 */
     private byte[] crypt(int mode, UUID storageKey, byte[] nonce, byte[] input) throws GeneralSecurityException {
         byte[] key;
         try {
@@ -126,6 +135,7 @@ public class PrivateFileStorage {
         if (key.length != 32) throw new InvalidKeyException("文件存储密钥长度不正确");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        // 把存储编号作为附加认证数据。即使不同版本使用同一把密钥，调换密文和随机值也无法通过原编号的认证。
         cipher.updateAAD(storageKey.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         return cipher.doFinal(input);
     }

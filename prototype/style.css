@@ -1,3 +1,4 @@
+/* 浏览器原型样式。先定义主题颜色、字号与动效，再按工作区、内容组件、弹窗和响应式布局阅读。 */
 :root {
   color-scheme: dark;
   --bg: #222321;
@@ -24,6 +25,8 @@
   --motion: 220ms;
   --font: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 }
+
+/* 浅色主题只覆盖差异项。app.js 的 setTheme 更新根元素属性后即刻生效。 */
 :root[data-theme='light'] {
   color-scheme: light;
   --bg: #f8f9f6;
@@ -46,6 +49,8 @@
   --focus: #398263;
   --shadow: 0 18px 65px #22342926;
 }
+
+/* 全局盒模型、排版、控件和键盘焦点。 */
 * {
   box-sizing: border-box;
 }
@@ -121,6 +126,8 @@ small,
 .quiet {
   color: var(--quiet);
 }
+
+/* 复用图标、操作按钮与状态标签，区分主操作、危险操作和选中状态。 */
 .icon {
   width: 20px;
   height: 20px;
@@ -222,6 +229,8 @@ small,
   background: currentColor;
   border-radius: 50%;
 }
+
+/* 工作区外壳与侧栏。折叠时缩窄导航并隐藏文字，保留图标入口。 */
 .shell {
   --sidebar: 248px;
   display: grid;
@@ -373,6 +382,8 @@ progress {
 .collapsed .account {
   justify-content: center;
 }
+
+/* 主工作区、顶部工具栏与各业务页共用的标题和操作区。 */
 .workspace {
   min-width: 0;
 }
@@ -433,6 +444,8 @@ progress {
 .section {
   margin-bottom: 22px;
 }
+
+/* 工作台搜索框、快捷操作以及文件和目录卡片。 */
 .hero {
   text-align: center;
   padding: 12px 0 30px;
@@ -526,6 +539,8 @@ progress {
   flex-wrap: wrap;
   margin-top: 16px;
 }
+
+/* 文件和审计页面的搜索条件、筛选控件与范围页签。 */
 .filters {
   justify-content: space-between;
   margin-bottom: 13px;
@@ -574,6 +589,8 @@ textarea {
   padding-bottom: 9px;
   margin-bottom: 16px;
 }
+
+/* 文件与记录表格、行内操作、分页和无结果反馈。 */
 .file-table {
   margin-top: 13px;
 }
@@ -675,6 +692,8 @@ textarea {
   color: var(--muted);
   max-width: 44ch;
 }
+
+/* 资料卡片、统计数值与并排展示区域。 */
 .compact-panel {
   padding: 17px;
   border: 1px solid var(--line);
@@ -702,6 +721,8 @@ textarea {
   margin-top: 5px;
   font-size: 23px;
 }
+
+/* 表单布局、校验错误、操作提示、详情字段和版本列表。 */
 .form {
   display: grid;
   gap: 12px;
@@ -782,6 +803,8 @@ textarea {
 .version small {
   display: block;
 }
+
+/* 共用弹窗、侧滑抽屉与遮罩。具体模式由 openDialog 选择。 */
 dialog {
   width: min(540px, calc(100% - 32px));
   border: 1px solid var(--line);
@@ -825,6 +848,8 @@ dialog.wide {
   padding-top: 6px;
   overflow-wrap: anywhere;
 }
+
+/* 拖放上传、队列进度、演示预览与键盘搜索结果。 */
 .drop {
   display: grid;
   justify-items: center;
@@ -887,6 +912,8 @@ dialog.wide {
     monospace;
   word-break: break-all;
 }
+
+/* 登录与分享接收页独立布局，脱离工作台侧栏。 */
 .login {
   display: grid;
   min-height: 100svh;
@@ -947,6 +974,8 @@ dialog.wide {
 .help-list li {
   margin: 8px 0;
 }
+
+/* 操作提示与遮罩。提示条可通过浏览器弹出层显示在对话框之上。 */
 #notice {
   position: fixed;
   z-index: 20;
@@ -980,6 +1009,8 @@ dialog.wide {
 [hidden] {
   display: none !important;
 }
+
+/* 页面内容、弹窗与抽屉的进入动画。 */
 @keyframes appear {
   from {
     opacity: 0;
@@ -1008,6 +1039,8 @@ dialog.wide {
     transform: none;
   }
 }
+
+/* 按可用宽度逐级调整表格列、导航、卡片和表单。 */
 @media (max-width: 1100px) {
   .content {
     padding-inline: 26px;
@@ -1137,6 +1170,8 @@ dialog.wide {
     gap: 7px;
   }
 }
+
+/* 遵循系统减少动态效果偏好，缩短过渡与动画。 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1146,6 +1181,7 @@ dialog.wide {
   }
 }
 
+/* 主页面表单隐藏弹窗专用取消按钮，窄屏下为搜索输入框保留空间。 */
 main .cancel-form {
   display: none;
 }

@@ -46,11 +46,13 @@
 .nav-label button:hover { color: var(--text); }
 .nav-label button:disabled { cursor: default; }
 .nav-label button .workspace-glyph { width: 14px; height: 14px; flex-basis: 14px; transition: transform 160ms var(--ease-out); }
+/* 由组件同步维护展开状态。图标和读屏提示都读取同一属性，避免视觉状态与键盘操作不一致。 */
 .nav-label button[aria-expanded=true] .workspace-glyph { transform: rotate(90deg); }
 .workspace-shell .nav-links a { min-height: 39px; padding: 8px 12px; gap: 12px; font-size: .89rem; border: 0; border-radius: 8px; overflow-wrap: anywhere; }
 .workspace-shell .nav-links a:hover { background: var(--raised); }
 .workspace-shell .nav-links a[aria-current='page'] { color: var(--accent); background: var(--accent-bg); box-shadow: none; }
 .workspace-shell .nav-links a[aria-current='page'] .workspace-glyph { color: inherit; }
+/* 搜索框与图标合成一个控件，焦点移进输入框时整组突出显示。 */
 .menu-filter {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px;
   background: var(--field); color: var(--quiet); border: 1px solid var(--border); border-radius: 8px;
@@ -79,6 +81,7 @@
 .live-content .workflow-actions[aria-label='分页'] { font-size: .84rem; color: var(--muted); gap: 12px; }
 .live-content .workflow-actions[aria-label='分页'] > :first-child { margin-right: auto; }
 .live-content a:not([class]):hover, .live-content summary:hover { color: var(--accent); }
+/* 宽屏让长菜单单独滚动，账号区仍留在侧栏底部。中等宽度缩小侧栏，优先给正文保留空间。 */
 @media (min-width: 731px) {
   .workspace-shell { grid-template-columns: 236px minmax(0, 1fr); }
   .live-shell .workspace-nav { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control-border) transparent; padding: 4px 5px 20px; margin-inline: -5px; }

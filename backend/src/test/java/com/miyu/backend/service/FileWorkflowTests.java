@@ -89,6 +89,7 @@ class FileWorkflowTests {
         properties.add("miyu.upload.account-quota-bytes", () -> "180");
     }
 
+    /** 让两次上传竞争同一份剩余额度，验证并发下不会重复占用。 */
     @Test
     void concurrentUploadsCannotReserveTheSameQuota() throws Exception {
         UUID department = UUID.randomUUID();
@@ -120,6 +121,7 @@ class FileWorkflowTests {
         }
     }
 
+    /** 先按账号判断能否访问，只有获准访问者才应收到具体的原件故障原因。 */
     @Test
     void recordsSpecificStorageFailuresOnlyAfterVerifyingAccess() throws IOException {
         UUID department = UUID.randomUUID();
@@ -193,6 +195,7 @@ class FileWorkflowTests {
         }
     }
 
+    /** 沿上传、拒绝、申请、审批和下载走一遍，再验证到期与主动撤权后均会拒绝，并核对审计。 */
     @Test
     void verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles() throws Exception {
         UUID department = UUID.randomUUID();
@@ -283,6 +286,7 @@ class FileWorkflowTests {
         addAccount(fixtures, department, auditor, "AUDITOR");
     }
 
+    /** 用重叠与中断的授权历史对照，区分连续持权和失权后重新获得权限。 */
     @Test
     void creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap() {
         UUID department = UUID.randomUUID();
@@ -331,6 +335,7 @@ class FileWorkflowTests {
         }
     }
 
+    /** 角色权限变化立即影响分享交付，恢复角色也不能重新启用旧分享。 */
     @Test
     void roleGrantChangesTakeEffectAndDoNotReviveOldShares() {
         UUID department = UUID.randomUUID(), creator = UUID.randomUUID(), recipient = UUID.randomUUID();
@@ -372,6 +377,7 @@ class FileWorkflowTests {
         }
     }
 
+    /** 单独关闭上传或申请入口，确认已有文件权限和待处理审批仍符合策略。 */
     @Test
     void uploadAndRequestSwitchesDoNotRemoveFileAccessOrBlockPendingDecisions() {
         UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), applicant = UUID.randomUUID(), reviewer = UUID.randomUUID();
@@ -432,6 +438,7 @@ class FileWorkflowTests {
         return id;
     }
 
+    /** 在生成阶段暂停并撤权，分别检查本机摘录和模拟生成都丢弃已失效的回答与依据。 */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void knowledgeRevocationDuringAnswerDiscardsEverythingAndDoesNotReuseEvidence(boolean generated) throws Exception {

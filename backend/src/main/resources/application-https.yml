@@ -1,5 +1,6 @@
 server:
   port: ${MIYU_HTTPS_PORT:8443}
+  # 本机工作台与 API 共用证书及端口，证书和私钥由本地准备脚本生成。
   ssl:
     certificate: file:${MIYU_HTTPS_DIRECTORY:backend/.local/https}/server.pem
     certificate-private-key: file:${MIYU_HTTPS_DIRECTORY:backend/.local/https}/server.key
@@ -14,24 +15,29 @@ server:
 spring:
   servlet:
     multipart:
+      # 将表单读取推迟到取参数时，使超出上传限制等错误能由统一异常处理转换为接口响应。
       resolve-lazily: true
 
 miyu:
+  # 仅开启本机分类时使用准备好的样例模型。确认后的安全等级仍由上传接口校验。
   classification:
     local-enabled: ${MIYU_LOCAL_CLASSIFIER:false}
     directory: ${MIYU_CLASSIFICATION_DIRECTORY:backend/.local/classification}
+  # 静态前端与上传暂存必须分开。演示账号和内置报销资料分别用开关控制。
   https:
     frontend: ${MIYU_FRONTEND_DIRECTORY:frontend/dist}
     parts: ${MIYU_MULTIPART_DIRECTORY:backend/.local/parts}
     demo: ${MIYU_DEMO_ENABLED:false}
     knowledge-demo: ${MIYU_KNOWLEDGE_DEMO:false}
   knowledge:
+    # 校园资料目录、本机推理与公开检索各有独立配置。模型凭据只配置项目外的文件位置。
     hutb-enabled: ${MIYU_HUTB_KNOWLEDGE:false}
     hutb-root: ${MIYU_HUTB_CORPUS_ROOT:${user.home}/Desktop/hutb}
     hutb-ai: ${MIYU_HUTB_AI:false}
     hutb-ai-directory: ${MIYU_HUTB_AI_DIRECTORY:backend/.local/campus-ai}
     hutb-deepseek-key-file: ${MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE:${user.home}/.config/miyu/DEEPSEEK_API_KEY}
     hutb-faculty-index: ${MIYU_HUTB_FACULTY_INDEX:backend/.local/hutb-faculty/official.tsv}
+    # 团队问答分别选择语义检索与生成方式。下方限制依次约束等待时间、输入字节、输出词元和调用次数。
     semantic: ${MIYU_KNOWLEDGE_SEMANTIC:false}
     embedding-directory: ${MIYU_EMBEDDING_DIRECTORY:backend/.local/knowledge}
     generator: ${MIYU_KNOWLEDGE_GENERATOR:OFF}

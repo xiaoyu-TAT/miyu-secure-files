@@ -20,12 +20,14 @@ cert_dir="${MIYU_HTTPS_DIRECTORY:-$project_dir/backend/.local/https}"
 [[ "$cert_dir" == /* ]] || cert_dir="$project_dir/$cert_dir"
 ca_file="$cert_dir/ca.pem"
 
+# 每次调用都重新探测服务，既用于复用已有实例，也用于判断新进程何时可打开。
 ready() {
     # 用工作台自己的 CA 确认身份。端口开始监听时，数据库和应用仍可能在初始化。
     [[ -r "$ca_file" ]] && [[ "$(curl --disable --silent --fail --max-time 2 --noproxy '*' \
         --cacert "$ca_file" "${url}actuator/health")" == '{"status":"UP"}' ]]
 }
 
+# 无窗口启动也要完成就绪检查，便于在终端验证同一条启动路径。
 show_workspace() {
     printf '密屿工作台已就绪。\n%s\n' "$url"
     if [[ "$open_page" == true ]]; then

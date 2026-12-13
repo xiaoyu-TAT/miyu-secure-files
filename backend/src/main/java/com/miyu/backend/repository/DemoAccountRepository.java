@@ -23,6 +23,7 @@ public final class DemoAccountRepository {
                 """).param(department).query(Boolean.class).single();
     }
 
+    /** 按固定编号初始化演示部门，重复启动时保留已有部门记录。 */
     public void ensureDepartment(String department, String name) {
         db.sql("INSERT IGNORE INTO departments (id, name) VALUES (?, ?)").params(department, name).update();
     }
@@ -32,6 +33,7 @@ public final class DemoAccountRepository {
         db.sql("UPDATE roles SET name = ? WHERE id = ? AND name = ?").params(newName, role, originalName).update();
     }
 
+    /** 按预设账号编号检查是否已初始化，避免重复创建或覆盖本机已有账号。 */
     public boolean exists(String id) {
         return db.sql("SELECT id FROM accounts WHERE id = ?").param(id).query(String.class).optional().isPresent();
     }

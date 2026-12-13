@@ -1,3 +1,4 @@
+/* 入口 main.ts 先加载本文件。根变量提供登录页和工作台的基础色、控件尺寸及动画速度。 */
 :root {
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -90,6 +91,7 @@ h1, h2, p { margin: 0; }
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .health-panel h2 { font-size: 1rem; font-weight: 600; }
 
+/* HTTP 预览页根据健康探测状态显示指示点，具体结果仍由文字说明。 */
 .health-panel { margin-top: 25px; padding: 20px; max-width: 760px; }
 .health-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
 .health-head code { display: inline-block; color: var(--quiet); font-size: .76rem; margin-top: 5px; }
@@ -124,6 +126,7 @@ h1, h2, p { margin: 0; }
   transform: translateY(1px) scale(.982); transition-duration: 65ms; box-shadow: inset 0 1px 2px #0003;
 }
 
+/* 表单、审批和文件页面共用布局。允许列收缩，避免长文件名或输入框撑宽整个页面。 */
 .workflow-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .workflow-panel { display: grid; align-content: start; gap: 15px; padding: clamp(16px, 2vw, 25px); }
 .workflow-panel h2 { color: var(--text); font-size: 1.02rem; font-weight: 600; line-height: 1.4; }
@@ -161,6 +164,7 @@ h1, h2, p { margin: 0; }
 .review-list .workflow-actions { margin-top: 10px; }
 .preview-text { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); background: var(--field); padding: 14px; border-radius: 8px; }
 .preview-image { max-width: 100%; max-height: 540px; object-fit: contain; }
+/* 审计明细等宽表格仅在自身容器内横向滚动，侧栏和其他面板保留原位。 */
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; text-align: left; }
 .table-scroll :is(th, td) { padding: 12px 10px; border-top: 1px solid var(--border); vertical-align: top; }
@@ -178,6 +182,7 @@ h1, h2, p { margin: 0; }
 .login-panel .secure-entry { width: 100%; margin-top: 22px; }
 .login-panel .return-link { font-size: .86rem; }
 
+/* 窄屏将侧栏放到正文上方。登录后的菜单可折叠，预览岗位则直接换行。 */
 @media (max-width: 730px) {
   :root { --control-height: 44px; }
   .workspace-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }

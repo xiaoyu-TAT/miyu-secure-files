@@ -18,7 +18,11 @@ const status = ref('')
 const heading = ref<HTMLHeadingElement>()
 const listTitle = ref<HTMLHeadingElement>()
 const alert = ref<HTMLElement>()
-const pending = ref<{ shareId: string; inviteeId?: string }>()
+// 二次确认期间保留原操作对象，防止切换详情后误撤销另一条分享。
+const pending = ref<{
+  shareId: string;     // 等待确认的分享记录编号
+  inviteeId?: string   // 若指定，操作范围缩小到这位受邀人
+}>()
 const request = new AbortController()
 const size = 20
 const stateLabels: Record<ShareStatus, string> = {
@@ -34,12 +38,14 @@ function recipient(id: string) {
   return Object.values(names.value).filter(item => item === name).length > 1 ? name + '（' + id + '）' : name
 }
 
+/** 摘取前两位受邀人和撤销状态形成列表摘要，人数较多时补充总人数。 */
 function audience(share: Share) {
   const names = share.invitations.slice(0, 2).map(invitee =>
     recipient(invitee.inviteeId) + (invitee.revokedAt ? '（邀请已撤销）' : ''))
   return names.join('、') + (share.invitations.length > 2 ? '等 ' + share.invitations.length + ' 人' : '')
 }
 
+/** 同时只处理一次管理操作。页面已卸载则忽略请求取消，其他失败将焦点移到提示处。 */
 async function run(task: () => Promise<void>) {
   if (busy.value) return
   error.value = ''
@@ -80,6 +86,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => request.abort())
 
+/** 清空当前详情及其待确认的撤销对象，避免切换记录时误用上一条的确认按钮。 */
 function dismiss() {
   pending.value = undefined
   selected.value = undefined
@@ -94,6 +101,7 @@ async function backToList() {
   trigger?.focus()
 }
 
+/** 再次点击已打开的记录时返回列表，否则读取最新状态并同步相应列表行。 */
 function detail(share: Share) {
   if (selected.value?.id === share.id) return backToList()
   return run(async () => {
@@ -108,6 +116,7 @@ function detail(share: Share) {
   })
 }
 
+/** 换页时关闭旧详情，完成读取后把键盘焦点移回记录列表。 */
 function turn(next: number) {
   return run(async () => {
     dismiss()
@@ -117,6 +126,7 @@ function turn(next: number) {
   })
 }
 
+/** 更换服务端状态条件，清除上一项选择并回到第一页。 */
 function applyFilter(value: ShareStatus | '') {
   return run(async () => {
     dismiss()
@@ -125,6 +135,7 @@ function applyFilter(value: ShareStatus | '') {
   })
 }
 
+/** 核对二次确认仍指向正在查看的分享，再按邀请或整条分享提交撤销，随后重读列表和详情。 */
 function confirmRevocation() {
   const target = pending.value
   if (!target || target.shareId !== selected.value?.id || !canRevoke.value) return

@@ -8,7 +8,13 @@ import FileNotice from './FileNotice.vue'
 import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
 // 路由按身份和文件编号重新挂载。所有异步结果均检查代次，避免失权后重新显示旧正文。
-const props = defineProps<{ id: string; accountId: string; canRequestAccess: boolean; showFiles: boolean; showShares: boolean }>()
+const props = defineProps<{
+  id: string;                 // 当前路由定位的文件编号
+  accountId: string;          // 当前登录账号编号，用于核对本人申请
+  canRequestAccess: boolean;  // 角色是否具备提交申请的功能权限
+  showFiles: boolean;         // 是否展示文件工作台入口
+  showShares: boolean         // 是否提供跳转到分享管理页的入口
+}>()
 const route = useRoute()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const file = ref<FileView>()
@@ -16,7 +22,11 @@ const acls = ref<Acl[]>([])
 const confirming = ref('')
 const denial = ref<ApiError>()
 type FileAction = 'details' | 'preview' | 'download' | 'apply' | 'revoke' | 'acl' | 'progress' | 'version'
-interface Problem { action: FileAction; text: string; requestId?: string }
+interface Problem {
+  action: FileAction;  // 出现问题的操作，区分预览、下载和授权等步骤
+  text: string;        // 展示给用户的原因或恢复建议
+  requestId?: string   // 可供管理员排查故障的接口追踪号
+}
 const problem = ref<Problem>()
 const feedback = ref('')
 const pending = ref<AccessRequest[]>([])
@@ -49,14 +59,17 @@ const denialText = computed(() => {
   return error.message
 })
 const actions = computed(() => file.value ? ['DOWNLOAD'] : wanted.value.split(','))
+// 一张申请可包含多个操作。只要有一个操作仍在待审，先展示已有进度，避免重复提交。
 const overlap = computed(() => pending.value.find(r => r.permissions.some(action => actions.value.includes(action))))
 // 从失去查看权限的文件重新进入时，原来单独申请的下载权限仍可能待审。
 // 此时允许选择未重叠的「仅查看」，不把同文件不同动作合并成一笔申请。
 const chooseActions = computed(() => !file.value && !pending.value.some(row => row.permissions.includes('VIEW')))
 const progress = computed(() => overlap.value ?? receipt.value)
+// 这是普通文件详情入口，复制地址不会授予权限。指定收件人的邀请由 ShareForm 单独创建。
 const shareUrl = computed(() => new URL(`/files/${props.id}`, window.location.origin).href)
 let generation = 0
 
+/** 清除文本、释放临时图片地址并重置页码，换页、卸载和重新检查权限时共用。 */
 function clearPreview() {
   previewText.value = undefined
   if (previewImage.value) URL.revokeObjectURL(previewImage.value)
@@ -66,6 +79,7 @@ function clearPreview() {
 }
 onUnmounted(() => { generation++; clearPreview() })
 
+/** 仅在接口返回 401 时通知上层重新登录。无文件权限和会话失效需要不同提示。 */
 function expired(error: unknown) {
   if (error instanceof ApiError && error.status === 401) {
     emit('sessionExpired')
@@ -111,12 +125,14 @@ async function loadProgress(ticket: number) {
   }
 }
 
+/** 以最新回执更新进度，已审批的记录移出待审集合，其他动作的待审记录保持不变。 */
 function rememberRequest(current: AccessRequest) {
   receipt.value = current
   const others = pending.value.filter(row => row.id !== current.id)
   pending.value = current.status === 'PENDING' ? [...others, current] : others
 }
 
+/** 每次重查先清除旧预览和授权，再读取文件、核对引用版本，按资格加载授权清单和本人进度。cause 保存触发重查的操作错误。 */
 async function load(cause?: Problem) {
   const ticket = ++generation
   loading.value = true
@@ -165,12 +181,14 @@ async function load(cause?: Problem) {
 }
 onMounted(() => load())
 
+/** 从创建分享入口跳转时，等待获取权限且表单存在后再移动焦点。 */
 function focusShareForm() {
   if (route.hash === '#share-create') document.getElementById('share-create')?.focus()
 }
 watch(() => route.hash, focusShareForm)
 watch(() => route.query.version, () => { void load() })
 
+/** 串行处理用户操作，把当前加载序号传给回调。服务端拒绝后重新读取详情，始终释放提交锁。 */
 async function run(kind: 'preview' | 'download' | 'apply' | 'revoke', action: (ticket: number) => Promise<void>) {
   if (busy.value || loading.value) return
   busy.value = true
@@ -204,6 +222,7 @@ function apply() {
   })
 }
 
+/** 按页请求预览。只按纯文本或受支持图片展示，正文读取期间如切换文件就丢弃旧结果。 */
 function preview(page = 1) {
   return run('preview', async ticket => {
     clearPreview()
@@ -222,6 +241,7 @@ function preview(page = 1) {
   })
 }
 
+/** 请求原件成功后用临时地址触发附件保存，延时释放地址。页面仅能确认已发起下载。 */
 function download() {
   return run('download', async ticket => {
     const blob = await downloadFile(props.id)
@@ -236,6 +256,7 @@ function download() {
   })
 }
 
+/** 仅撤销用户选定的授权编号。成功后重新加载详情，核对剩余授权和仍可执行的操作。 */
 function revokeEntry(acl: Acl) {
   return run('revoke', async ticket => {
     await revoke(props.id, acl.id)

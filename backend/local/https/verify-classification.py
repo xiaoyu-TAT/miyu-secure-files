@@ -13,6 +13,7 @@ from verify import Client, LOCAL, check, expect
 SUGGESTIONS = '/file-classification-suggestions'
 
 
+# 对照样例检查模拟建议、预期密级以及响应头中的追踪号，返回供后续上传引用的建议。
 def suggest(client, sample, expected_status, expected_level):
     result = client.send(SUGGESTIONS, 'POST', {'sample': sample})
     suggestion = expect(result, 200)
@@ -23,6 +24,7 @@ def suggest(client, sample, expected_status, expected_level):
     return suggestion
 
 
+# 分别以未登录、无权限和允许上传的身份核对建议入口，再验证建议与上传的关联。
 def run():
     passwords = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {role: Client() for role in ('OWNER', 'APPLICANT', 'AUDITOR')}

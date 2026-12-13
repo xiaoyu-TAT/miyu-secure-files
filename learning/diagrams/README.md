@@ -63,7 +63,7 @@
 
 ![分享、邀请及短时凭证和登录会话的关联](04-分享与短时凭证.svg)
 
-`share_id` 与 `invitee_id` 共同决定哪一份邀请。领取凭证通过 FK 25 绑定到这对编号。另一个容易误读的字段是 `account_session_id`，它由 [ShareServiceImpl.content](../../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java#L192) 在交付时与当前登录会话核对。该字段没有指向登录会话表的外键。
+`share_id` 与 `invitee_id` 共同决定哪一份邀请。领取凭证通过 FK 25 绑定到这对编号。另一个容易误读的字段是 `account_session_id`，它由 [ShareServiceImpl.content](../../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java#L218) 在交付时与当前登录会话核对。该字段没有指向登录会话表的外键。
 
 ### 05 · 两套来源，两种版本定位方式
 
@@ -75,7 +75,7 @@
 
 ![业务审计常用关联均为虚线](06-审计追溯.svg)
 
-先用 `request_id` 找到当次事件，再用 `access_request_id` 回到业务申请，用 `acl_id` 判断使用了哪一条授权。分享事件使用内部 `share_id`。审计表本身可在目标不可用时保留既有关联编号。图中只列典型事件，某个字段为空不能单独证明漏记，应先确认这类动作是否需要该字段。对照 [业务审计写入](../../backend/src/main/java/com/miyu/backend/repository/AuditEventRepository.java#L40)。
+先用 `request_id` 找到当次事件，再用 `access_request_id` 回到业务申请，用 `acl_id` 判断使用了哪一条授权。分享事件使用内部 `share_id`。审计表本身可在目标不可用时保留既有关联编号。图中只列典型事件，某个字段为空不能单独证明漏记，应先确认这类动作是否需要该字段。对照 [业务审计写入](../../backend/src/main/java/com/miyu/backend/repository/AuditEventRepository.java#L50)。
 
 ## 第二遍，沿着动作读时序
 
@@ -85,25 +85,25 @@
 
 ![一份合成文件的上传、申请、审批、下载和撤权时序](07-直接访问时序.svg)
 
-图中的浏览器一列按顺序代表所有者、指定申请人和审批人，各自使用独立会话。关注第 8、19、25 步。第一次没有授权，批准后能读到原件，唯一授权撤销后再次拒绝。若撤销时另有有效的查看和下载授权，最终结果可能不同。可以边看图边读 [合成文件回归测试](../../backend/src/test/java/com/miyu/backend/service/FileWorkflowTests.java#L197)。
+图中的浏览器一列按顺序代表所有者、指定申请人和审批人，各自使用独立会话。关注第 8、19、25 步。第一次没有授权，批准后能读到原件，唯一授权撤销后再次拒绝。若撤销时另有有效的查看和下载授权，最终结果可能不同。可以边看图边读 [合成文件回归测试](../../backend/src/test/java/com/miyu/backend/service/FileWorkflowTests.java#L200)。
 
 ### 08 · 翻页与再次领取是两件事
 
 ![邀请分享的创建、领取、翻页与拒绝时序](08-邀请分享时序.svg)
 
-第 10 步成功领取才增加已用次数。打开第二页时，系统再次核验原凭证、邀请与会话。单纯次数耗尽只挡住后续领取，撤销或到期则可能让已有凭证也无法继续使用。找出 [状态判断](../../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java#L258) 中的 `existingTicket`，说明它控制了哪个分支。
+第 10 步成功领取才增加已用次数。打开第二页时，系统再次核验原凭证、邀请与会话。单纯次数耗尽只挡住后续领取，撤销或到期则可能让已有凭证也无法继续使用。找出 [状态判断](../../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java#L294) 中的 `existingTicket`，说明它控制了哪个分支。
 
 ### 09 · 候选答案与真正交付之间
 
 ![团队库本机问答选取证据与发布前复核的两种结果](09-团队问答时序.svg)
 
-对照 [KnowledgeAccess](../../backend/src/main/java/com/miyu/backend/ai/knowledge/KnowledgeAccess.java#L88) 的 `publish`。第 11 步之后，成功与依据不足两条路径只走其中一条。文件失权时，即使已有候选文字，也不会把原文和旧引用交出去。图中描述团队本机摘取，校园库和报销演示各有独立处理路径。
+对照 [KnowledgeAccess](../../backend/src/main/java/com/miyu/backend/ai/knowledge/KnowledgeAccess.java#L101) 的 `publish`。第 11 步之后，成功与依据不足两条路径只走其中一条。文件失权时，即使已有候选文字，也不会把原文和旧引用交出去。图中描述团队本机摘取，校园库和报销演示各有独立处理路径。
 
 ### 10 · 用状态图解释审批记录
 
 ![申请状态、单条直接授权及查看下载能力矩阵](10-申请与授权状态.svg)
 
-先看申请的 `status`，再检查单条授权的撤销时间与到期时间，最后合并当前仍有效的动作。若员工在两次审批中先获得查看、再获得下载，撤销查看后，即使下载记录仍然有效，也不足以通过 [checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L64)。图中的合并表适用于直接授权的非所有者，所有者和受邀分享另走对应分支。
+先看申请的 `status`，再检查单条授权的撤销时间与到期时间，最后合并当前仍有效的动作。若员工在两次审批中先获得查看、再获得下载，撤销查看后，即使下载记录仍然有效，也不足以通过 [checkRead](../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L65)。图中的合并表适用于直接授权的非所有者，所有者和受邀分享另走对应分支。
 
 > 自测：拿到一条下载拒绝事件，怎样查明“已批准”的申请为何没有让本次下载成功？
 

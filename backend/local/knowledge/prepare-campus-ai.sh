@@ -36,6 +36,7 @@ if ! mkdir -- "$lock" 2>/dev/null; then
     exit 1
 fi
 stage=""
+# 异常退出也要释放准备锁，下一次启动才能重新尝试。
 cleanup() {
     if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi
     rmdir -- "$lock"

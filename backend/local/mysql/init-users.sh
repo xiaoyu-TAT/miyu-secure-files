@@ -8,6 +8,7 @@ if [[ ! "$MIYU_DB_MIGRATION_PASSWORD" =~ ^[0-9a-f]{64}$ || ! "$MIYU_DB_APP_PASSW
     exit 1
 fi
 
+# 先建两个职责独立的账号。业务表建成后，迁移回调再按表授予应用所需权限。
 MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket --user=root <<SQL
 CREATE USER IF NOT EXISTS 'miyu_migration'@'%' IDENTIFIED BY '${MIYU_DB_MIGRATION_PASSWORD}' REQUIRE SSL;
 CREATE USER IF NOT EXISTS 'miyu_app'@'%' IDENTIFIED BY '${MIYU_DB_APP_PASSWORD}' REQUIRE SSL;

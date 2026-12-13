@@ -40,6 +40,7 @@ class LocalRecoveryDrill {
     @Autowired private JdbcClient db;
     @Autowired private Environment environment;
 
+    /** 对照恢复前后的原件与撤权状态，检查数据可读取的同时也保留拒绝结果。 */
     @Test
     void checkEncryptedFileAndRevokedDownload() throws Exception {
         boolean source = "seed".equals(System.getenv("MIYU_RECOVERY_STEP"));

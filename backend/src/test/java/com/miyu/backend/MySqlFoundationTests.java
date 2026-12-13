@@ -37,6 +37,7 @@ class MySqlFoundationTests {
     @Autowired
     private Environment environment;
 
+    /** 从数据库元信息核对迁移、存储引擎和应用账号对审计表的操作范围。 */
     @Test
     void versionsStorageEngineAndAuditPrivilegesMatchLocalDesign() {
         assertThat(database.sql("SELECT VERSION()").query(String.class).single()).startsWith("8.4.");
@@ -54,6 +55,7 @@ class MySqlFoundationTests {
                 .isInstanceOf(DataAccessException.class).rootCause().hasMessageContaining("denied");
     }
 
+    /** 把合成申请的审批和审计放进同一个事务，验证回滚不会留下部分办理结果。 */
     @Test
     void writesApprovalAndAuditWithinOneRollbackableTransaction() {
         String department = newId();

@@ -38,8 +38,16 @@ class KnowledgeController {
         this.hutbEnabled = demo && hutbEnabled;
     }
 
-    record Scope(String id, String name, String mode, boolean canRead, boolean manage) {}
+    /** 工作台可列出的一个知识库。阅读和管理是两个独立判断。 */
+    record Scope(
+            String id,       // 路由使用的知识库代码，如团队库或校园库的标识
+            String name,     // 展示给用户的知识库名称
+            String mode,     // 问答模式，当前目录返回 EXTRACTIVE（抽取式）
+            boolean canRead, // 是否可以查阅资料并提问
+            boolean manage   // 是否可以维护资料和成员
+    ) {}
 
+    /** 结合部署开关与当前账号权限组装知识库目录。只有管理权时也可看到校园资料维护入口。 */
     @GetMapping
     List<Scope> list(HttpServletRequest request) {
         var available = new ArrayList<Scope>();
@@ -72,6 +80,7 @@ class KnowledgeController {
         return workflow.ask(subject(request), scopeId, input.path("question").asString());
     }
 
+    /** 提取服务端已确认的请求上下文和会话编号，供检索前及发布答复前重新核验。 */
     static KnowledgeWorkflow.Subject subject(HttpServletRequest request) {
         return new KnowledgeWorkflow.Subject(LocalWebConfiguration.call(request), LocalWebConfiguration.identity(request).session());
     }

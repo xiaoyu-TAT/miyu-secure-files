@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.*;
 
 /** 不依赖数据库的边界用例，验证角色配置依赖、邮箱规则和 BCrypt 的 UTF-8 字节上限。 */
 class RolePolicyRulesTests {
+    /** 允许隐藏菜单，拒绝没有配套权限的菜单和不允许分配的平台能力。 */
     @Test
     void acceptsHiddenMenusButRejectsUnusableMenusAndPlatformGrants() {
         assertThatNoException().isThrownBy(() -> RolePolicyServiceImpl.validate(update(List.of("VIEW_AUDIT"), List.of())));
@@ -25,6 +26,7 @@ class RolePolicyRulesTests {
         }
     }
 
+    /** 文件工作台下分别验证上传和申请开关，二者可以独立配置。 */
     @Test
     void uploadingAndRequestingAreIndependentUnderTheFileWorkspace() {
         for (String action : List.of("UPLOAD_FILES", "REQUEST_ACCESS")) {
@@ -32,6 +34,7 @@ class RolePolicyRulesTests {
         }
     }
 
+    /** 检查短用户名格式和长度边界，避免与邮箱标识混用。 */
     @Test
     void shortUsernamesHaveAnUnambiguousSyntaxAndDatabaseLength() {
         for (String accepted : List.of("jw", "GL", "a.1_b-c", "0", "a".repeat(100)))
@@ -40,6 +43,7 @@ class RolePolicyRulesTests {
             assertThat(LocalSessions.validUsername(rejected)).isFalse();
     }
 
+    /** 分别检查邮箱格式与密码编码后的字节长度，覆盖多字节字符。 */
     @Test
     void emailAndPasswordRespectFormAndBcryptBoundaries() {
         assertThat(LocalSessions.validEmail("owner+team@miyu.example")).isTrue();

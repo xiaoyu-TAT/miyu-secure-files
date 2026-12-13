@@ -38,9 +38,19 @@ class HutbCampusImport {
     @Autowired HutbKnowledgeStore store;
     @Autowired PlatformTransactionManager transactions;
 
-    record Version(String id, String version) {}
-    record Result(HutbKnowledgeStore.Imported imported, int published, int enrolled) {}
+    /** 发布资料时按资料和版本共同定位。 */
+    record Version(
+            String id,      // 校园资料 ID
+            String version  // 该资料的版本 ID
+    ) {}
+    /** 汇总部署数量，便于校验重复执行的效果。 */
+    record Result(
+            HutbKnowledgeStore.Imported imported, // 语料导入结果
+            int published,                        // 本次发布的版本数
+            int enrolled                          // 本次登记的成员数
+    ) {}
 
+    /** 显式执行导入并核对发布和成员登记结果，区分已存在与本次新增的资料。 */
     @Test
     void installReviewedPublicDocuments() throws NoSuchAlgorithmException {
         var entries = corpus.read();

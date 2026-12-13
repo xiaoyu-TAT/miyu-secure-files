@@ -52,6 +52,7 @@ class EncryptedStorageCoverageTests {
         return UploadPolicy.EXTENSIONS;
     }
 
+    /** 同一份原件重复保存时必须使用不同的随机数并得到不同密文，同时能还原原始内容。 */
     @ParameterizedTest
     @MethodSource("extensions")
     void repeatedOriginalsHaveDistinctNoncesAndCiphertexts(String extension) throws Exception {

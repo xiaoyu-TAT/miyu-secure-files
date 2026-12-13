@@ -61,9 +61,27 @@ public class LocalSessions {
                 new JwtIssuerValidator(ISSUER)));
     }
 
-    public record Identity(UUID account, UUID session, boolean mustChangePassword) {}
-    public record SessionView(String accessToken, String tokenType, long expiresIn, boolean mustChangePassword) {}
-    public record Issued(SessionView body, String refreshToken, Duration cookieLifetime) {}
+    /** 认证拦截器传递给业务层的当前身份，每次请求都要核对数据库状态。 */
+    public record Identity(
+            UUID account,               // 已认证的账号编号
+            UUID session,               // 本次登录对应的会话编号
+            boolean mustChangePassword  // 是否仍须修改密码，限制后续接口访问
+    ) {}
+
+    /** 登录和刷新接口可返回给前端的正文。 */
+    public record SessionView(
+            String accessToken,         // 调用业务接口时携带的短期访问令牌
+            String tokenType,           // 授权类型，当前为 Bearer
+            long expiresIn,             // 访问令牌有效秒数，区别于服务端会话期限
+            boolean mustChangePassword  // 是否应引导用户先修改密码
+    ) {}
+
+    /** 凭证签发结果。控制器将可见正文和受保护的刷新 Cookie 分开交付。 */
+    public record Issued(
+            SessionView body,        // 允许浏览器脚本读取的登录结果
+            String refreshToken,     // 只能经受保护的 Cookie 交付的刷新凭证
+            Duration cookieLifetime  // 持久 Cookie 的剩余有效时长，空值表示使用会话 Cookie
+    ) {}
 
     /** 正确密码才暴露锁定状态。不存在的账户走相同的哈希检查，失败不返回账户详情。 */
     @Transactional(noRollbackFor = FileWorkflowException.class)
@@ -94,6 +112,7 @@ public class LocalSessions {
         }
         UUID session = UUID.randomUUID();
         String refresh = randomToken();
+        // 服务端普通会话有效 8 小时，持久会话有效 7 天。访问令牌的有效期更短，需另行刷新。
         Duration lifetime = remember ? Duration.ofDays(7) : Duration.ofHours(8);
         LocalDateTime now = now();
         sessions.open(account.id(), session, digest(refresh), now, now.plus(lifetime));
@@ -133,11 +152,13 @@ public class LocalSessions {
         } catch (JwtException | IllegalArgumentException | NullPointerException exception) {
             throw unauthenticated();
         }
+        // 签名正确的令牌也可能属于已注销的会话。只有仍有效的会话才会返回强制改密标志。
         boolean change = sessions.changeRequired(session, account, now()).orElseThrow(LocalSessions::unauthenticated);
         if (change && !allowingPasswordChange) throw new FileWorkflowException(403, "PASSWORD_CHANGE_REQUIRED");
         return new Identity(account, session, change);
     }
 
+    /** 优先按刷新凭证撤销会话。未匹配且带有访问令牌时，先验证令牌身份再撤销对应会话。 */
     @Transactional
     public void logout(String refresh, String authorization) {
         if (refresh != null && refresh.length() == 43) {
@@ -149,6 +170,7 @@ public class LocalSessions {
         }
     }
 
+    /** 锁定当前账号并核验旧密码，核验失败返回 401。更新密码后在同一事务内撤销所有旧会话。 */
     @Transactional
     public void changePassword(Identity identity, String oldPassword, String newPassword) {
         if (!validPasswordInput(oldPassword) || !validPasswordInput(newPassword) || newPassword.length() < 8) {
@@ -166,6 +188,10 @@ public class LocalSessions {
         return sessions.profile(identity.account());
     }
 
+    /**
+     * 按账号和会话编号签发短期令牌，同时向控制器交付刷新凭证及 Cookie 期限。
+     * 令牌中不复制角色和菜单，业务请求从数据库读取当前配置。
+     */
     private Issued issue(UUID id, UUID session, boolean mustChange, String refresh, Duration lifetime) {
         Instant now = Instant.now();
         var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(id.toString()).issuedAt(now)
@@ -174,16 +200,19 @@ public class LocalSessions {
         return new Issued(new SessionView(token, "Bearer", ACCESS_LIFE.toSeconds(), mustChange), refresh, lifetime);
     }
 
+    /** 将登录结果与本次请求追踪号、来源地址关联。未能确认身份时不记录输入的登录名。 */
     private void loginAudit(UUID id, UUID trace, String ip, String outcome, String reason) {
         sessions.loginAudit(id, trace, ip, outcome, reason, now());
     }
 
+    /** 为新会话或刷新操作生成独立的随机凭证，原始值只交给认证 Cookie。 */
     private String randomToken() {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /** 将刷新凭证转换成会话表用于匹配的摘要，持久化与验证采用相同编码。 */
     private static byte[] digest(String refresh) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(refresh.getBytes(StandardCharsets.US_ASCII));
@@ -199,19 +228,23 @@ public class LocalSessions {
 
     private static final Pattern USERNAME = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}");
 
+    /** 用户名以字母或数字开头，后续还允许点、下划线及短横线，总长度不超过 100。 */
     static boolean validUsername(String username) {
         return username != null && USERNAME.matcher(username).matches();
     }
 
+    /** 同时检查邮箱格式和字段长度，沿用旧版邮箱登录的约束。 */
     static boolean validEmail(String email) {
         return email != null && email.length() <= 254 && EMAIL.matcher(email).matches();
     }
 
+    /** 登录与改密共用的输入边界。按 UTF-8 字节检查 BCrypt 的长度限制，不能仅按字符个数判断。 */
     static boolean validPasswordInput(String password) {
         return password != null && !password.isEmpty() && password.getBytes(StandardCharsets.UTF_8).length <= 72;
     }
 
     private static LocalDateTime now() { return LocalDateTime.now(ZoneOffset.UTC); }
 
+    /** 不同的认证失败原因统一返回 401，由客户端结合登录状态决定是否续期。 */
     private static FileWorkflowException unauthenticated() { return new FileWorkflowException(401, "UNAUTHENTICATED"); }
 }

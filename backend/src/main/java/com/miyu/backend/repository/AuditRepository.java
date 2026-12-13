@@ -38,6 +38,7 @@ public class AuditRepository {
     public static final ZoneId AUDIT_ZONE = ZoneId.of("Asia/Shanghai");
     private static final JsonMapper AUDIT_JSON = JsonMapper.builder().build();
 
+    /** 按文件编号查最早的 100 条事件，按时间正序串起申请、授权与访问结果，不读取文件正文。 */
     public List<Audit> auditTrail(UUID fileId) {
         return db.sql("""
                 SELECT request_id, action, outcome, reason_code, access_request_id, acl_id FROM audit_events
@@ -55,7 +56,12 @@ public class AuditRepository {
         LocalDate from = through.minusDays(6);
         var start = from.atStartOfDay(AUDIT_ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
         var end = through.plusDays(1).atStartOfDay(AUDIT_ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
-        record DailyCount(AuditDay events, long actors) {}
+
+        /** 单个上海自然日的聚合结果，供七日图表和当日统计共用。 */
+        record DailyCount(
+                AuditDay events, // 当日成功、拒绝及失败的事件数
+                long actors      // 当日有记录的不同操作账号数，忽略空账号
+        ) {}
         var rows = db.sql("""
                 SELECT DATE(occurred_at + INTERVAL 8 HOUR) AS day,
                     SUM(outcome = 'SUCCESS') AS success, SUM(outcome = 'DENIED') AS denied,
@@ -74,6 +80,10 @@ public class AuditRepository {
                 AUDIT_ZONE.getId(), from, through, days);
     }
 
+    /**
+     * 按编号、动作或展示名称搜索，再按事件类别、结果、风险、操作人及时间范围筛选。
+     * 可选条件为空时不限制对应维度。时间范围包含起点、不含终点，相同时间用事件编号稳定排序。
+     */
     public Page<AuditView> audit(String query, String category, String action, String outcome, String risk, String actor,
                           Instant start, Instant end, int page, int size) {
         String from = """
@@ -101,15 +111,21 @@ public class AuditRepository {
         args.put("asciiActor", asciiTerm(actor));
         args.put("start", start == null ? null : LocalDateTime.ofInstant(start, ZoneOffset.UTC));
         args.put("end", end == null ? null : LocalDateTime.ofInstant(end, ZoneOffset.UTC));
+        // 角色配置事件优先展示角色名称，文件事件展示文件名。名称来自当前关联表，权限列表取事件当时的快照。
         return paged(db, "SELECT e.*, a.display_name AS actor_name, COALESCE(role_target.name, f.name) AS target_name ", from, "e.occurred_at DESC, e.id",
                 args, page, size, AuditRepository::auditRow);
     }
 
 
+    /** 编号与动作只接受 ASCII。遇到中文时跳过这些列的比较，仍允许按中文名称匹配。 */
     private static String asciiTerm(String term) {
         return term != null && term.chars().allMatch(ch -> ch < 128) ? term : null;
     }
 
+    /**
+     * 将事件、当前操作人名称以及文件或角色名称组合成 AuditView。
+     * request_id 是请求追踪号，access_request_id 是业务申请单号。detail 固定为空，避免返回自由文本。
+     */
     private static AuditView auditRow(ResultSet r, int index) throws SQLException {
         return new AuditView(id(r, "id"), r.getString("category"), r.getString("action"), r.getString("actor_name"),
                 r.getString("target_name"), r.getString("source_ip"), instant(r, "occurred_at"), r.getString("outcome"),
@@ -129,6 +145,7 @@ public class AuditRepository {
         return List.copyOf(values);
     }
 
+    /** 从审计快照还原每条引用的文件与版本编号。没有关联来源时返回空列表。 */
     private static List<AuditKnowledgeSource> knowledgeSources(String json) {
         if (json == null) return List.of();
         var sources = new ArrayList<AuditKnowledgeSource>();

@@ -20,11 +20,13 @@ class RolePolicyController {
     private final RolePolicyService policies;
     RolePolicyController(RolePolicyService policies) { this.policies = policies; }
 
+    /** 以会话账号查询角色、权限和菜单的完整配置目录，服务端拒绝无管理权的请求。 */
     @GetMapping
     RolePolicyService.Catalog list(HttpServletRequest request) {
         return policies.catalog(LocalWebConfiguration.identity(request).account());
     }
 
+    /** 以路径中的角色代码为目标提交整份选项。版本冲突时返回 409，成功则返回生效配置。 */
     @PutMapping("/{code}")
     RolePolicyService.Role save(@PathVariable String code, @RequestBody RolePolicyService.Update input, HttpServletRequest request) {
         return policies.save(LocalWebConfiguration.call(request), code, input);

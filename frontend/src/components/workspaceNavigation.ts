@@ -6,14 +6,15 @@ import type { KnowledgeScope, Profile } from '../api/workflow'
  * 只携带固定筛选参数。账号、口令、搜索文本和文件名称都不写入菜单地址。
  */
 export interface WorkspaceLink {
-  code: string
-  group: string
-  icon: string
-  text: string
-  path: string
-  query?: Record<string, string>
+  code: string                    // 服务端主菜单代码，同组快捷入口共用此值
+  group: string                   // 侧栏折叠分组名称
+  icon: string                    // 对应的图标名称
+  text: string                    // 入口的可见标题
+  path: string                    // 目标页面路径
+  query?: Record<string, string>  // 入口预设的筛选条件，用来区分同一路径的视图
 }
 
+/** 把菜单代码、分组和目标路径整理为导航项。无专用图标时沿用主菜单代码。 */
 function entry(code: string, group: string, path: string, text: string, icon = code,
                query?: Record<string, string>): WorkspaceLink {
   return { code, group, path, text, icon, query }

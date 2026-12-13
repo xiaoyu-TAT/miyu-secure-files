@@ -17,6 +17,7 @@ import static org.mockito.Mockito.*;
 
 /** 使用测试进程内的时钟和合成答案观察生命周期，浏览器实际拿到的始终只是图片。 */
 class LoginCaptchasTests {
+    /** 每轮生成的答案都应同时包含字母与数字。 */
     @Test
     void everyGeneratedAnswerContainsBothCharacterTypes() {
         var service = new LoginCaptchas();
@@ -25,6 +26,7 @@ class LoginCaptchasTests {
         }
     }
 
+    /** 确认图片能解码，错误尝试和已用答案都不能重复使用。 */
     @Test
     void imageCanBeDecodedAndWrongOrConsumedCodesCannotBeReused() throws Exception {
         var service = spy(new LoginCaptchas());
@@ -45,6 +47,7 @@ class LoginCaptchasTests {
         reject(service, null, null);
     }
 
+    /** 到达截止时间立即失效，同时核对不同标签页的挑战相互独立。 */
     @Test
     void expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs() {
         var clock = mock(Clock.class);
@@ -60,6 +63,7 @@ class LoginCaptchasTests {
         service.consume(fresh.challengeId(), "N3Q7");
     }
 
+    /** 并发提交同一次挑战只能成功消费一次。 */
     @Test
     void concurrentSubmissionsConsumeExactlyOnce() throws Exception {
         var service = spy(new LoginCaptchas());

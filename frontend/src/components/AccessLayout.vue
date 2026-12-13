@@ -10,6 +10,7 @@ import HarbourScene from './HarbourScene.vue'
 const secure = window.location.protocol === 'https:'
 // 说明与登录表单分开。原生对话框负责约束焦点与 Esc 关闭，不读取任何表单值或调用业务接口。
 const privacy = ref<HTMLDialogElement>()
+// name 是章节入口，title 和 detail 是当前说明。下标同时控制插画方向。
 const chapters = [
   { name: '指定分享', title: '让文件抵达对的人', detail: '指定收件人，设置预览或下载权限，分享随时可撤销。' },
   { name: '访问审批', title: '按需申请，按时收回', detail: '员工申请所需权限，审批人决定授权范围和有效期。' },
@@ -18,9 +19,13 @@ const chapters = [
 const current = ref(0)
 // 暂停时记住此刻的灯束方向，翻阅其他介绍也保持画面静止。恢复后再转向新章节。
 const pausedAt = ref<number | null>(null)
+
+/** 在暂停和跟随当前章节之间切换，章节索引 0 也表示有效的暂停位置。 */
 function toggleMotion() {
   pausedAt.value = pausedAt.value === null ? current.value : null
 }
+
+/** 接收向前或向后的步长，通过取余让首尾章节相接。 */
 function step(direction: number) {
   current.value = (current.value + direction + chapters.length) % chapters.length
 }

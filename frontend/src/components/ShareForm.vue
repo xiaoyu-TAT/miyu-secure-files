@@ -5,13 +5,17 @@ import { api, ApiError, createShare, errorMessage } from '../api/workflow'
 import type { Capabilities, FileView, SharePermission, User } from '../api/workflow'
 
 // 本组件只负责当前文件的具名邀请及一次交付。管理页只读内部业务记录。
-const props = defineProps<{ file: FileView; showShares: boolean }>()
+const props = defineProps<{
+  file: FileView;      // 待分享文件及本账号当前可用的操作
+  showShares: boolean  // 当前账号是否有分享管理入口
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const limits = ref<Capabilities>()
 const members = ref<User[]>([])
 const selected = ref<User[]>([])
 const query = ref('')
 const permission = ref<SharePermission>(props.file.previewAvailable ? 'PREVIEW' : 'DOWNLOAD')
+// 创建下载邀请时，创建者需同时拥有查看和下载能力。提交后服务端还会核对最新授权。
 const canDownload = computed(() => props.file.permissions.includes('VIEW') && props.file.permissions.includes('DOWNLOAD'))
 const expiry = ref(dateInput(new Date(Date.now() + 86400000)))
 const maximumExpiry = computed(() => limits.value && dateInput(new Date(Date.now() + limits.value.shareMaxDays * 86400000)))
@@ -25,10 +29,12 @@ const error = ref('')
 const status = ref('')
 const busy = ref(false)
 
+/** 将时间点换算成浏览器本地的日期和分钟，供不带时区的日期输入框显示。 */
 function dateInput(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
+/** 防止创建和目录操作重复提交。会话失效通知工作台，其他错误保留在表单旁。 */
 async function run(task: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
@@ -40,6 +46,7 @@ async function run(task: () => Promise<void>) {
   } finally { busy.value = false }
 }
 
+/** 按关键词加载可选收件人，只替换目录搜索结果，保留已选名单。 */
 async function searchMembers() {
   members.value = await api<User[]>(`/directory/users?q=${encodeURIComponent(query.value)}`)
 }
@@ -49,11 +56,13 @@ onMounted(() => run(async () => {
   limits.value = policy
 }))
 
+/** 按账号编号选择或移除一个收件人，避免姓名相同的账号相互覆盖。 */
 function toggle(member: User) {
   selected.value = selected.value.some((item) => item.id === member.id)
     ? selected.value.filter((item) => item.id !== member.id) : [...selected.value, member]
 }
 
+/** 核对收件人和截止时间，再按需要附上领取上限与口令。返回后展示本次邀请的交付信息。 */
 function create() {
   return run(async () => {
     const deadline = new Date(expiry.value)
@@ -75,6 +84,7 @@ function create() {
   })
 }
 
+/** 尝试复制当前链接。浏览器拒绝访问剪贴板时保留文本选区，让用户自行复制。 */
 async function copyLink() {
   try { await navigator.clipboard.writeText(url.value); status.value = '分享链接已复制。' }
   catch {

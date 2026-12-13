@@ -23,6 +23,7 @@ const route = useRoute()
 const router = useRouter()
 const profile = ref<Profile>()
 const scopes = ref<KnowledgeScope[]>([])
+// waiting 对应打开页面时的会话恢复，changing 对应强制改密，busy 用来阻止重复提交身份操作。
 const waiting = ref(true)
 const changing = ref(false)
 const busy = ref(false)
@@ -36,6 +37,7 @@ const scopeError = ref('')
 const fileId = computed(() => String(route.params.fileId ?? ''))
 const sourceDocument = computed(() => String(route.params.documentId ?? ''))
 const sourceVersion = computed(() => String(route.params.versionId ?? ''))
+// 分享标识取自地址片段，登录成功后仍能回到本次邀请。它不进入侧栏搜索或标题。
 const shareLink = computed(() => route.hash.slice(1))
 const selectedScope = computed(() => scopes.value.find(scope => scope.id === route.params.scopeId))
 const navigation = computed(() => workspaceLinks(profile.value, scopes.value))
@@ -48,6 +50,7 @@ const menuButton = ref<HTMLButtonElement>()
 // 权限收窄后搜索框可能消失，清除旧查询，避免其继续隐藏新菜单。
 const searchable = computed(() => navigation.value.length > 10)
 watch(searchable, enabled => { if (!enabled) menuFilter.value = '' })
+// 在已经按菜单权限过滤过的入口里搜索。搜索期间展开展示命中的分组，清空后恢复手动选择。
 const groups = computed(() => {
   const query = searchable.value ? menuFilter.value.trim() : ''
   const result = new Map<string, typeof navigation.value>()
@@ -61,10 +64,13 @@ const groups = computed(() => {
   }))
 })
 
+/** 跳转或退出时一起清除当前搜索词，防止下次打开侧栏只剩少数入口。 */
 function closeMenu() {
   menuExpanded.value = false
   menuFilter.value = ''
 }
+
+/** 手动收起移动端菜单后归还按钮焦点，便于接着用键盘导航。 */
 function dismissMenu() {
   if (!menuExpanded.value) return
   closeMenu()
@@ -83,6 +89,8 @@ watch(() => route.fullPath, () => {
   closeMenu()
   if (route.name !== 'employee' || !route.query.request) window.scrollTo(0, 0)
 })
+
+/** 只接管普通主键点击，保留浏览器新开标签的操作。完成路由切换后聚焦正文。 */
 async function followMenu(event: MouseEvent, navigate: (event: MouseEvent) => Promise<unknown>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   closeMenu()
@@ -105,6 +113,7 @@ function loadAccess() {
     if (!Array.isArray(current.menus) || !Array.isArray(current.roleNames)) throw new Error('工作台与服务端版本不一致，请更新本机服务。')
     let available: KnowledgeScope[] = []
     scopeError.value = ''
+    // 菜单和功能权限同时满足才加载知识库清单。普通目录故障只影响知识库，会话失效则通知整页。
     if (current.permissions.includes('USE_KNOWLEDGE') && current.menus.some(code => code.endsWith('_KNOWLEDGE'))) {
       try { available = await api<KnowledgeScope[]>('/knowledge-bases') }
       catch (error) {
@@ -120,6 +129,7 @@ function loadAccess() {
   return pending
 }
 
+/** 清理页面持有的身份、菜单与知识库范围。递增代次让正在返回的旧权限失效。 */
 function clearSession() {
   closeMenu()
   openGroups.value = {}
@@ -132,11 +142,15 @@ function clearSession() {
   changing.value = false
   busyAccess.value = false
 }
+
+/** 子页面报告登录失效时，清空可见数据和请求层凭据，提示重新登录。 */
 function sessionExpired() {
   clearSession()
   resetAuthorization()
   message.value = '会话已失效，请重新登录。'
 }
+
+/** 重新确认当前账号的菜单。网络异常也要关闭无法确认权限的界面，避免继续展示旧资料。 */
 async function recheck() {
   if (!profile.value || busy.value) return
   try { await loadAccess() }
@@ -145,6 +159,7 @@ async function recheck() {
     else { clearSession(); message.value = '无法验证工作台权限。' + errorMessage(error) }
   }
 }
+
 /** 顶层页面按新菜单选落点，文件、分享与引用深链接保留原目的地交给资源接口判定。 */
 function fallbackFor(target: RouteLocationNormalized) {
   if (!profile.value || navigation.value.some(item => item.path === target.path)) return
@@ -153,24 +168,32 @@ function fallbackFor(target: RouteLocationNormalized) {
   const first = navigation.value[0]
   if (first) return { path: first.path, query: first.query }
 }
+
+/** 根据刚加载的菜单替换不再可见的路径，避免后退时再次进入该路径。 */
 async function alignPage() {
   const fallback = fallbackFor(route)
   if (fallback) await router.replace(fallback)
 }
+
+/** 浏览器重新获得焦点时复查账号权限，再处理其他页面可能已调整的菜单。 */
 async function refreshPage() {
   await recheck()
   await alignPage()
 }
+
+/** 使用登录或刷新的改密标记选择下一步。强制改密完成前不加载工作台数据。 */
 async function openSession(session: { mustChangePassword: boolean }) {
   changing.value = session.mustChangePassword
   if (!changing.value) { await loadAccess(); await alignPage() }
 }
+// 同一视图内分页或筛选时沿用菜单，实际切换入口前重新读取权限，必要时改去仍可见的页面。
 const removeGuard = router.beforeResolve(async (to, from) => {
   if (!profile.value || (to.path === from.path && currentLink(navigation.value, to.path, to.query) === selected.value)) return
   await recheck()
   return fallbackFor(to)
 })
 
+// 页面刷新后先用浏览器持有的刷新凭据恢复身份。没有有效会话时显示登录页，其他异常保留错误说明。
 onMounted(async () => {
   window.addEventListener('focus', refreshPage)
   try { await openSession(await refreshSession()) }
@@ -179,6 +202,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => { generation++; removeGuard(); window.removeEventListener('focus', refreshPage) })
 
+/** 一次性提交账号、密码及本次验证码。失败时保留结果提示并通知表单获取新挑战。 */
 async function signIn(loginName: string, password: string, captchaId: string, captchaAnswer: string) {
   if (busy.value) return
   passwordUpdated.value = false
@@ -192,6 +216,8 @@ async function signIn(loginName: string, password: string, captchaId: string, ca
   }
   finally { busy.value = false }
 }
+
+/** 用原密码确认本次修改，成功后返回登录页，失败时留在改密步骤。 */
 async function updatePassword(previous: string, next: string) {
   if (busy.value) return
   busy.value = true
@@ -204,6 +230,8 @@ async function updatePassword(previous: string, next: string) {
   } catch (error) { message.value = errorMessage(error) }
   finally { busy.value = false }
 }
+
+/** 先等待服务端确认退出，再清除页面数据并回到首页。失败时保留提示，允许再次操作。 */
 async function signOut() {
   if (busy.value) return
   busy.value = true
@@ -213,6 +241,7 @@ async function signOut() {
   finally { busy.value = false }
 }
 
+/** 将键盘焦点移到稳定的正文容器，避免切换页面后仍停在隐藏侧栏中。 */
 function focusContent() { document.getElementById('main-content')?.focus() }
 </script>
 

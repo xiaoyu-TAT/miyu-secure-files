@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- 浏览器演示原型入口。页面由本机脚本和合成数据驱动。 -->
 <html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="utf-8" />
@@ -6,10 +7,12 @@
     <meta name="color-scheme" content="dark light" />
     <title>密屿 · 企业安全文件管理系统</title>
     <link rel="stylesheet" href="style.css" />
+    <!-- 两个延迟脚本按声明顺序执行，先提供初始数据，再注册事件和绘制页面。 -->
     <script src="data.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
+    <!-- 工作台、登录和分享接收页共用挂载点，弹窗和状态提示独立于页面内容。 -->
     <div id="app"></div>
     <dialog id="overlay" aria-labelledby="dialog-title"></dialog>
     <div id="notice" role="status" aria-live="polite"></div>

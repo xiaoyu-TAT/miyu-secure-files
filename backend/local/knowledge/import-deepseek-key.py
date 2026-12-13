@@ -9,6 +9,7 @@ import sys
 import warnings
 
 
+# 仅在本机交互终端接收输入。项目内路径、已有目标或无法关闭回显时停止，不覆盖现有配置。
 def main():
     if not sys.stdin.isatty():
         raise SystemExit('请在本机终端直接运行，输入密钥时不会回显。')

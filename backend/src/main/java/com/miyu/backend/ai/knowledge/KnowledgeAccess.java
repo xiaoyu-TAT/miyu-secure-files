@@ -42,8 +42,13 @@ public class KnowledgeAccess {
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
     }
 
-    record Candidate(Source source, String text) {}
+    /** 本轮检索可使用的一份合成资料。只在权限检查通过后创建。 */
+    record Candidate(
+            Source source, // 登记的文件、版本与核准密级，生成前和发布时据此复核
+            String text // 该版本解密后的可读文本，仅用于本轮检索
+    ) {}
 
+    /** 先确认会话有效，再检查功能和成员资格。无准入权限返回 false，未登录抛出 401。 */
     public boolean membership(KnowledgeWorkflow.Subject subject, String scope) {
         lockSession(subject);
         // 团队答案引用普通私有文件，同时需要知识库准入、文件功能和成员身份。
@@ -52,6 +57,7 @@ public class KnowledgeAccess {
                 && repository.lockMembership(subject.call().actorId(), scope);
     }
 
+    /** 从指定库锁定登记版本，逐份交给文件服务核对并读取。失权或版本不符的条目不参与排序。 */
     public List<Candidate> readable(KnowledgeWorkflow.Subject subject, String scope) {
         requireScope(subject, scope);
         var enrolled = repository.lockSources(scope);
@@ -70,21 +76,28 @@ public class KnowledgeAccess {
         return repository.teamEntries(subject.call().actorId(), scope, now());
     }
 
+    /** 把本轮获准的条目转为目录卡片。缺少示例问题时返回空串，存储定位信息留在服务端。 */
     public List<KnowledgeWorkflow.Topic> topics(KnowledgeWorkflow.Subject subject, String scope) {
         return teamEntries(subject, scope).stream().map(entry -> new KnowledgeWorkflow.Topic(
                 entry.category() == null ? KnowledgeWorkflow.DEMO_NAME : entry.category(), entry.title(),
                 entry.example() == null ? "" : entry.example(), entry.source().fileId(), entry.source().versionId())).toList();
     }
 
+    /** 将团队问题和刚筛选出的可读版本一起交给本机摘取器。无匹配或并列导致来源歧义时返回 null。 */
     public TeamKnowledgeDocuments.Match teamMatch(KnowledgeWorkflow.Subject subject, String scope, String question) {
         return team.find(question, teamEntries(subject, scope));
     }
 
+    /** 生成前再次验证命中来源，防止检索期间文件撤权或换版后仍把旧内容交给生成器。 */
     public boolean stillReadable(KnowledgeWorkflow.Subject subject, String scope, Source source) {
         requireScope(subject, scope);
         return verified(subject, scope, source).isPresent();
     }
 
+    /**
+     * KnowledgeWorkflow 完成摘取或生成后调用。此时答复还未发出，必须用原文件、版本和密级重新核对。
+     * 复核通过才返回答案和引用。来源失效则只返回依据不足，会话或库权限失效则拒绝整个请求。
+     */
     public KnowledgeWorkflow.Answer publish(KnowledgeWorkflow.Subject subject, String scope, Source source, List<String> answer,
             KnowledgeRetrieval.Method retrieval, DeepSeekKnowledgeGenerator.Result generated) {
         requireScope(subject, scope);
@@ -100,16 +113,19 @@ public class KnowledgeAccess {
                 List.of(new KnowledgeWorkflow.Citation(reference.id(), reference.versionId(), reference.name())));
     }
 
+    /** 未命中也要复查成员资格，只有仍能进入该库的用户才可收到“依据不足”的结果。 */
     public KnowledgeWorkflow.Answer insufficient(KnowledgeWorkflow.Subject subject, String scope, String reason) {
         requireScope(subject, scope);
         return noEvidence(subject, scope, reason);
     }
 
+    /** 会话或范围校验拒绝后由问答入口调用，独立记录拒绝原因。 */
     public void refused(KnowledgeWorkflow.Subject subject, String reason) {
         // 拒绝记录没有客户端提供的范围、候选文件、问题和答案。
         audit(subject, null, "DENIED", reason, null);
     }
 
+    /** 读取或检索过程中发生系统异常时追加失败审计，不把故障误记成用户越权。 */
     public void unavailable(KnowledgeWorkflow.Subject subject) {
         audit(subject, null, "FAILURE", "KNOWLEDGE_UNAVAILABLE", null);
     }
@@ -121,6 +137,7 @@ public class KnowledgeAccess {
                 "NONE", "NOT_RUN", List.of(), List.of());
     }
 
+    /** 先锁定登记记录，再检查实际文件版本。团队文件由文件服务按对应格式复核，合成样例只取文件信息。 */
     private Optional<FileInfo> verified(KnowledgeWorkflow.Subject subject, String scope, Source source) {
         if (!repository.lockSource(scope, source)) return Optional.empty();
         if (KnowledgeWorkflow.TEAM_SCOPE.equals(scope)) {
@@ -130,10 +147,12 @@ public class KnowledgeAccess {
                 .map(KnowledgeText::file);
     }
 
+    /** 受限的知识库对非成员统一返回 404，避免通过错误内容推断该库是否存在。 */
     private void requireScope(KnowledgeWorkflow.Subject subject, String scope) {
         if (!membership(subject, scope)) throw new FileWorkflowException(404, "NOT_FOUND");
     }
 
+    /** 团队和校园库共用的身份复核。账号停用、会话已过期或已退出时终止本次操作并返回 401。 */
     public void lockSession(KnowledgeWorkflow.Subject subject) {
         UUID actor = subject.call().actorId();
         // 先账号后会话，与密码修改的锁顺序一致。登出和账号状态变化在每个阶段重新判断。
@@ -157,5 +176,6 @@ public class KnowledgeAccess {
         repository.audit(subject.call(), scope, action, outcome, reason, document, version, now());
     }
 
+    /** 从注入的时钟读取 UTC 时间，使资料授权的到期判定与测试时钟一致。 */
     private LocalDateTime now() { return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC); }
 }

@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 from verify import Client, LOCAL, ORIGIN, approve, archive_fixture, check, expect, request
 
 
+# 按指定接收人、期限和动作创建一份临时邀请，供后续领取和撤销用例复用。
 def share_fixture(owner, file_id, recipients, *, permission='PREVIEW', seconds=3600, password=None, limit=None):
     expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
     fields = {'fileId': file_id, 'audience': 'INVITED', 'inviteeIds': recipients, 'permission': permission,
@@ -28,15 +29,18 @@ def share_fixture(owner, file_id, recipients, *, permission='PREVIEW', seconds=3
     return created, '/public/shares/' + url.fragment
 
 
+# 以当前收件人身份领取短期访问凭证，按场景决定是否提交口令。
 def redeem(client, path, password=None):
     payload = {'password': password} if password else {}
     return client.send(path + '/sessions', 'POST', payload)
 
 
+# 以领取到的凭证请求预览或下载，保留拒绝响应供调用者核对。
 def content(client, path, ticket, mode, raw=False):
     return client.send(path + '/' + mode, headers={'X-Share-Ticket': ticket}, raw=raw)
 
 
+# 比较分享创建人、受邀人和其他账号的访问结果，核对次数、期限与撤销对交付的影响。
 def run():
     passwords = dict(line.strip().split('=', 1) for line in (LOCAL / 'demo.env').read_text().splitlines())
     clients = {role: Client() for role in ('OWNER', 'APPLICANT', 'ADMIN', 'AUDITOR')}

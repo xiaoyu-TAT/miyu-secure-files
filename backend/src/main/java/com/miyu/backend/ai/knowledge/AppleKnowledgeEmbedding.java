@@ -32,6 +32,10 @@ public class AppleKnowledgeEmbedding {
         this.executable = directory.toAbsolutePath().resolve("miyu-embedding");
     }
 
+    /**
+     * 合成资料与校园检索都按输入顺序取回向量。每项须为 640 维有效向量，任一项出错就舍弃整批，
+     * 以免问题和候选错位。模型未启用、超时或结果格式异常时返回空，由调用方继续词法匹配。
+     */
     public Optional<double[][]> vectors(List<String> texts) {
         if (!enabled || !Files.isExecutable(SANDBOX) || !Files.isExecutable(executable)) return Optional.empty();
         Process model = null;
@@ -66,12 +70,13 @@ public class AppleKnowledgeEmbedding {
     }
 
     private static void writeInput(Process model, byte[] input) throws IOException {
-        // 至多一个问题与两份资料的短表示，可以一次写入管道。EOF 表示本轮输入结束。
+        // 每批以问题开头，后接合成条目及其问法，或校园候选的示例问法。关闭管道表示本轮输入结束。
         try (var stdin = model.getOutputStream()) {
             stdin.write(input);
         }
     }
 
+    /** 将向量原地缩放到单位长度，供检索时直接计算点积。零向量和非有限值都无法参与比较。 */
     private static boolean normalize(double[] vector) {
         double squared = 0;
         for (double value : vector) squared += value * value;

@@ -6,7 +6,7 @@
 
 **需求**　按当前账号可见的有效文件计数。同一文件若有两条有效查看授权，仍然只算一次。仅有申请资格、已撤销授权和恰好到期的授权都不能增加数量。
 
-**提示**　先读 [V1 中的文件与授权表](../../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql#L51)，再看 [FileRepository.FILE_FROM](../../backend/src/main/java/com/miyu/backend/repository/FileRepository.java#L40)。现有实现按文件汇总不同动作。练习只关心是否存在有效查看权，可以从文件表出发写 `EXISTS`。
+**提示**　先读 [V1 中的文件与授权表](../../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql#L51)，再看 [FileRepository.FILE_FROM](../../backend/src/main/java/com/miyu/backend/repository/FileRepository.java#L41)。现有实现按文件汇总不同动作。练习只关心是否存在有效查看权，可以从文件表出发写 `EXISTS`。
 
 **参考实现**　下列查询使用命名占位符表示由服务端绑定的参数。`actor` 取自已验证身份，`now` 为服务端统一取得的 UTC 观察时刻。功能权限检查在进入查询前完成。
 
@@ -43,7 +43,7 @@ GROUP BY f.security_level
 
 **需求**　把练习接口返回的对象转换为图表需要的数字数组。无论 JSON 属性顺序如何，结果始终按公开、内部、机密、高度机密排列。错误数据应提示重试。
 
-**提示**　先对照 [securityLevelNames](../../frontend/src/api/workflow.ts#L16) 与[图表分组计算](../../frontend/src/components/WorkspaceDistribution.vue#L17)。图表依靠下标把数值、标签和颜色配对。顺序错位时总数可能正确，标签却错了。
+**提示**　先对照 [securityLevelNames](../../frontend/src/api/workflow.ts#L44) 与[图表分组计算](../../frontend/src/components/WorkspaceDistribution.vue#L23)。图表依靠下标把数值、标签和颜色配对。顺序错位时总数可能正确，标签却错了。
 
 **参考实现**　下面的转换函数可放在响应和组件状态之间。服务端需补全四个键，前端遇到缺项应按契约错误处理。
 

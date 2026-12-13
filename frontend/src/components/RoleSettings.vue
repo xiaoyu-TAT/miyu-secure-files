@@ -7,11 +7,38 @@ import { shortcutLabels } from './workspaceNavigation'
 import RoleMatrix from './RoleMatrix.vue'
 
 /** 管理员按角色分别编辑。权限决定能做什么，菜单决定从侧栏可进入哪些页面。 */
-interface Role { code: string; name: string; permissions: string[]; menus: string[]; version: number; editable: boolean }
-interface Option { code: string; name: string }
-interface Catalog { roles: Role[]; permissions: Option[]; menus: (Option & { permission: string })[] }
-interface Draft { permissions: string[]; menus: string[] }
-interface Feedback { message: string; failed?: boolean; conflict?: boolean }
+interface Role {
+  code: string;           // 编辑、定位及保存时使用的角色代码
+  name: string;           // 岗位显示名称
+  permissions: string[];  // 已保存的业务权限
+  menus: string[];        // 已保存的可见主菜单
+  version: number;        // 角色策略版本，提交时带回以检测其他管理员的修改
+  editable: boolean       // 是否允许调整该角色的配置
+}
+
+interface Option {
+  code: string;  // 选项的稳定代码，作为提交值
+  name: string   // 配置表中的中文名称
+}
+
+interface Catalog {
+  roles: Role[];                        // 所有可查阅的角色及其当前配置
+  permissions: Option[];                // 能在角色中分配的功能选项
+  menus: (Option & { permission: string })[]  // 菜单选项及每项依赖的业务权限代码
+}
+
+/** 每个角色独立持有一份草稿，页面切换不影响其他角色未保存的勾选。 */
+interface Draft {
+  permissions: string[];  // 本次准备保存的权限集合
+  menus: string[]         // 本次准备保存的可见菜单集合
+}
+
+interface Feedback {
+  message: string;    // 当前角色的操作结果说明
+  failed?: boolean;   // 是否按失败样式呈现
+  conflict?: boolean  // 是否存在版本冲突，冲突时需先重新载入该角色
+}
+
 const emit = defineEmits<{ sessionExpired: [] }>()
 const { data: catalog, busy, error, read } = useWorkspaceRead<Catalog>(() => emit('sessionExpired'))
 const route = useRoute()
@@ -42,6 +69,7 @@ const descriptions: Record<string, string> = {
   MANAGE_KNOWLEDGE: '维护校园资料、版本及成员',
   MANAGE_ROLES: '设定其他角色的功能和菜单',
 }
+
 /** 以保存时的集合为基线，依赖被一并移除的权限、菜单也列入差异。 */
 const changes = computed(() => {
   const changesByRole: Record<string, string[]> = {}
@@ -74,6 +102,7 @@ const requiredPermissions = computed(() => {
   return permissions.value.filter(permission => required.has(permission.code) && !draft.value.permissions.includes(permission.code))
 })
 
+/** 分别复制权限和菜单数组。编辑草稿时保留服务器原值供比较和重置。 */
 function copy(role: Role): Draft { return { permissions: [...role.permissions], menus: [...role.menus] } }
 // 链接只能定位服务端目录中的角色。未指定角色的侧栏入口保留最近查看的岗位。
 function selectFromRoute() {
@@ -83,20 +112,26 @@ function selectFromRoute() {
   else if (!selected.value) selected.value = roles[0]?.code ?? ''
 }
 watch(() => route.query.role, selectFromRoute)
+
+/** 获取策略目录，为每个角色初始化草稿，再按路由选择岗位。 */
 async function load() {
   const result = await read(signal => api<Catalog>('/role-policies', { signal }))
   if (!result) return
   for (const entry of result.roles) drafts.value[entry.code] = copy(entry)
   selectFromRoute()
 }
+
+/** 清除已处理的提示。版本冲突必须明确重载，普通的勾选操作无法使旧版本变成新版本。 */
 function clearFeedback() {
-  // 版本冲突必须明确重载，普通的勾选操作无法使旧版本变成新版本。
   if (!feedback.value?.conflict) delete responses.value[selected.value]
 }
+
+/** 只撤回此角色未保存的修改，保留服务器上的当前策略，不发起写入。 */
 function reset(current: Role) {
   drafts.value[current.code] = copy(current)
   clearFeedback()
 }
+
 /** 撤去功能时同步去掉它依赖的菜单；新增功能后，由管理员明确选择要公开的入口。 */
 function togglePermission(code: string, enabled: boolean) {
   const next = new Set(draft.value.permissions)
@@ -111,10 +146,14 @@ function togglePermission(code: string, enabled: boolean) {
   draft.value.permissions = [...next]
   clearFeedback()
 }
+
+/** 仅更新菜单显隐，依赖权限交由 requiredPermissions 单独提示，不自动授予权限。 */
 function toggleMenu(code: string, enabled: boolean) {
   draft.value.menus = enabled ? [...draft.value.menus, code] : draft.value.menus.filter(id => id !== code)
   clearFeedback()
 }
+
+/** 将复选框的原生事件转换为开关状态，便于权限和菜单共用事件处理方式。 */
 function checked(event: Event) { return (event.target as HTMLInputElement).checked }
 
 /** 保存只更新当前角色。版本冲突时保留输入，操作者可单独重载这一个角色。 */
@@ -132,11 +171,15 @@ async function save() {
   } catch (error) { report(current.code, error) }
   finally { saving.value = false }
 }
+
+/** 用服务端确认的版本同步基准和草稿，其余角色的未保存输入保持不变。 */
 function replaceRole(fresh: Role) {
   if (!catalog.value) return
   catalog.value = { ...catalog.value, roles: catalog.value.roles.map(item => item.code === fresh.code ? fresh : item) }
   drafts.value[fresh.code] = copy(fresh)
 }
+
+/** 登录失效上报工作台。版本冲突记录到发起操作的角色，后续普通错误不能解除冲突。 */
 function report(code: string, error: unknown) {
   if (error instanceof ApiError && error.status === 401) { emit('sessionExpired'); return }
   const changed = error instanceof ApiError && error.status === 409
@@ -145,6 +188,8 @@ function report(code: string, error: unknown) {
     message: changed ? '这个角色已被其他管理员修改。载入最新配置会替换此角色的草稿。' : errorMessage(error),
   }
 }
+
+/** 按点击时的角色代码提取最新版本。重新读取整份目录后只替换该角色，防止误清其他草稿。 */
 async function reloadRole() {
   if (saving.value) return
   const code = selected.value

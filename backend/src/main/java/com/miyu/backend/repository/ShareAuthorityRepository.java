@@ -24,12 +24,19 @@ public class ShareAuthorityRepository {
         this.db = db;
     }
 
+    /** 查询当前角色是否仍授予文件功能，停用账号和失去该功能的账号均返回 false。 */
     public boolean canWorkWithFiles(UUID account) {
         return RolePermissions.has(db, account, "MANAGE_FILES");
     }
 
-    public record ActiveShare(UUID id, boolean download, LocalDateTime created) {}
+    /** 授权发生变化时需要复查的分享，不含已过期或已撤销的记录。 */
+    public record ActiveShare(
+            UUID id,               // 分享业务编号
+            boolean download,      // 是否还需复核创建者的下载权
+            LocalDateTime created  // 分享创建时间，也是授权连续性检查的起点
+    ) {}
 
+    /** 读取创建者对指定文件的全部授权区间。若提前撤销，实际截止时刻取撤销时间与原截止时间中的较早值。 */
     public List<ShareInterval> history(UUID file, UUID creator) {
         return db.sql("""
                 SELECT created_at, LEAST(expires_at, COALESCE(revoked_at, expires_at)) AS until_at,
@@ -43,6 +50,7 @@ public class ShareAuthorityRepository {
                         row.getBoolean("may_view"), row.getBoolean("may_share"), row.getBoolean("may_download"))).list();
     }
 
+    /** 按文件和创建人列出尚未撤销、尚未到期的分享。已用完领取额度的分享也可能仍有可用凭证。 */
     public List<ActiveShare> activeShares(UUID file, UUID subject, LocalDateTime now) {
         return db.sql("""
                 SELECT id, permission, created_at FROM file_shares

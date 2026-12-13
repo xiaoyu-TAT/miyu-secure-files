@@ -13,7 +13,13 @@ import org.springframework.stereotype.Repository;
 @Repository
 @Profile("mysql & https")
 public class RolePolicyRepository {
-    public record RoleRow(String code, String name, long version) {}
+
+    /** 角色主表记录，权限和菜单需按角色代码另查。 */
+    public record RoleRow(
+            String code,  // 角色代码，作为两张配置关联表的查询条件
+            String name,  // 角色的当前显示名称
+            long version  // 保存时用于检测并发编辑的配置版本
+    ) {}
     private static final String ROLE_ROW = "SELECT id, name, policy_version FROM roles";
     private final JdbcClient db;
 
@@ -21,10 +27,12 @@ public class RolePolicyRepository {
         this.db = db;
     }
 
+    /** 判断当前账号是否拥有 MANAGE_ROLES 功能，角色名称和菜单可见性不参与判定。 */
     public boolean canManage(UUID account) {
         return RolePermissions.has(db, account, "MANAGE_ROLES");
     }
 
+    /** 按工作台显示顺序读取角色编号、名称及配置版本，供管理页逐个装配权限和菜单。 */
     public List<RoleRow> roles() {
         return db.sql(ROLE_ROW + " ORDER BY FIELD(id, 'EMPLOYEE', 'COLLABORATOR', 'ADMIN', 'AUDITOR', 'SUPER_ADMIN')")
                 .query((r,i) -> new RoleRow(r.getString(1), r.getString(2), r.getLong(3))).list();
@@ -36,11 +44,13 @@ public class RolePolicyRepository {
                 .query((r,i) -> new RoleRow(r.getString(1), r.getString(2), r.getLong(3))).optional();
     }
 
+    /** 取单个角色关联的功能权限代码，按代码排序，供表单回显及保存前比较。 */
     public List<String> permissions(String code) {
         return db.sql("SELECT permission_code FROM role_permissions WHERE role_id = ? ORDER BY permission_code")
                 .param(code).query(String.class).list();
     }
 
+    /** 取单个角色启用的菜单代码。功能权限和导航入口分别存储，允许有权限但隐藏入口。 */
     public List<String> menus(String code) {
         return db.sql("SELECT menu_code FROM role_menus WHERE role_id = ? ORDER BY menu_code")
                 .param(code).query(String.class).list();

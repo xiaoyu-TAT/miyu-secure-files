@@ -33,6 +33,7 @@ class HutbCampusContentCheck {
     @Autowired HutbKnowledgeStore store;
     @Autowired HutbKnowledgeService service;
 
+    /** 对照已发布资料检查实际问题的引用，并核对访问范围。 */
     @Test
     void verifyPublishedQuestionsAndAccess() {
         var manager = login("gl", "SUPERADMIN");

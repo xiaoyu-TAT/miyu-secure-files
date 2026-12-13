@@ -64,6 +64,7 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         if (PLATFORM.equals(code)) throw new FileWorkflowException(403, "FORBIDDEN");
         validate(update);
         if (row.version() != update.version()) throw new FileWorkflowException(409, "ROLE_POLICY_CHANGED");
+        // 比较集合而非前端提交顺序。仅调整顺序不算策略变更，无须增加版本或追加审计。
         Role previous = view(row);
         if (new HashSet<>(previous.permissions()).equals(new HashSet<>(update.permissions()))
                 && new HashSet<>(previous.menus()).equals(new HashSet<>(update.menus()))) return previous;
@@ -71,6 +72,7 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         long version = row.version() + 1;
         policies.replace(code, update.permissions(), update.menus(), version);
         if (previous.permissions().contains("MANAGE_FILES") && !update.permissions().contains("MANAGE_FILES")) {
+            // 一个账号可能持有多个角色。交给分享服务按账号复核所有角色，避免误撤仍有资格的分享。
             shares.terminateAfterRoleChange(call, code);
         }
         // 审计保留当时已生效的完整选择，即使后续多次改动，仍能查明该版本授予了哪些能力。
@@ -95,15 +97,18 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         if (!eligible.containsAll(update.menus())) throw new FileWorkflowException(400, "INVALID_INPUT");
     }
 
+    /** 验证选项集合已提交、长度不超过可选总数且无重复或空白项。允许提交空集合清除旧配置。 */
     private static boolean distinctValues(List<String> values, int maximum) {
         return values != null && values.size() <= maximum && new HashSet<>(values).size() == values.size()
                 && values.stream().noneMatch(value -> value == null || value.isBlank());
     }
 
+    /** 按当前角色权限验证操作者的管理资格。没有管理权时一律返回 403。 */
     private void requireManager(UUID account) {
         if (!policies.canManage(account)) throw new FileWorkflowException(403, "FORBIDDEN");
     }
 
+    /** 将角色主记录与该角色的功能、菜单组装为表单数据。平台管理角色固定为只读。 */
     private Role view(RoleRow role) {
         var permissions = policies.permissions(role.code());
         var menus = policies.menus(role.code());

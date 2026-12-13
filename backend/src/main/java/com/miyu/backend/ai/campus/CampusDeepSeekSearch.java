@@ -38,7 +38,10 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 分别查询 DeepSeek Search 与 Chat Completions。模型只能接收公共检索词与已筛选网页的短摘要。 */
+/**
+ * HutbKnowledgeService 的公开网页检索组件。find 取得网页候选，summarize 从缓存选取摘录，search 串联两步。
+ * 网络异常时，检索返回不可用，摘要阶段尽量保留已取得的网页。缓存命中后仍由上游核验成员资格。
+ */
 @Component
 class CampusDeepSeekSearch {
     private static final Logger LOG = LoggerFactory.getLogger(CampusDeepSeekSearch.class);
@@ -75,8 +78,11 @@ class CampusDeepSeekSearch {
 
     /** 每个词集复用正在执行的搜索和已经整理的答复。时间和摘要任务由 cache 的锁保护。 */
     private static final class CachedSearch {
+        // 同一组检索词的并发请求共用一个搜索结果，首次请求负责写入。
         private final CompletableFuture<KnowledgeWorkflow.WebAnswer> results = new CompletableFuture<>();
+        // 收到摘要请求后才创建，避免只查看链接也触发模型调用。
         private CompletableFuture<KnowledgeWorkflow.WebAnswer> summary;
+        // 搜索成功后按单调时钟计算的缓存截止点，仅在当前进程内比较。
         private long expiresAt;
     }
 
@@ -99,7 +105,7 @@ class CampusDeepSeekSearch {
         return "ANSWERED".equals(summarized.status()) ? summarized : found;
     }
 
-    /** 只执行搜索。同一词集使用正在进行或短时有效的搜索，不重复计费。 */
+    /** 只执行搜索。同一词集复用进行中的任务或有效期内的结果，减少重复调用。 */
     KnowledgeWorkflow.WebAnswer find(CampusSearchTerms.Query query) {
         if (query == null) return empty("SKIPPED");
         String searchTerms = query.text();
@@ -117,6 +123,7 @@ class CampusDeepSeekSearch {
                 cache.put(searchTerms, entry);
             }
         }
+        // 等待和实际网络调用都在锁外进行，避免慢请求阻塞其他问题的缓存查找。
         if (!start) return await(entry.results, unavailable());
 
         var result = unavailable();
@@ -127,6 +134,7 @@ class CampusDeepSeekSearch {
             synchronized (cache) {
                 if (FOUND.equals(result.status())) entry.expiresAt = System.nanoTime() + CACHE_TTL_NANOS;
                 else cache.remove(searchTerms);
+                // 请求异常时也要唤醒等待者，失败结果不留在缓存中。
                 entry.results.complete(result);
             }
         }
@@ -162,7 +170,7 @@ class CampusDeepSeekSearch {
         }
     }
 
-    /** 仅连接固定的 DeepSeek API 地址，供应方日志只记录请求阶段和响应状态。 */
+    /** 仅连接固定的 DeepSeek API 地址，本应用日志只记录请求阶段和响应状态。 */
     JsonNode post(URI endpoint, Map<String, Object> payload) {
         if ((!SEARCH.equals(endpoint) && !CHAT.equals(endpoint)) || keyFile.isBlank()
                 || !"1".equals(System.getProperty("jdk.httpclient.redirects.retrylimit"))) return null;
@@ -192,10 +200,12 @@ class CampusDeepSeekSearch {
         }
     }
 
+    /** 仅用清洗后的检索词请求网页条目，关闭获取全文的选项。 */
     static Map<String, Object> searchPayload(CampusSearchTerms.Query query) {
         return Map.of("query", query.text(), "count", 10, "need_content", false);
     }
 
+    /** 将本轮有摘录的网页依次编号，从 1 起建立回查关系。模型只能看到检索词、标题、摘录和可用日期。 */
     static Map<String, Object> summaryPayload(CampusSearchTerms.Query query, List<KnowledgeWorkflow.WebCitation> evidence,
                                                JsonMapper json) {
         var indexed = new ArrayList<Map<String, Object>>();
@@ -263,11 +273,13 @@ class CampusDeepSeekSearch {
         }
     }
 
+    /** 持有缓存锁时移除已到期的搜索结果。进行中的搜索还没有截止时间，须保留给并发请求复用。 */
     private void removeExpired() {
         long now = System.nanoTime();
         cache.values().removeIf(entry -> entry.results.isDone() && now - entry.expiresAt >= 0);
     }
 
+    /** 容量不足时按最久未访问的顺序寻找已完成任务。全部繁忙则让新请求返回不可用，避免重复发起调用。 */
     private boolean evictCompleted() {
         var entries = cache.values().iterator();
         while (entries.hasNext()) {
@@ -280,6 +292,7 @@ class CampusDeepSeekSearch {
         return false;
     }
 
+    /** 有界等待其他请求的结果。搜索超时返回不可用，摘要超时则仍可展示先前找到的网页。 */
     private KnowledgeWorkflow.WebAnswer await(CompletableFuture<KnowledgeWorkflow.WebAnswer> pending,
                                                KnowledgeWorkflow.WebAnswer fallback) {
         try {
@@ -292,6 +305,7 @@ class CampusDeepSeekSearch {
         }
     }
 
+    /** 清理标题和摘录中的标签、链接、联系方式等，再按码点截短，展示和摘要使用同一份清洗结果。 */
     private static String publicText(String value, int maximum) {
         var clean = MARKUP.matcher(value).replaceAll(" ");
         clean = INLINE_URL.matcher(clean).replaceAll(" ");
@@ -300,6 +314,7 @@ class CampusDeepSeekSearch {
         return clean.codePointCount(0, clean.length()) <= maximum ? clean : clean.substring(0, clean.offsetByCodePoints(0, maximum)).strip();
     }
 
+    /** 只展示可解析且包含时区偏移的时间。缺失或无效时省略，避免用检索时间代替原文时间。 */
     private static String publishedAt(String value) {
         if (value.isBlank() || value.length() > 50) return null;
         try {
@@ -309,6 +324,7 @@ class CampusDeepSeekSearch {
         }
     }
 
+    /** 将搜索服务返回的地址规范成可展示、可去重的 HTTP 或 HTTPS 链接，无效地址返回 null。 */
     private static String publicUrl(String raw) {
         if (raw == null || raw.isBlank() || raw.length() > 1_024) return null;
         try {
@@ -340,6 +356,7 @@ class CampusDeepSeekSearch {
         }
     }
 
+    /** 过滤本地、保留地址与非公开域名。这里仅校验链接文本，无法据此判断网页是否可达。 */
     private static boolean publicHost(String host) {
         if (host.startsWith("[") || IPV4.matcher(host).matches()) {
             if (host.contains("%")) return false;
@@ -371,6 +388,7 @@ class CampusDeepSeekSearch {
 
     private static KnowledgeWorkflow.WebAnswer unavailable() { return empty("UNAVAILABLE"); }
 
+    /** 用状态解释为什么没有可展示结果，正文和引用同时清空，避免前端沿用旧内容。 */
     private static KnowledgeWorkflow.WebAnswer empty(String status) {
         return new KnowledgeWorkflow.WebAnswer(status, "", List.of());
     }

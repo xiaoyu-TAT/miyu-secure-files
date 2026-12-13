@@ -17,7 +17,7 @@ assertThat(adjusted.mediaType("合成.txt", content)).isEqualTo("text/plain");
 
 ## 在两个位置打断点
 
-第一处放在测试的 `rejected` 调用行，第二处放在 [UploadPolicy.mediaType](../../backend/src/main/java/com/miyu/backend/storage/UploadPolicy.java#L58) 中比较 `body.length > maxFileBytes` 的一行。调试器暂停时，当前高亮的语句通常还没执行。
+第一处放在测试的 `rejected` 调用行，第二处放在 [UploadPolicy.mediaType](../../backend/src/main/java/com/miyu/backend/storage/UploadPolicy.java#L67) 中比较 `body.length > maxFileBytes` 的一行。调试器暂停时，当前高亮的语句通常还没执行。
 
 先查看变量窗口里的 `content.length`，再选择继续运行，让程序直接到达第二处断点。查看调用栈，从当前的 `mediaType` 向上找 `rejected` 与测试方法，便能知道哪个用例触发了这次检查。遇到框架调用可以先略过。
 
@@ -27,7 +27,7 @@ assertThat(adjusted.mediaType("合成.txt", content)).isEqualTo("text/plain");
 
 ## 读断言，判断真正被证明的内容
 
-最后两条断言还核对表单上限为 65,540 字节、账号配额配置为九字节。前者等于四加 65,536。后者只验证配置值，真实业务中的并发用量由 [FileWorkflowTests](../../backend/src/test/java/com/miyu/backend/service/FileWorkflowTests.java#L93) 另测。
+最后两条断言还核对表单上限为 65,540 字节、账号配额配置为九字节。前者等于四加 65,536。后者只验证配置值，真实业务中的并发用量由 [FileWorkflowTests](../../backend/src/test/java/com/miyu/backend/service/FileWorkflowTests.java#L94) 另测。
 
 练习时先写下两次断点的预计结果，再实际比较。若断点没有命中，先核对运行的是哪个测试方法、打开的是哪个项目目录以及断点是否已启用。此练习无需查看、复制任何真实请求数据。
 

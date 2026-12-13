@@ -9,10 +9,12 @@ import java.util.UUID;
 public final class LocalClassificationDemo {
     private LocalClassificationDemo() {}
 
+    /** 上传页可选的四种合成场景和一个不可用场景，后者用于演示手动选级。 */
     public enum Sample {
         PUBLIC_NOTICE, INTERNAL_GUIDE, CONFIDENTIAL_RECORD, RESTRICTED_POLICY, UNAVAILABLE
     }
 
+    /** 由分级服务传入本次请求号和用户所选场景。每次返回相同的密级映射，演示失败时保留请求号供审计关联。 */
     public static ClassificationSuggestion advise(UUID requestId, Sample sample) {
         return switch (sample) {
             case PUBLIC_NOTICE -> available(requestId, "PUBLIC", "合成场景标记为面向公众的公告。");

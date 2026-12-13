@@ -16,7 +16,12 @@ public class LocalKnowledgeAnswer {
     private static final int MAX_ITEM_CHARACTERS = 32;
     private static final int MIN_MATCHES = 2;
 
-    record Passage(String topic, Set<String> terms, List<String> items) {
+    /** 解析一份合成 TXT 得到的候选条目，供检索、生成和本地摘取共用。 */
+    record Passage(
+            String topic, // 首行去掉标题标记后的主题文字
+            Set<String> terms, // 从主题生成的去重双字片段，供词法匹配
+            List<String> items // 符合长度和数量限制的原文短句，保留原顺序
+    ) {
         String embeddingText() { return topic + "：" + String.join("；", items); }
     }
 
@@ -35,11 +40,13 @@ public class LocalKnowledgeAnswer {
         return items.isEmpty() ? Optional.empty() : Optional.of(new Passage(topic, terms(topic), items));
     }
 
+    /** 只统计问题与主题共有的不同双字片段。命中数不足时返回零，避免单个常用词触发答复。 */
     int score(Set<String> query, Passage passage) {
         int matches = (int) query.stream().filter(passage.terms()::contains).count();
         return matches >= MIN_MATCHES ? matches : 0;
     }
 
+    /** 统一全半角与大小写，再把连续的两个字母或数字组成一个片段。重复片段只计一次。 */
     public Set<String> terms(String text) {
         int[] letters = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
                 .codePoints().filter(Character::isLetterOrDigit).toArray();

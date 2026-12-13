@@ -23,27 +23,32 @@ let timer
 function toast(msg){$('#toast').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',3000)}
 const key='miyu-learning-v1'
 const byId=id=>pages.find(p=>p.id===id)
+/** 恢复本地进度或导入备份前先按当前目录检查课程编号，去掉重复项和已经移除的章节。 */
 function cleanState(data){
   const list=a=>Array.isArray(a)?[...new Set(a.filter(id=>byId(id)))]:[]
   return {done:list(data?.done),saved:list(data?.saved),last:byId(data?.last)?.id||pages[0].id,light:data?.light===true}
 }
 let state=cleanState(),current='',activeLab='',writable=true
 try{state=cleanState(JSON.parse(localStorage.getItem(key)))}catch{writable=false}
+/** 把当前阅读记录写入本机浏览器，存储不可用时保留页面内状态并提示手动导出。 */
 function save(){
   try{localStorage.setItem(key,JSON.stringify(state));writable=true}
   catch{writable=false;toast('当前浏览器未允许保存，请在收藏面板导出进度。')}
 }
+/** 按课程编号切换完成或收藏状态，同时更新持久记录和当前页面的进度提示。 */
 function toggle(field,id){
   const a=state[field]
   if(a.includes(id))a.splice(a.indexOf(id),1)
   else a.push(id)
   save();progress()
 }
+/** 切换阅读主题后同步按钮提示，提示文字描述再次点击会选择的主题。 */
 function theme(){
   document.documentElement.classList.toggle('light',state.light)
   $('#theme').innerHTML=icon(state.light?'moon':'sun')
   $('#theme').title=state.light?'使用深色':'使用浅色'
 }
+/** 同步侧栏、文章按钮和学习计划。函数精读使用独立计数，不增加已完成的课程数。 */
 function progress(){
   const count=state.done.length
   $('#track').innerHTML='<div class="spread"><strong>学习进度</strong><span>'+count+' / '+pages.length+' 篇</span></div><div class="meter"><div style="width:'+count*100/pages.length+'%"></div></div>'
@@ -63,13 +68,16 @@ function progress(){
   if($('#finish'))$('#finish').innerHTML=state.done.includes(current)?icon('check')+'已学完 · 撤销':'标记为已学完'
   $$('[data-tick]').forEach(el=>el.checked=state.done.includes(el.dataset.tick))
 }
+/** 按专题排列当前版本的课程清单，导航项通过稳定的章节编号与阅读记录对应。 */
 function directory(){
   $('#tree').innerHTML=Object.keys(groups).sort().map(g=>'<details data-group="'+g+'"><summary><b>'+g+'</b>'+groups[g]+icon('next')+'</summary>'+pages.filter(p=>p.group===g).map(p=>'<a class="navrow" href="#'+p.id+'" data-page="'+p.id+'"><span>'+escapeText(p.id==='01-01'?'为什么能看却不能下载？':p.title)+'</span><i></i></a>').join('')+'</details>').join('')
 }
+/** 同步窄屏侧栏的开合状态和辅助阅读属性。 */
 function drawer(open){
   document.body.classList.toggle('drawer',open);$('#menu').setAttribute('aria-expanded',open);$('#shade').hidden=!open
 }
 let selectedField
+/** 根据目标课程或函数编号更新阅读位置，字段搜索可继续定位到对应的解释。 */
 function moveTo(id,field){
   selectedField=field
   if($('#panel').open)$('#panel').close()
@@ -77,6 +85,7 @@ function moveTo(id,field){
   if(location.hash==='#'+id){render();return}
   location.hash=id
 }
+/** 复用同一弹层展示检索、收藏和源码，宽版用于需要更多横向空间的内容。 */
 function openPanel(title,body,wide=false){
   const el=$('#panel')
   $('#dialogTitle').textContent=title;$('#pane').innerHTML=body;$('#pane').scrollTop=0
@@ -119,6 +128,7 @@ function search(mode='book',query=''){
   input.value=query;input.oninput=run;run();input.focus()
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)results.querySelector('a,button')?.click()}
 }
+/** 从当前阅读状态生成收藏页，导入进度前先规范化数据以免覆盖有效记录。 */
 function shelf(){
   openPanel('收藏与进度','<p>已完成 '+state.done.length+' / '+pages.length+' 篇</p><p class="muted">'+(writable?'进度保存在当前浏览器。移动目录、更换浏览器或清理数据前，请先导出。':'浏览器存储不可用，本次进度请手动导出。')+'</p><div class="switches"><button class="soft" id="export">导出进度</button><button class="soft" id="import">导入进度</button><input hidden type="file" accept=".json" id="transfer"></div><p id="warning" role="status"></p><h3>我的收藏</h3>'+(state.saved.length?state.saved.map(id=>'<a class="result" href="#'+id+'">'+id+'　'+escapeText(byId(id).title)+'</a>').join(''):'<p class="muted">还未收藏。点正文右上角的书签，即可在这里找回文章。</p>')+'<h3>继续阅读</h3><a class="result" href="#'+state.last+'">'+escapeText(byId(state.last).title)+'</a>')
   $('#export').onclick=()=>{
@@ -142,6 +152,7 @@ function color(line){
   const rx=/(\/\/.*|^\s*--.*|^\s*\/?\*.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:class|function|import|void|public|private|new|from|const|let|var|return|export|await|async|if|else|true|false|null|String|boolean|select|from|where|table|create|alter|as|record|static|final|throw)\b|\b\w+(?=\())/gi
   return line.split(rx).map((s,i)=>i%2?'<span class="'+(/^\s*(?:\/|\*|--)/.test(s)?'comment':/^["']/.test(s)?'str':'keyword')+'">'+escapeText(s)+'</span>':escapeText(s)).join('')
 }
+/** 按收录路径读取本地源码快照，定位目标行并显示关联的精读入口。 */
 function source(path,num=1){
   if(!Object.hasOwn(SOURCES,path))return
   const raw=SOURCES[path],lines=raw.split('\n')
@@ -151,6 +162,7 @@ function source(path,num=1){
   const line=$('#pane .selected')
   if(line)$('#pane pre').scrollTop=Math.max(0,line.offsetTop-$('#pane pre').offsetTop-96)
 }
+/** 根据当前文章标题生成页内目录，使长章节可以按小节定位。 */
 function outline(){
   const heads=$$('main h2')
   $('#outline').innerHTML='<strong>本页目录</strong>'+heads.map((h,i)=>'<button data-h="'+i+'">'+escapeText(h.textContent)+'</button>').join('')
@@ -162,6 +174,7 @@ function outline(){
   }
   window.onscroll()
 }
+/** 把课程正文挂入阅读区，再按页面类型绑定自测、进度或精读入口。 */
 function lesson(p){
   const idx=pages.indexOf(p)
   const meta=p===BOOK.walkIntro?'第一次读函数　 /　约 5 分钟':idx<0?'学习路线':p.group+'　'+groups[p.group]+'　 /　约 '+Math.max(1,Math.ceil(p.plain.length/340))+' 分钟'
@@ -197,6 +210,7 @@ function lesson(p){
     };label.append(b)
   })
 }
+/** 根据地址栏片段选择文章、函数精读或实验，切换后同步导航和阅读位置。 */
 function render(){
   const ref=location.hash.slice(1)||state.last
   const isLab=/^lab($|-)/.test(ref)

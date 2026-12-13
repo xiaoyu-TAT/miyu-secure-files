@@ -41,6 +41,7 @@ final class ApiEventFilter extends OncePerRequestFilter {
     private static final String PREFIX = "/api/v1/";
     private final Path directory;
 
+    /** 启动时检查归档目录，遇到符号链接或权限不符时抛出 IOException，避免写入非私有位置。 */
     ApiEventFilter(@Value("${miyu.https.events}") Path directory) throws IOException {
         this.directory = directory.toAbsolutePath().normalize();
         var mode = PosixFilePermissions.fromString("rwx------");
@@ -51,11 +52,13 @@ final class ApiEventFilter extends OncePerRequestFilter {
         }
     }
 
+    /** 只有业务 API 写入请求记录，静态页面和健康探针不计入。 */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !request.getRequestURI().startsWith(PREFIX);
     }
 
+    /** 先创建追踪号，再让后续过滤器和控制器处理请求。仅同步响应在此确定最终状态，异步执行尚未结束。 */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws IOException, ServletException {
@@ -77,6 +80,7 @@ final class ApiEventFilter extends OncePerRequestFilter {
         }
     }
 
+    /** 把原始路径归入有限的业务类别，写入归档时只保留分类，避免保存路径中的敏感信息。 */
     private static String group(String uri) {
         if (uri.startsWith(PREFIX + "auth/")) return "AUTH";
         if (uri.startsWith(PREFIX + "public/shares/")) return "SHARE";

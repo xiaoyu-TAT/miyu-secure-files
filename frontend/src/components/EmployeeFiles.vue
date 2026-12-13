@@ -1,15 +1,15 @@
 <script lang="ts">
 /** 只记导航位置。每次登录得到独立的资料对象，退出后的下次登录不会恢复旧会话。 */
 interface WorkspacePosition {
-  search: string
-  scope: 'ALL' | 'MINE' | 'SHARED'
-  level: string
-  order: string
-  status: string
-  filePage: number
-  requestPage: number
-  scrollY: number
-  focusId: string
+  search: string                    // 上次提交的文件检索词，不随输入草稿即时变化
+  scope: 'ALL' | 'MINE' | 'SHARED'  // 全部可见、本人上传或获授权的文件范围
+  level: string                     // 文件密级，空值表示不限
+  order: string                     // 文件列表排序代码
+  status: string                    // 本人申请的审批进度筛选项
+  filePage: number                  // 返回文件列表时恢复的页码
+  requestPage: number               // 本人申请列表的独立页码
+  scrollY: number                   // 打开详情前的纵向滚动距离，单位为像素
+  focusId: string                   // 返回列表时需要重新聚焦的元素编号
 }
 const positions = new WeakMap<Profile, WorkspacePosition>()
 </script>
@@ -27,7 +27,9 @@ import { useWorkspaceRead } from './workspaceRead'
 import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
 /** 文件、本人记录与上传各有独立请求。导航缓存不持有文件正文、申请理由或凭据。 */
-const props = defineProps<{ profile: Profile }>()
+const props = defineProps<{
+  profile: Profile  // 当前会话的账号和权限，同时用作本次导航状态的索引
+}>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const sessionExpired = () => emit('sessionExpired')
 const route = useRoute()
@@ -49,9 +51,12 @@ const level = ref(position.level)
 const status = ref(position.status)
 const order = ref(position.order)
 const requestStates = ['PENDING', 'APPROVED', 'REJECTED']
+
+/** 根据当前分页区域选择标题，筛选生效后让键盘用户能从新结果开头继续操作。 */
 function focusList() {
   document.getElementById(tab.value === 'requests' ? 'mine-title' : 'files-title')?.focus()
 }
+// 只在未筛选的第一页摘取近期记录。其他页中的前几行不能代表最近提交的申请。
 const recent = computed(() => requests.value?.page === 1 && !status.value ? requests.value.items.slice(0, 3) : [])
 const search = ref(position.search)
 const lookup = ref('')
@@ -84,6 +89,7 @@ async function loadPage<T>(path: string, page: number, signal: AbortSignal) {
   return result.page > last ? fetchPage(last) : result
 }
 
+/** 按已提交的关键词、范围、密级和排序读取文件。只有当前请求成功后才更新页码并回传上传核对状态。 */
 async function findFiles(page = position.filePage) {
   position.filePage = page
   const term = position.search
@@ -97,6 +103,7 @@ async function findFiles(page = position.filePage) {
   }
 }
 
+/** 只查询本人申请。合并已展开申请的最新详情，避免旧分页响应把刚读到的批复覆盖掉。 */
 async function findRequests(page = position.requestPage) {
   position.requestPage = page
   const filter = status.value ? '&status=' + status.value : ''
@@ -111,6 +118,7 @@ async function findRequests(page = position.requestPage) {
   }
 }
 
+/** 按路由指定的申请单编号读详情，核对申请人并同步同页列表。移除编号时清空旧详情。 */
 async function findRecord() {
   const id = requestId.value
   if (!id) return clearRecord()
@@ -130,6 +138,7 @@ async function findRecord() {
   if (active && tab.value === 'requests' && requests.value) await restorePosition()
 }
 
+/** 将输入区草稿写入本次登录的筛选状态，并从第一页重新检索。 */
 function searchFiles() {
   position.order = order.value
   position.level = level.value
@@ -137,12 +146,14 @@ function searchFiles() {
   void findFiles(1)
 }
 
+/** 恢复不限密级和空关键词，保留当前文件范围及排序。 */
 function clearSearch() {
   level.value = ''
   search.value = ''
   searchFiles()
 }
 
+/** 切换申请状态时关闭已展开的单笔批复，避免旧详情与新列表条件不一致。 */
 function filterRequests(value: string) {
   position.status = status.value = value
   if (requestId.value) void showTab('requests')
@@ -160,6 +171,7 @@ function selectGroup(key: string) {
   void nextTick(focusList)
 }
 
+/** 切换文件与本人申请视图，可选定位一张申请单。主动切换时不恢复旧滚动位置。 */
 function showTab(next: 'files' | 'requests', request?: string) {
   restoreOnReturn = false
   uploadOpen.value = false
@@ -193,18 +205,21 @@ watch([tab, scope], syncView)
 watch(lookup, () => { lookupError.value = '' })
 watch(requestId, () => { if (route.name === 'employee') void findRecord() }, { immediate: true })
 
+/** 按申请编号进入本人记录页，等待进度区渲染后再聚焦。 */
 async function openProgress(id: string) {
   await showTab('requests', id)
   await nextTick()
   document.getElementById('request-progress')?.focus()
 }
 
+/** 离开列表前记住触发元素及滚动位置，让回退时能继续查看同一行。 */
 function rememberLink(event: MouseEvent) {
   const target = event.currentTarget
   if (target instanceof HTMLElement) position.focusId = target.id
   position.scrollY = window.scrollY
 }
 
+/** 等列表和需要的回执渲染完毕后仅恢复一次位置，普通刷新不打断用户当前阅读。 */
 async function restorePosition() {
   if (!restoreOnReturn || (position.focusId.startsWith('record-file-') && recordBusy.value)) return
   restoreOnReturn = false
@@ -215,6 +230,7 @@ async function restorePosition() {
   position.focusId = ''
 }
 
+/** 具备上传权限才挂载表单，保存原位置并聚焦面板标题。 */
 function openUpload() {
   if (!canUpload.value) return
   restoreOnReturn = false
@@ -223,6 +239,7 @@ function openUpload() {
   void nextTick(() => uploadTitle.value?.focus())
 }
 
+/** 隐藏表单但保留同一会话内的草稿，关闭后回到原按钮和滚动位置。 */
 function closeUpload() {
   uploadOpen.value = false
   void nextTick(() => {
@@ -231,6 +248,7 @@ function closeUpload() {
   })
 }
 
+/** 接收上传组件发出的待核对文件名。先查本人文件，再由用户决定是否重试，避免重复上传。 */
 async function checkUpload(name: string) {
   // 核对丢失的回执时只在本人上传范围查找。复用同一个上传组件，保留待核对的文件和草稿。
   restoreOnReturn = false
@@ -246,6 +264,7 @@ async function checkUpload(name: string) {
   void nextTick(focusList)
 }
 
+/** 从输入中提取格式合法的文件编号，仅导航到本站详情页。文件能否查看交给详情接口判断。 */
 function openFile() {
   const id = lookup.value.trim().match(/(?:^|\/files\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i)?.[1]
   if (id) {
@@ -255,6 +274,7 @@ function openFile() {
   } else lookupError.value = '请填写文件编号或密屿文件入口。'
 }
 
+/** 将接口字节数按十进制换算成 B、KB 或 MB，无效数值显示占位符。 */
 function sizeText(bytes: number) {
   if (!Number.isFinite(bytes)) return '—'
   if (bytes < 1000) return bytes + ' B'
@@ -262,6 +282,7 @@ function sizeText(bytes: number) {
   return (bytes / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' MB'
 }
 
+/** 按扩展名选择列表图标。能否预览和上传仍由服务端检查格式及内容。 */
 function fileType(name: string) {
   const ext = name.split('.').at(-1)?.toLowerCase()
   if (ext === 'pdf') return 'pdf'

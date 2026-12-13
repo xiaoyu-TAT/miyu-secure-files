@@ -1,4 +1,5 @@
 spring:
+  # 先加载本文件，再按启动参数叠加 mysql 与 https 配置。默认模式用于查看服务健康状态。
   application:
     name: miyu-backend
 
@@ -7,6 +8,7 @@ server:
   address: 127.0.0.1
   port: 8080
 
+# 只把健康状态提供给本机启动器，不公开环境变量和端点目录。
 management:
   endpoints:
     access:

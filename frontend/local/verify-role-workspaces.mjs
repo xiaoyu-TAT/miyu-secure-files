@@ -24,6 +24,7 @@ const permissions = [
   ['MANAGE_KNOWLEDGE', '管理校园资料库'], ['MANAGE_ROLES', '管理角色配置'],
 ].map(([code, name]) => ({ code, name }))
 
+/** 用功能索引生成一组已授权菜单，同时保存这个岗位预期的默认落点，供后续导航断言比较。 */
 function makeRole(code, name, keys, landing) {
   const enabled = keys.map(key => permissions[key].code)
   return { code, name, landing, editable: code !== 'SUPER_ADMIN', version: 1, permissions: enabled,
@@ -55,11 +56,13 @@ const requests = Array.from({ length: 30 }, (_, i) => ({
 const days = [91,75,120,183,119,182,147].map((success, index) => ({
   date: '2026-12-' + String(index+6).padStart(2,'0'), success, denied: [7,6,10,12,9,18,7][index], failure: index % 4,
 }))
+/** 先按条件过滤，再为模拟接口截取指定页。总量仍涵盖当前条件下的所有记录。 */
 function paginate(values, query) {
   const page = Number(query.get('page')), size = Number(query.get('size'))
   return { items: values.slice((page-1)*size,page*size), page, size, total: values.length }
 }
 
+/** 一页对应一种合成身份。未传岗位时进入 HTTP 预览，其余页面走模拟登录后的 HTTPS 工作台。 */
 class RolePage {
   constructor(page, role) {
     this.page = page
@@ -69,6 +72,7 @@ class RolePage {
     this.menuCodes = role?.menus
     this.origin = (role ? 'https' : 'http') + '://roles.test'
   }
+  /** 安装资源及接口拦截后打开入口。记录页面异常和未定义路径，场景结束时统一断言。 */
   async start() {
     const { role, page } = this
     page.setDefaultTimeout(6500)
@@ -114,6 +118,7 @@ class RolePage {
     })
     await page.goto(this.origin + (role ? '/' : '/employee'))
   }
+  /** 调整视窗并等待有限次过渡结束，核对页面宽度。只有显式指定输出目录才保存选定尺寸的截图。 */
   async view(label, width) {
     const { page } = this
     await page.setViewportSize({width, height: width < 500 ? 844 : 900})
@@ -125,6 +130,7 @@ class RolePage {
       await page.screenshot({ path:resolve(output, label + '-' + width + '.png') })
     }
   }
+  /** 从当前角色的默认落点检查侧栏高亮、窄屏菜单和岗位特有的快捷操作。 */
   async check() {
     const { role, page, nav } = this
     await page.getByRole('heading', { level: 1, name: role.landing, exact: true }).waitFor()
@@ -187,6 +193,7 @@ class RolePage {
     } else assert.equal(count, 7)
     console.log(role.name, role.landing, count + ' 个可见入口，布局和导航通过')
   }
+  /** 在未登录预览页依次选择五个岗位，逐组切换样例并确认明细与选中状态同步。 */
   async preview() {
     const nav = this.page.getByRole('navigation', {name:'工作台预览'})
     for (const role of roles) {

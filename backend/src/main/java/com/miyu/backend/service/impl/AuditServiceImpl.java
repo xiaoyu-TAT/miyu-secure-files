@@ -47,6 +47,7 @@ public class AuditServiceImpl implements AuditService {
         return audits.auditTrail(fileId);
     }
 
+    /** 先核对 VIEW_AUDIT，再规范化关键词和操作人，连同事件类别、结果、风险和时间范围交给仓库分页查询。 */
     @Override
     public Page<AuditView> audit(RequestContext call, String query, String category, String action, String outcome,
                                  String risk, String actor, Instant start, Instant end, int page, int size) {
@@ -55,6 +56,7 @@ public class AuditServiceImpl implements AuditService {
                 actor == null ? null : SearchTerm.normalize(actor), start, end, page, size);
     }
 
+    /** 以审计工作台采用的上海日期为统计终点，取得当天指标及包含今天在内的七天趋势。 */
     @Override
     public AuditSummary auditSummary(RequestContext call) {
         access.requirePermission(call, "VIEW_AUDIT");

@@ -42,6 +42,7 @@ public class LocalWebConfiguration implements WebMvcConfigurer {
         this.frontend = frontend.toAbsolutePath().normalize();
     }
 
+    /** 将上传策略转换成容器的文件与表单上限。私有暂存目录创建失败时阻止启动。 */
     @Bean
     MultipartConfigElement multipartConfig(UploadPolicy policy, @Value("${miyu.https.parts}") Path parts) throws IOException {
         // Servlet 先限制单文件和整个表单。正文暂存进入单独私有目录，Spring 在请求结束时清理。
@@ -50,15 +51,18 @@ public class LocalWebConfiguration implements WebMvcConfigurer {
         return new MultipartConfigElement(directory.toString(), policy.maxFileBytes(), policy.maxRequestBytes(), 0);
     }
 
+    /** 将工作台构建目录下的 assets 映射到同源静态路径，文件原件另走受控接口。 */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         registry.addResourceHandler("/assets/**").addResourceLocations(frontend.resolve("assets").toUri().toString() + "/");
     }
 
+    /** 在控制器之前设置响应策略，再按接口区分同源检查和会话认证。拒绝通过统一错误处理返回。 */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new HandlerInterceptor() {
             @Override
+            /** 普通静态资源只应用通用响应头。业务接口还需本机 HTTPS，认证成功后才把身份放入当前请求。 */
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
                 response.setHeader("X-Content-Type-Options", "nosniff");
                 response.setHeader("Referrer-Policy", "no-referrer");
@@ -91,12 +95,14 @@ public class LocalWebConfiguration implements WebMvcConfigurer {
         });
     }
 
+    /** required 为真时缺少来源也拒绝。只要携带来源，就必须与当前 HTTPS 主机和端口一致。 */
     private static void requireSameOrigin(HttpServletRequest request, boolean required) {
         String origin = request.getHeader(HttpHeaders.ORIGIN);
         String expected = "https://" + request.getServerName() + ":" + request.getServerPort();
         if ((required || origin != null) && !expected.equals(origin)) throw new FileWorkflowException(403, "FORBIDDEN");
     }
 
+    /** 为一次请求生成或复用追踪号，让过滤器、响应头和审计事件能按同一编号核对。 */
     public static UUID trace(HttpServletRequest request) {
         if (request.getAttribute(TRACE) instanceof UUID trace) return trace;
         UUID trace = UUID.randomUUID();
@@ -104,10 +110,12 @@ public class LocalWebConfiguration implements WebMvcConfigurer {
         return trace;
     }
 
+    /** 读取拦截器已验证的会话身份，仅供完成认证的接口使用。 */
     public static LocalSessions.Identity identity(HttpServletRequest request) {
         return (LocalSessions.Identity) request.getAttribute(IDENTITY);
     }
 
+    /** 组合账号、追踪号和请求来源供业务层使用，防止请求正文中的同名字段替换实际操作人。 */
     public static RequestContext call(HttpServletRequest request) {
         return new RequestContext(identity(request).account(), trace(request), request.getRemoteAddr());
     }
