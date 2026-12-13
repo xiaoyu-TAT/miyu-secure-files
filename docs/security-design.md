@@ -25,8 +25,8 @@ flowchart TD
     F --> E
 ```
 
-- 会话使用短期 JWT 和服务端状态校验。角色变更后，后续请求读取新的业务权限。审核者不得审批本人的申请。[会话](../backend/src/main/java/com/miyu/backend/web/LocalSessions.java) · [直接授权](../backend/src/main/java/com/miyu/backend/files/FileWorkflow.java)
-- 受邀分享的次数限制针对领取。分享读取另行验证已签发票据、登录会话、受邀账号和权限。高度机密文件不能分享。撤销和到期影响下一次读取，无法远程删除已经交付的副本。[受邀分享](../backend/src/main/java/com/miyu/backend/files/ShareWorkflow.java)
+- 会话使用短期 JWT 和服务端状态校验。角色变更后，后续请求读取新的业务权限。审核者不得审批本人的申请。[会话](../backend/src/main/java/com/miyu/backend/security/LocalSessions.java) · [直接授权](../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java) · [审批与撤权](../backend/src/main/java/com/miyu/backend/service/impl/ApprovalServiceImpl.java)
+- 受邀分享的次数限制针对领取。分享读取另行验证已签发票据、登录会话、受邀账号和权限。高度机密文件不能分享。撤销和到期影响下一次读取，无法远程删除已经交付的副本。[受邀分享](../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java)
 - 审计记录标明动作、结果、原因、主体、对象、时间和请求编号。进入业务判断的直接和分享读取分别关联授权或分享编号。匿名拦截在审计分母外。应用账号可查询和追加审计，具备更高数据库权限的运维主体仍需单独约束。[数据库授权](../backend/src/main/resources/db/migration/afterMigrate.sql)
 
 ## 2. 服务和数据的边界
@@ -59,7 +59,7 @@ Vite HTTP 页面仅供合成预览和健康检查。业务请求由 HTTPS 工作
 | 校园公开问答 | 输入前提示联网。去除可识别凭据、邮箱、内部标识等，再向 DeepSeek 提交搜索词，摘要可含公开网页片段。未附带知识库正文或账号档案 | 公开搜索成功结果最多 64 组，有效 2 分钟，按访问清理。外部服务留存需另行确认。仍可能有不可识别的个人信息 |
 | 演练备份 | 一次性合成数据，停写后加密 SQL，另存文件密文，二者使用不同密钥 | 演练结束回收快照、密钥和临时实例。无长期有效的生产备份 |
 
-[数据表](../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql) · [文件存储](../backend/src/main/java/com/miyu/backend/files/PrivateFileStorage.java) · [联网词清洗](../backend/src/main/java/com/miyu/backend/files/CampusSearchTerms.java) · [公开搜索缓存](../backend/src/main/java/com/miyu/backend/files/CampusDeepSeekSearch.java) · [恢复演练](recovery-drill.md)
+[数据表](../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql) · [文件存储](../backend/src/main/java/com/miyu/backend/storage/PrivateFileStorage.java) · [联网词清洗](../backend/src/main/java/com/miyu/backend/ai/campus/CampusSearchTerms.java) · [公开搜索缓存](../backend/src/main/java/com/miyu/backend/ai/campus/CampusDeepSeekSearch.java) · [恢复演练](recovery-drill.md)
 
 ### 请求事件与业务审计
 

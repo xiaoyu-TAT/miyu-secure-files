@@ -29,6 +29,21 @@
 
 [后端入口](backend/src/main/java/com/miyu/backend/MiyuApplication.java) · [前端入口](frontend/src/main.ts) · [数据库迁移](backend/src/main/resources/db/migration/) · [接口契约](docs/api-contract.md) · [OpenAPI](docs/openapi.yaml)
 
+### 在 IDEA 中阅读后端
+
+展开 [`backend/src/main/java/com/miyu/backend`](backend/src/main/java/com/miyu/backend/)。以员工提交文件访问申请为例，沿下面四个位置阅读。在服务接口的方法上使用 IDEA 的「转到实现」，即可进入实际执行规则的类。
+
+| 阅读顺序 | 代码入口 | 要找的内容 |
+| --- | --- | --- |
+| 1. 控制器 | [AccessRequestController.submit](backend/src/main/java/com/miyu/backend/controller/AccessRequestController.java) | 前端传来哪些动作和用途，服务端从哪里取得身份 |
+| 2. 业务接口 | [AccessRequestService.request](backend/src/main/java/com/miyu/backend/service/AccessRequestService.java) | 提交需要什么参数，成功返回什么编号 |
+| 3. 业务实现 | [AccessRequestServiceImpl.request](backend/src/main/java/com/miyu/backend/service/impl/AccessRequestServiceImpl.java) | 谁能申请，怎样判断已有权限、重复申请和拒绝原因 |
+| 4. 数据访问 | [AccessRequestRepository](backend/src/main/java/com/miyu/backend/repository/AccessRequestRepository.java) | `pending` 查待审记录，`insert` 写入新申请，`request` 按可见范围回读 |
+
+提交后申请仍处于待审状态。继续读 [ApprovalServiceImpl.decide](backend/src/main/java/com/miyu/backend/service/impl/ApprovalServiceImpl.java) 可以看到授权何时生效。实际下载时，[FileAccessPolicy.checkRead](backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java) 会重新核验权限。
+
+请求参数、数据库记录和返回对象分别放在 `pojo/dto`、`pojo/entity` 和 `pojo/vo`。文件存储与预览在 `storage`，分级、团队知识库及校园知识库分别在 `ai/classification`、`ai/knowledge` 和 `ai/campus`。完整索引见[后端类与方法速查](learning/05-后端基础与源码精读/类与方法速查.md)。
+
 ## 本机 HTTPS 工作台
 
 **在 Mac 上双击项目根目录的 [启动密屿.command](./启动密屿.command)。** 脚本会在需要时打开 Docker Desktop，启动数据库与应用，等工作台就绪后打开登录页。工作台已经运行时，双击会直接打开页面。冷启动时请保留显示启动日志的终端窗口，按 `Control+C` 可停止本次启动的应用。

@@ -1,0 +1,23 @@
+package com.miyu.backend.service;
+
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.vo.AclView;
+import com.miyu.backend.pojo.vo.Decision;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+/** 在同一事务中批复申请、维护直接授权和记录审计。 */
+public interface ApprovalService {
+    /** 省略截止日期时，批准与工作台展示都使用此有效天数。 */
+    int APPROVAL_DEFAULT_DAYS = 7;
+
+    /** 复核审批资格和最新状态，批准时返回授权编号，拒绝时保留理由。 */
+    Decision decide(RequestContext call, UUID requestId, boolean approve, Instant expiresAt, String reason);
+
+    /** 撤销一个直接授权，重复操作不产生第二条撤销审计。 */
+    void revoke(RequestContext call, UUID fileId, UUID grantId);
+
+    /** 核验管理权后查询当前文件的直接授权。 */
+    List<AclView> acl(RequestContext call, UUID fileId);
+}

@@ -6,6 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /**
  * 密屿后端的启动入口。Spring Boot 从本包向下扫描应用组件，读取 application.yml，
  * 并通过自动配置启动内嵌 Tomcat 和 Actuator 健康端点。
+ * 阅读权限申请时，从 controller.AccessRequestController 的 submit 进入 service.AccessRequestService，
+ * 再看 service.impl.AccessRequestServiceImpl 的权限判断和 repository.AccessRequestRepository 的写入。
  */
 @SpringBootApplication
 public class MiyuApplication {

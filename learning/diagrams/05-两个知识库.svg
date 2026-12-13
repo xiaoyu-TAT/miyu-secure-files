@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1240" viewBox="0 0 1400 1240" role="img" aria-labelledby="title desc" lang="zh-CN"><title id="title">团队文件与校园公开资料</title><desc id="desc">团队来源绑定原文件版本。校园资料独立保存快照。两类知识库各自维护成员。</desc>
+<rect x="0" y="0" width="1400" height="1240" rx="0" fill="#f4f8fa" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1400" height="147" rx="0" fill="#172e44" stroke="none" stroke-width="1"/>
+<rect x="50" y="29" width="7" height="20" rx="3" fill="#63d7be" stroke="none" stroke-width="1"/>
+<text x="72" y="46" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="19" text-anchor="start" fill="#b9f0e3">密屿   /   系统图册     ·     实体关系</text>
+<text x="50" y="93" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="35" text-anchor="start" fill="#fff">团队文件与校园公开资料</text>
+<text x="52" y="127" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="18" text-anchor="start" fill="#d4e4ef">团队来源绑定原文件版本。校园资料独立保存快照。两类知识库各自维护成员。</text>
+<text x="1346" y="60" font-family="Menlo, Consolas, monospace" font-weight="500" font-size="23" text-anchor="end" fill="#b9f0e3">05 / 10</text>
+<text x="54" y="195" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="19" text-anchor="start" fill="#445f75">引用端  /  主键 PK</text>
+<text x="460" y="195" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="19" text-anchor="start" fill="#445f75">关联字段</text>
+<path d="M620 188 L662 188" fill="none" stroke="#096c67" stroke-width="2.6" />
+<path d="M671 188 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="684" y="195" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">数据库外键</text>
+<path d="M819 188 L861 188" fill="none" stroke="#9b4b16" stroke-width="2.6" stroke-dasharray="8 7"/>
+<path d="M870 188 l-14 6 l0 -12 Z" fill="#9b4b16"/>
+<text x="881" y="195" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#9b4b16">业务关联</text>
+<text x="1010" y="195" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="19" text-anchor="start" fill="#445f75">目标端  /  对应列</text>
+<rect x="50" y="226" width="350" height="218" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="240" width="5" height="190" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="314" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">范围成员</text>
+<text x="75" y="341" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">knowledge_demo_members</text>
+<text x="75" y="368" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  scope_id, account_id</text>
+<rect x="1000" y="226" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="257" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">账号</text>
+<text x="1020" y="284" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">accounts</text>
+<text x="1020" y="310" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">id</text>
+<rect x="422" y="245" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="265" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 26</text>
+<text x="513" y="265" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">account_id</text>
+<path d="M400 281 L989 281" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 281 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="310" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">可进入该范围的账号</text>
+<rect x="1000" y="340" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="371" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">知识库范围</text>
+<text x="1020" y="398" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">knowledge_demo_scopes</text>
+<text x="1020" y="424" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">id</text>
+<rect x="422" y="359" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="379" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 27</text>
+<text x="513" y="379" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">scope_id</text>
+<path d="M400 395 L989 395" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 395 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="424" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">这一份成员关系所属的范围</text>
+<rect x="50" y="454" width="350" height="218" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="468" width="5" height="190" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="542" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">获准来源</text>
+<text x="75" y="569" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">knowledge_demo_sources</text>
+<text x="75" y="596" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  scope_id, source_code</text>
+<rect x="1000" y="454" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="485" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">文件版本</text>
+<text x="1020" y="512" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">file_versions</text>
+<text x="1020" y="538" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">file_id, id</text>
+<rect x="422" y="473" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="493" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 28</text>
+<text x="513" y="493" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">file_id, version_id</text>
+<path d="M400 509 L989 509" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 509 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="538" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">必须同时匹配原文件及被登记的版本</text>
+<rect x="1000" y="568" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="599" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">知识库范围</text>
+<text x="1020" y="626" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">knowledge_demo_scopes</text>
+<text x="1020" y="652" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">id</text>
+<rect x="422" y="587" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="607" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 29</text>
+<text x="513" y="607" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">scope_id</text>
+<path d="M400 623 L989 623" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 623 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="652" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">这一条来源所属的范围</text>
+<rect x="50" y="682" width="350" height="104" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="696" width="5" height="76" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="713" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">校园库阅读成员</text>
+<text x="75" y="740" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">hutb_kb_members</text>
+<text x="75" y="767" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  account_id</text>
+<rect x="1000" y="682" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="713" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">账号</text>
+<text x="1020" y="740" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">accounts</text>
+<text x="1020" y="766" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">id</text>
+<rect x="422" y="701" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="721" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 30</text>
+<text x="513" y="721" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">account_id</text>
+<path d="M400 737 L989 737" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 737 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="766" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">允许读取校园公开资料的账号</text>
+<rect x="50" y="796" width="350" height="104" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="810" width="5" height="76" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="827" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">不可变的校园版本</text>
+<text x="75" y="854" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">hutb_kb_versions</text>
+<text x="75" y="881" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  id</text>
+<rect x="1000" y="796" width="350" height="104" rx="12" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="1020" y="827" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#096c67">校园资料</text>
+<text x="1020" y="854" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">hutb_kb_documents</text>
+<text x="1020" y="880" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">id</text>
+<rect x="422" y="815" width="76" height="27" rx="6" fill="#e5f5f0" stroke="none" stroke-width="1"/>
+<text x="460" y="835" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="15.5" text-anchor="middle" fill="#096c67">FK 31</text>
+<text x="513" y="835" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">document_id</text>
+<path d="M400 851 L989 851" fill="none" stroke="#096c67" stroke-width="2.3" />
+<path d="M998 851 l-14 6 l0 -12 Z" fill="#096c67"/>
+<text x="513" y="880" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">该版本所属的校园资料</text>
+<rect x="50" y="910" width="350" height="104" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="924" width="5" height="76" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="941" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">校园资料</text>
+<text x="75" y="968" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">hutb_kb_documents</text>
+<text x="75" y="995" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  id</text>
+<rect x="1000" y="910" width="350" height="104" rx="12" fill="#fff1e4" stroke="none" stroke-width="1"/>
+<text x="1020" y="941" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#9b4b16">不可变的校园版本</text>
+<text x="1020" y="968" font-family="Menlo, Consolas, monospace" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">hutb_kb_versions</text>
+<text x="1020" y="994" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">document_id, revision</text>
+<rect x="422" y="929" width="76" height="27" rx="6" fill="#fff1e4" stroke="none" stroke-width="1"/>
+<text x="460" y="949" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="15.5" text-anchor="middle" fill="#9b4b16">业务</text>
+<text x="513" y="949" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">id, current_revision</text>
+<path d="M400 965 L989 965" fill="none" stroke="#9b4b16" stroke-width="2.3" stroke-dasharray="8 7"/>
+<path d="M998 965 l-14 6 l0 -12 Z" fill="#9b4b16"/>
+<text x="513" y="994" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">查询当前资料时由服务按版本序号连接</text>
+<rect x="50" y="1024" width="350" height="104" rx="12" fill="white" stroke="#c5d7df" stroke-width="1.4"/>
+<rect x="50" y="1038" width="5" height="76" rx="2.5" fill="#2456a4" stroke="none" stroke-width="1"/>
+<text x="75" y="1055" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="20" text-anchor="start" fill="#2456a4">校园库更新锁</text>
+<text x="75" y="1082" font-family="Menlo, Consolas, monospace" font-weight="600" font-size="18" text-anchor="start" fill="#172e44">hutb_kb_control</text>
+<text x="75" y="1109" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="15.5" text-anchor="start" fill="#445f75">PK  id</text>
+<rect x="1000" y="1024" width="350" height="104" rx="12" fill="#fff1e4" stroke="none" stroke-width="1"/>
+<text x="1020" y="1055" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="17" text-anchor="start" fill="#9b4b16">应用协调</text>
+<text x="1020" y="1082" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="17.5" text-anchor="start" fill="#172e44">锁定固定行</text>
+<text x="1020" y="1108" font-family="Menlo, Consolas, monospace" font-weight="400" font-size="16" text-anchor="start" fill="#445f75">FOR UPDATE</text>
+<rect x="422" y="1043" width="76" height="27" rx="6" fill="#fff1e4" stroke="none" stroke-width="1"/>
+<text x="460" y="1063" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="650" font-size="15.5" text-anchor="middle" fill="#9b4b16">锁行</text>
+<text x="513" y="1063" font-family="Menlo, Consolas, monospace" font-weight="550" font-size="18" text-anchor="start" fill="#172e44">id = 1</text>
+<path d="M400 1079 L990 1079" fill="none" stroke="#9b4b16" stroke-width="1.8" stroke-dasharray="8 7"/>
+<text x="513" y="1108" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="400" font-size="17" text-anchor="start" fill="#445f75">导入与管理前先锁定这一行，独立于文档主键</text>
+<rect x="50" y="1156" width="1300" height="59" rx="12" fill="#deedf3" stroke="none" stroke-width="1"/>
+<text x="73" y="1193" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="700" font-size="18" text-anchor="start" fill="#0c4460">读图提示</text>
+<path d="M166 1171 L166 1200" fill="none" stroke="#adc8d8" stroke-width="1.5" />
+<text x="188" y="1193" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-weight="450" font-size="18" text-anchor="start" fill="#172e44">V11 在团队来源中增加主题和示例问题。阅读成员资格不能替代团队文件本身的有效查看授权。</text>
+</svg>

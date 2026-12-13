@@ -472,3 +472,16 @@ python3 backend/local/https/verify-local-classification.py expiry
 - 默认 Maven 测试在图像测试阶段发生 JVM 异常退出。以 `-DargLine=-Djava.awt.headless=true` 重跑后，图像相关测试通过；总计 25 项，17 项通过、6 项数据库相关测试跳过、2 项启动测试出错。
 - 两项启动测试的根因均为运行环境拒绝创建本地监听套接字，最底层异常为 `java.net.SocketException: Operation not permitted`。本轮不能据此声称后端完整回归通过。
 - 本轮未重新执行 MySQL、HTTPS 或浏览器端到端验收，相关历史证据仍按各节注明的范围解读。原始测试报告保留在忽略的本机目录。
+
+## 后端分层回归（2026-12-13）
+
+本轮只调整后端组织方式。文件、访问申请、审批、分享、角色、分级与审计使用独立业务接口和实现，SQL 进入 `repository`。直接授权由 `FileAccessPolicy` 判断，受邀正文读取只在 `ShareServiceImpl` 内部通过收件人、访问凭证和动作检查后调用。[阅读入口](../README.md#在-idea-中阅读后端) · [源码与方法索引](../learning/05-后端基础与源码精读/类与方法速查.md)
+
+| 检查范围 | 本机结果 |
+| --- | --- |
+| 源码与构建 | 比对重构前副本，46 处控制器方法映射及类级路径一致，114 段 SQL 字面量按空白归一化后相同，22 份资源文件逐字节一致。使用 Java 21 在空的构建目录中执行 Maven 离线打包成功。检查 JAR，109 个主源码对应的类型均存在，旧 `web` 和 `files` 包没有残留 |
+| 完整回归 | `python3 backend/local/security_check.py --json` 在一次性 MySQL 8.4.13 中执行 222 项后端测试与 4 项真实 HTTPS 测试，零失败、错误和跳过。[脱敏计数与源码摘要](security-evidence/backend-layers-2026-12-13.json) |
+| 新增跨控制器测试 | [ContentSecurityTests](../backend/src/test/java/com/miyu/backend/security/ContentSecurityTests.java) 的 `followsOneApplicationFromUploadThroughRevocationAndAudit` 使用 MockMvc 与真实 MySQL，按响应传递文件、申请和授权编号。验证申请人不能查看审批队列，显式空截止时间被拒，省略后获批，下载成功，撤权后收到 403，按请求号查到关联申请与授权的拒绝审计。该场景计入 222 项，TLS 单独验证 |
+| 备份恢复 | `python3 backend/local/recovery/drill.py` 使用两套临时实例。损坏快照认证失败，完整快照恢复后，所有者可下载、申请人可查看但下载得到 403，历史审计 10 条，复核后共 13 条 |
+
+普通打包未指定数据库测试环境，20 项按条件跳过。完整回归另行启用隔离数据库并全部通过。此次没有修改日常工作台数据、数据库迁移、前端接口或既有测评结论。

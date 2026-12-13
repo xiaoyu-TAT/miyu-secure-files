@@ -11,15 +11,15 @@
 | 数据与目的 | 项目现状 | 建议的复核起点与处置 | 责任方和证据 |
 | --- | --- | --- | --- |
 | 账号与岗位，用于登录与分配权限 | [账号及会话表](../backend/src/main/resources/db/migration/V1__create_file_access_foundation.sql)保存显示名、邮箱、部门及凭证校验信息 | 离职或资格变化即复核，先禁止失效身份访问，再核对文件交接和保留依据。按字段删除不再必要的信息，保有合法依据的记录另行隔离 | 人事与账号管理员记录交接范围、会话失效及复核结果 |
-| 会话、分享与授权，用于身份和对象核验 | [会话校验](../backend/src/main/java/com/miyu/backend/web/LocalSessions.java)检查撤销、账号状态和过期时间。[分享表](../backend/src/main/resources/db/migration/V3__create_invited_share_foundation.sql)单独管理受邀人及票据 | 撤销或到期即复核。失效只决定能否继续使用。另核对数据库关联及法定保存要求，安排失效记录清理 | 应用管理员核对直接授权、受邀资格和问答引用，记录拒绝结果 |
+| 会话、分享与授权，用于身份和对象核验 | [会话校验](../backend/src/main/java/com/miyu/backend/security/LocalSessions.java)检查撤销、账号状态和过期时间。[分享表](../backend/src/main/resources/db/migration/V3__create_invited_share_foundation.sql)单独管理受邀人及票据 | 撤销或到期即复核。失效只决定能否继续使用。另核对数据库关联及法定保存要求，安排失效记录清理 | 应用管理员核对直接授权、受邀资格和问答引用，记录拒绝结果 |
 | 文件、版本、申请及理由，用于协作和审批 | 正文加密，元数据与申请理由单独存库。审批理由可能含个人信息 | 目的完成、发生删除事由或收到请求即复核。按版本核对原件、回收区、检索副本与缓存。回收站 30 天仍是建议值 | 业务负责人确认必要范围，运维按获批清单处置 |
 | 业务审计，用于追溯允许、拒绝及故障 | 记录内部编号、来源 IP、时间与原因码。[应用账号](../backend/src/main/resources/db/migration/afterMigrate.sql)仅可查询和追加审计 | 从事件发生日起按用途与法定要求核定期限。到期由独立角色执行受控归档或清理。七日统计窗口仅影响展示 | 审计员看授权范围内的证据，独立运维人记录处置和复核结果 |
 | 相关网络日志，用于运行与安全事件追溯 | 本机 API 请求记录仅覆盖应用侧。网关、主机、数据库、集中归档和持续运行另验 | 适用《网络安全法》第 23 条时至少留存六个月。按 UTC 日分档复核，满足更长适用期限且无有效冻结后再审批处置 | 网络运维记录收集范围、缺口告警、存储完整性和抽样回读结果 |
-| 校园公开问答，用于查询与摘要 | [搜索词清洗](../backend/src/main/java/com/miyu/backend/files/CampusSearchTerms.java)会去除部分标识，仍可能残留个人信息。[结果缓存](../backend/src/main/java/com/miyu/backend/files/CampusDeepSeekSearch.java)有效两分钟，按访问清理 | 确认外部接收方、处理关系、地点、期限和退出方式。未完成适用性评估时只用合成或可公开问题，不输入私有资料 | 业务与隐私负责人留存评估、协议、监督和删除回执 |
+| 校园公开问答，用于查询与摘要 | [搜索词清洗](../backend/src/main/java/com/miyu/backend/ai/campus/CampusSearchTerms.java)会去除部分标识，仍可能残留个人信息。[结果缓存](../backend/src/main/java/com/miyu/backend/ai/campus/CampusDeepSeekSearch.java)有效两分钟，按访问清理 | 确认外部接收方、处理关系、地点、期限和退出方式。未完成适用性评估时只用合成或可公开问题，不输入私有资料 | 业务与隐私负责人留存评估、协议、监督和删除回执 |
 | 影响评估及外部处理记录，用于监督与问责 | 当前仅有工程自查。未核实真实运营方的评估或合同 | 适用的个人信息保护影响评估报告及处理情况记录至少保存三年。适用的对外提供、委托处理情况记录也至少保存三年。逐项核定起算点 | 隐私负责人保存必要的评估与处理记录，避免复制查询原文和个人档案 |
 | 备份及恢复，用于故障处理 | [独立库演练](recovery-drill.md)使用临时加密快照。没有常驻生产备份 | 制定备份轮换与到期销毁规则。发生删除、冻结或撤权时，同步登记受影响的备份版本，恢复前重新核对 | 备份操作员与复核人分别记录版本范围、恢复检查和销毁确认 |
 
-[HTTPS 启动器](../backend/local/run-jar.sh)通过 `MIYU_HTTPS_EVENTS` 指定私有目录。[请求事件过滤器](../backend/src/main/java/com/miyu/backend/web/ApiEventFilter.java)在 MySQL 与 HTTPS 配置同时启用时记录 `/api/v1/` 下的同步请求。每行仅含服务器时间、请求编号、分组、方法及响应状态码。请求编号可关联业务事件，仍须限制读取。按 UTC 日期追加到每日 TSV 文件，未自动删除。写入失败时记录固定告警 `API_EVENT_WRITE_FAILED`，保留原有业务结果。[过滤器测试](../backend/src/test/java/com/miyu/backend/web/ApiEventFilterTests.java)覆盖午夜换档、字段范围、文件权限和补记失败等行为。
+[HTTPS 启动器](../backend/local/run-jar.sh)通过 `MIYU_HTTPS_EVENTS` 指定私有目录。[请求事件过滤器](../backend/src/main/java/com/miyu/backend/filter/ApiEventFilter.java)在 MySQL 与 HTTPS 配置同时启用时记录 `/api/v1/` 下的同步请求。每行仅含服务器时间、请求编号、分组、方法及响应状态码。请求编号可关联业务事件，仍须限制读取。按 UTC 日期追加到每日 TSV 文件，未自动删除。写入失败时记录固定告警 `API_EVENT_WRITE_FAILED`，保留原有业务结果。[过滤器测试](../backend/src/test/java/com/miyu/backend/filter/ApiEventFilterTests.java)覆盖午夜换档、字段范围、文件权限和补记失败等行为。
 
 保存期限先满足适用法律要求，其余按必要的最短期限确定。日志归档容量应按实测峰值、压缩率、增长与冗余核算。建议每日核对连续性和采集失败，每月回读最早应留存日与随机抽样日，记录缺档、原因、补救和复验。空档须与独立的运行及请求计数核对。本机短时测试无法证明持续留存六个月。
 

@@ -12,7 +12,7 @@
 
 ## 1. 四个正文入口
 
-[业务验收口径](business-analysis.md#61-安全需求与验收口径2026-12-12)约定预览与下载分别统计。检查已实现的当前版本交付接口，排除规划的历史版本下载、普通文件详情、知识库问答和静态资源。下表来自 [ContentSecurityTests](../backend/src/test/java/com/miyu/backend/web/ContentSecurityTests.java)。测试使用真实拦截器、会话、业务服务与数据库，用受控时钟推进授权时间。该组的 HTTPS 标志由 MockMvc 设置。
+[业务验收口径](business-analysis.md#61-安全需求与验收口径2026-12-12)约定预览与下载分别统计。检查已实现的当前版本交付接口，排除规划的历史版本下载、普通文件详情、知识库问答和静态资源。下表来自 [ContentSecurityTests](../backend/src/test/java/com/miyu/backend/security/ContentSecurityTests.java)。测试使用真实拦截器、会话、业务服务与数据库，用受控时钟推进授权时间。该组的 HTTPS 标志由 MockMvc 设置。
 
 | 入口 | 允许 | 已登录拒绝 | 匿名拒绝 | 读取合计 | 业务审计匹配 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -39,7 +39,7 @@
 | SEC-09 | 中危修复率 ≥95% | **整站未测**。依赖版本未匹配到中危公告，依赖范围修复率不适用 |
 | SEC-10 | 新库保留正文、授权和历史审计 | 1/1 个恢复场景通过。损坏快照认证失败、未输出 SQL，目标库 0 张表。完整快照恢复后保留 10 条审计，再追加 3 条。[演练步骤和边界](recovery-drill.md) |
 
-[真实传输测试](../backend/src/test/java/com/miyu/backend/web/SecurityTransportDrill.java)通过真实会话服务建立合成身份。四入口传输场景使用所有者和受邀人，补测另加审批人。验证码和登录控制分别由 MVC 测试覆盖。本轮没有操作日常账号，也没有把明文占位请求当作已登录传输测试。
+[真实传输测试](../backend/src/test/java/com/miyu/backend/security/SecurityTransportDrill.java)通过真实会话服务建立合成身份。四入口传输场景使用所有者和受邀人，补测另加审批人。验证码和登录控制分别由 MVC 测试覆盖。本轮没有操作日常账号，也没有把明文占位请求当作已登录传输测试。
 
 ### 1.1 从授权到撤销的真实 HTTPS 补测
 
@@ -52,13 +52,13 @@
 | 审批人批准查看及下载 | 200 | 与原件逐字节一致 | 匹配 | 成功 |
 | 所有者收回该唯一授权 | 403，ACL_REVOKED | 无 | 匹配 | 拒绝 |
 
-这组与 30 次权限矩阵分别计数。四项 HTTPS 测试合计有 14 次请求进入应用，其中 8 次 200、3 次 400、1 次 401、2 次 403。运行器校验归档日期、字段数、固定分组、方法、请求编号的格式与唯一性、状态分布。另四次明文占位请求由容器拒绝，不进入应用。跨日切换、目录与文件权限、错误分支见[请求事件测试](../backend/src/test/java/com/miyu/backend/web/ApiEventFilterTests.java)。
+这组与 30 次权限矩阵分别计数。四项 HTTPS 测试合计有 14 次请求进入应用，其中 8 次 200、3 次 400、1 次 401、2 次 403。运行器校验归档日期、字段数、固定分组、方法、请求编号的格式与唯一性、状态分布。另四次明文占位请求由容器拒绝，不进入应用。跨日切换、目录与文件权限、错误分支见[请求事件测试](../backend/src/test/java/com/miyu/backend/filter/ApiEventFilterTests.java)。
 
 ### 1.2 正文、隐私与恢复补测
 
 | 验收对象 | 实际结果 | 证据边界 |
 | --- | --- | --- |
-| [存储组件与上传策略](../backend/src/test/java/com/miyu/backend/files/EncryptedStorageCoverageTests.java) | 9 个允许扩展名各写入同一内容两次，9 组随机数与密文分别不同。另测 1、15、16、17、65,535、65,536、65,537、20,000,000 字节。26/26 个正常对象通过独立认证解密、长度、摘要、关联数据及应用读回检查 | JPG 和 JPEG 为同一媒体类型。26 份对象属于存储层，数据库登记仍按 SEC-01 的 1 个版本另计 |
+| [存储组件与上传策略](../backend/src/test/java/com/miyu/backend/storage/EncryptedStorageCoverageTests.java) | 9 个允许扩展名各写入同一内容两次，9 组随机数与密文分别不同。另测 1、15、16、17、65,535、65,536、65,537、20,000,000 字节。26/26 个正常对象通过独立认证解密、长度、摘要、关联数据及应用读回检查 | JPG 和 JPEG 为同一媒体类型。26 份对象属于存储层，数据库登记仍按 SEC-01 的 1 个版本另计 |
 | 受损对象和尺寸限制 | 7 个异常夹具均报完整性失败。空文件和超限文件均被上传策略拒绝 | 分别检查密文、标签、登记长度、摘要、随机数、存储标识、密钥。拒绝结果来自服务组件 |
 | 人员选择与登录前说明 | 真实 HTTPS 下申请人、收件人两类选择器均只返回 id 和 name，未返回自己。桌面与移动端可在提交前阅读隐私说明，键盘或按钮关闭后焦点恢复，无额外提交 | [受控页面测试](../frontend/local/verify-homepage.mjs)使用合成接口。知情提示不能代替处理依据或真实行权渠道 |
 | [权利、留存、恢复](privacy-operations.md) | [12 项通过](security-evidence/privacy-drill-2026-12-12.json)，每组各 4 项。校验身份和主体、期限及冻结、旧副本恢复前重放处置决定 | 仅内存合成数据，未删除业务库记录。真实数据库的恢复演练另见 SEC-10 |
@@ -73,13 +73,13 @@
 
 | 风险与参考 | 代码复核 | 验证结果 |
 | --- | --- | --- |
-| 数据库查询，V1.2.4 | [WorkflowQueries](../backend/src/main/java/com/miyu/backend/web/WorkflowQueries.java) 绑定输入，排序和范围由固定分支选择 | [真实 MySQL](../backend/src/test/java/com/miyu/backend/web/WorkflowQueriesTests.java) 验证含单引号、下划线、百分号的名称按字面筛选。同名他人文件不返回，两个未知结构选项均为 400 |
+| 数据库查询，V1.2.4 | [FileRepository](../backend/src/main/java/com/miyu/backend/repository/FileRepository.java) 绑定输入，排序和范围由固定分支选择 | [真实 MySQL](../backend/src/test/java/com/miyu/backend/repository/WorkflowQueriesTests.java) 验证含单引号、下划线、百分号的名称按字面筛选。同名他人文件不返回，两个未知结构选项均为 400 |
 | 页面输出，V1.2.1 | [KnowledgeWorkspace](../frontend/src/components/KnowledgeWorkspace.vue) 使用文本插值，文件响应使用 sandbox | [Firefox 合成响应](../frontend/local/verify-sharing-knowledge.mjs) 验证本地答复、网页标题、摘录及摘要四类文本均原样显示，无额外标记节点 |
-| CSRF 与会话，V3.3、V7 | [来源检查](../backend/src/main/java/com/miyu/backend/web/LocalWebConfiguration.java) 与 [Cookie 属性](../backend/src/main/java/com/miyu/backend/web/SessionController.java) | [会话回归](../backend/src/test/java/com/miyu/backend/web/RolePolicyHttpTests.java) 验证刷新和退出各两种来源拒绝，共 4 次 403，均未设置新 Cookie。同源刷新成功，旧凭据失效，退出后访问和续期返回 401 |
-| 本机进程，V1.2.5 | [本地分类器](../backend/src/main/java/com/miyu/backend/files/LocalTextClassification.java) 固定程序及独立参数，清空继承环境，样例通过标准输入传入 | 真实 HTTPS 载入内置样例成功，未登记样本名、未知枚举和多余字段共 3 次返回 400。本轮不启动外部模型 |
-| 文件校验，V5、V11 | [文件存储](../backend/src/main/java/com/miyu/backend/files/PrivateFileStorage.java) 和 [格式校验](../backend/src/test/java/com/miyu/backend/files/ArchiveUploadFormatTests.java) | 受损文件与长度错配拒绝，旧版附件和配额回归通过。未做恶意文件检测 |
-| 权限与日志，V8、V16 | [文件授权](../backend/src/main/java/com/miyu/backend/files/FileWorkflow.java)、[分享](../backend/src/main/java/com/miyu/backend/files/ShareWorkflow.java)、[审计授权](../backend/src/main/resources/db/migration/afterMigrate.sql) | 四入口结果见第 1 节。[数据库验证](../backend/src/test/java/com/miyu/backend/MySqlFoundationTests.java) 确认应用账号不能修改或删除审计 |
-| 数据最小化 | [搜索词处理](../backend/src/main/java/com/miyu/backend/files/CampusSearchTerms.java)、[外发说明](security-design.md) | 11 项搜索词测试通过。Firefox 验证校园提问前说明外发与风险、输入时无查询，清洗无结果时不请求摘要。团队分支单列。未调用真实外部模型 |
+| CSRF 与会话，V3.3、V7 | [来源检查](../backend/src/main/java/com/miyu/backend/config/LocalWebConfiguration.java) 与 [Cookie 属性](../backend/src/main/java/com/miyu/backend/controller/SessionController.java) | [会话回归](../backend/src/test/java/com/miyu/backend/security/RolePolicyHttpTests.java) 验证刷新和退出各两种来源拒绝，共 4 次 403，均未设置新 Cookie。同源刷新成功，旧凭据失效，退出后访问和续期返回 401 |
+| 本机进程，V1.2.5 | [本地分类器](../backend/src/main/java/com/miyu/backend/ai/classification/LocalTextClassification.java) 固定程序及独立参数，清空继承环境，样例通过标准输入传入 | 真实 HTTPS 载入内置样例成功，未登记样本名、未知枚举和多余字段共 3 次返回 400。本轮不启动外部模型 |
+| 文件校验，V5、V11 | [文件存储](../backend/src/main/java/com/miyu/backend/storage/PrivateFileStorage.java) 和 [格式校验](../backend/src/test/java/com/miyu/backend/storage/ArchiveUploadFormatTests.java) | 受损文件与长度错配拒绝，旧版附件和配额回归通过。未做恶意文件检测 |
+| 权限与日志，V8、V16 | [文件授权](../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java)、[分享](../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java)、[审计授权](../backend/src/main/resources/db/migration/afterMigrate.sql) | 四入口结果见第 1 节。[数据库验证](../backend/src/test/java/com/miyu/backend/MySqlFoundationTests.java) 确认应用账号不能修改或删除审计 |
+| 数据最小化 | [搜索词处理](../backend/src/main/java/com/miyu/backend/ai/campus/CampusSearchTerms.java)、[外发说明](security-design.md) | 11 项搜索词测试通过。Firefox 验证校园提问前说明外发与风险、输入时无查询，清洗无结果时不请求摘要。团队分支单列。未调用真实外部模型 |
 
 ## 3. 工程整改与漏洞修复率
 

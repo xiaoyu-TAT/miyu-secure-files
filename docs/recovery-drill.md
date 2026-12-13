@@ -10,7 +10,7 @@
 python3 backend/local/recovery/drill.py
 ```
 
-[演练脚本](../backend/local/recovery/drill.py) 在系统临时目录复制后端源码与构建文件，分两次运行 [业务校验](../backend/src/test/java/com/miyu/backend/files/LocalRecoveryDrill.java)。每个阶段使用随机 Compose 项目、独立卷、临时凭据和自动分配的回环端口。不要把日常数据库、文件目录或密钥作为输入。
+[演练脚本](../backend/local/recovery/drill.py) 在系统临时目录复制后端源码与构建文件，分两次运行 [业务校验](../backend/src/test/java/com/miyu/backend/service/LocalRecoveryDrill.java)。每个阶段使用随机 Compose 项目、独立卷、临时凭据和自动分配的回环端口。不要把日常数据库、文件目录或密钥作为输入。
 
 1. 在空库应用 Flyway 迁移。本次为 V1 至 V11。建立三个不允许登录的合成账号，由领域服务上传一份机密 TXT。申请人先获准查看和下载并成功下载。所有者撤权后，审批人仅重新批准查看。
 2. 通过业务服务核对下载、查看及拒绝结果。测试进程退出后无其他写入者，使用迁移账号通过 TLS 执行 [mysqldump](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html) 单事务导出。SQL 只经内存和匿名管道传递。[快照加密程序](../backend/local/recovery/SnapshotCipher.java) 使用 [JDK 21 Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html) 的 AES-256-GCM，写入 12 字节随机 nonce、密文和 16 字节认证标签。SQL 使用独立的一次性随机密钥，只在本轮内存和管道中传递。文件正文以应用已有的密文复制。两把密钥均不写入快照。

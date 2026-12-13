@@ -1,0 +1,43 @@
+package com.miyu.backend.controller;
+
+import com.miyu.backend.config.LocalWebConfiguration;
+import com.miyu.backend.pojo.vo.AuditSummary;
+import com.miyu.backend.pojo.vo.AuditView;
+import com.miyu.backend.pojo.vo.Page;
+import com.miyu.backend.service.AuditService;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
+import org.springframework.context.annotation.Profile;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 审计明细和七日汇总入口，两处均由审计服务核对读取权限。 */
+@RestController
+@RequestMapping("/api/v1")
+@Profile("mysql & https")
+public class AuditController {
+
+    private final AuditService audits;
+
+    public AuditController(AuditService audits) {
+        this.audits = audits;
+    }
+
+    @GetMapping("/audit-events")
+    Page<AuditView> audit(@RequestParam(defaultValue = "") String q,
+            @RequestParam(required = false) String category, @RequestParam(required = false) String action,
+            @RequestParam(required = false) String outcome, @RequestParam(required = false) String risk,
+            @RequestParam(required = false) String actor, @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size, HttpServletRequest request) {
+        return audits.audit(LocalWebConfiguration.call(request), q, category, action, outcome, risk, actor, from, to, page, size);
+    }
+
+    /** 汇总与明细共用审计功能权限；日期固定为上海工作日历，服务端一次读取整段数据。 */
+    @GetMapping("/audit-summary")
+    AuditSummary auditSummary(HttpServletRequest request) {
+        return audits.auditSummary(LocalWebConfiguration.call(request));
+    }
+}

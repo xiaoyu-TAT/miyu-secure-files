@@ -1,0 +1,137 @@
+package com.miyu.backend.repository;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.storage.PrivateFileStorage;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 团队资料和合成报销资料的数据访问入口。查询、锁定和写审计都沿用调用方事务。
+ * 阅读时先看账号及会话锁，再看成员和来源查询。是否向用户发布结果由知识库服务再次决定。
+ */
+@Repository
+@Profile("mysql")
+public class KnowledgeRepository {
+    private final JdbcClient db;
+
+    KnowledgeRepository(JdbcClient db) { this.db = db; }
+
+    /** 核准的文件版本和密级。来源登记只代表候选资格，实际阅读仍须核验文件授权。 */
+    public record Source(UUID fileId, UUID versionId, String approvedLevel) {}
+
+    /** 检索所需的内部数据，带有私有存储元信息。控制器只展示经筛选的标题和示例。 */
+    public record Entry(Source source, String title, String category, String example, PrivateFileStorage.Stored object) {}
+
+    public boolean lockActiveAccount(UUID actor) {
+        return db.sql("""
+                SELECT id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password FOR SHARE
+                """).param(actor.toString()).query(String.class).optional().isPresent();
+    }
+
+    /** 当前时间在取得账号锁之后传入，防止排队期间已经到期的会话继续使用。 */
+    public boolean lockSession(UUID actor, UUID session, LocalDateTime now) {
+        return db.sql("""
+                SELECT id FROM account_sessions
+                WHERE id = ? AND account_id = ? AND revoked_at IS NULL AND expires_at > ? FOR SHARE
+                """).params(session.toString(), actor.toString(), now).query(String.class).optional().isPresent();
+    }
+
+    public List<String> permissions(UUID actor) {
+        return RolePermissions.permissions(db, actor);
+    }
+
+    public boolean lockMembership(UUID actor, String scope) {
+        return db.sql("""
+                SELECT account_id FROM knowledge_demo_members WHERE scope_id = ? AND account_id = ? FOR SHARE
+                """).params(scope, actor.toString()).query(String.class).optional().isPresent();
+    }
+
+    public List<Source> lockSources(String scope) {
+        return db.sql("""
+                SELECT file_id, version_id, approved_level FROM knowledge_demo_sources
+                WHERE scope_id = ? ORDER BY file_id FOR SHARE
+                """).param(scope).query((row, index) -> new Source(UUID.fromString(row.getString("file_id")),
+                        UUID.fromString(row.getString("version_id")), row.getString("approved_level"))).list();
+    }
+
+    /** 最终发布前按完整版本及核准密级复查来源，防止同一文件替换内容后继续引用旧版。 */
+    public boolean lockSource(String scope, Source source) {
+        return db.sql("""
+                SELECT file_id FROM knowledge_demo_sources
+                WHERE scope_id = ? AND file_id = ? AND version_id = ? AND approved_level = ? FOR SHARE
+                """).params(scope, source.fileId().toString(), source.versionId().toString(), source.approvedLevel())
+                .query(String.class).optional().isPresent();
+    }
+
+    /** 目录与问答共用此过滤查询，未获准文件的元信息也不能离开数据库。 */
+    public List<Entry> teamEntries(UUID account, String scope, LocalDateTime now) {
+        String actor = account.toString();
+        return db.sql("""
+                SELECT f.id, f.name, v.id AS version_id, s.approved_level, s.topic_name, s.example_question,
+                       v.storage_key, v.cipher_nonce, v.sha256, v.size_bytes
+                FROM knowledge_demo_sources s
+                JOIN file_entries f ON f.id=s.file_id AND f.current_version_id=s.version_id
+                                   AND f.security_level=s.approved_level AND f.state='ACTIVE' AND f.kind='FILE'
+                JOIN file_versions v ON v.id=s.version_id AND v.file_id=f.id AND v.integrity_status='VERIFIED'
+                WHERE s.scope_id=? AND v.cipher_nonce IS NOT NULL
+                  AND (f.owner_id=? OR EXISTS (
+                      SELECT 1 FROM file_acl a WHERE a.file_id=f.id AND a.subject_id=?
+                        AND a.revoked_at IS NULL AND a.expires_at>?
+                        AND JSON_CONTAINS(a.permissions, JSON_QUOTE('VIEW'))))
+                ORDER BY s.topic_name,f.name,f.id
+                """).params(scope, actor, actor, now).query((row, i) -> {
+                    var source = new Source(UUID.fromString(row.getString("id")), UUID.fromString(row.getString("version_id")),
+                            row.getString("approved_level"));
+                    var object = new PrivateFileStorage.Stored(UUID.fromString(row.getString("storage_key")),
+                            row.getBytes("cipher_nonce"), row.getBytes("sha256"), row.getLong("size_bytes"));
+                    return new Entry(source, row.getString("name"), row.getString("topic_name"),
+                            row.getString("example_question"), object);
+                }).list();
+    }
+
+    /** 审计只接收已核准的业务编号。没有可返回的来源时，数据库保存空数组。 */
+    public void audit(RequestContext call, String scope, String action, String outcome, String reason,
+                      UUID document, UUID version, LocalDateTime now) {
+        db.sql("""
+                INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, reason_code, source_ip,
+                    permissions, occurred_at, knowledge_scope, knowledge_sources)
+                VALUES (?, ?, 'KNOWLEDGE', ?, ?, ?, ?, ?, JSON_ARRAY(), ?, ?,
+                    CASE WHEN ? IS NULL THEN JSON_ARRAY() ELSE JSON_ARRAY(JSON_OBJECT('fileId', ?, 'versionId', ?)) END)
+                """).params(UUID.randomUUID().toString(), call.requestId().toString(), action, outcome, call.actorId().toString(),
+                        reason, call.sourceIp(), now, scope, document == null ? null : document.toString(),
+                        document == null ? null : document.toString(), version == null ? null : version.toString()).update();
+    }
+
+    /** 合成报销演示的启动检查。校园工作台已由独立清单管理，不自动补充报销资料。 */
+    public boolean isCampusWorkspace(String owner) {
+        return db.sql("SELECT COUNT(*) FROM accounts WHERE id = ? AND username = 'jw' AND email = 'jw@hutb.example'")
+                .param(owner).query(Integer.class).single() > 0;
+    }
+
+    public void lockDemoAccount(String member) {
+        db.sql("SELECT id FROM accounts WHERE id = ? FOR UPDATE").param(member).query(String.class).single();
+    }
+
+    /** 只在首次插入时返回成功。调用方据此保证既有成员和资料不会被覆盖。 */
+    public boolean createScope(String scope) {
+        return db.sql("INSERT IGNORE INTO knowledge_demo_scopes (id) VALUES (?)")
+                .param(scope).update() > 0;
+    }
+
+    public void addMember(String scope, String member) {
+        db.sql("INSERT IGNORE INTO knowledge_demo_members (scope_id, account_id) VALUES (?, ?)")
+                .params(scope, member).update();
+    }
+
+    public void registerSource(String scope, String code, UUID file, UUID version, String level) {
+        db.sql("""
+                INSERT INTO knowledge_demo_sources (scope_id, source_code, file_id, version_id, approved_level)
+                VALUES (?, ?, ?, ?, ?)
+                """).params(scope, code, file.toString(), version.toString(), level).update();
+    }
+}

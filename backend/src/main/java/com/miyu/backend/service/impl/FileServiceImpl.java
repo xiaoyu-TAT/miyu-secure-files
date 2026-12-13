@@ -1,0 +1,244 @@
+package com.miyu.backend.service.impl;
+
+import com.miyu.backend.ai.classification.LocalTextClassification;
+import com.miyu.backend.exception.FileWorkflowException;
+import com.miyu.backend.pojo.dto.ClassificationAudit;
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.entity.Account;
+import com.miyu.backend.pojo.entity.ContentVersion;
+import com.miyu.backend.pojo.entity.FileRow;
+import com.miyu.backend.pojo.entity.Grant;
+import com.miyu.backend.pojo.vo.FileInfo;
+import com.miyu.backend.pojo.vo.FilePayload;
+import com.miyu.backend.pojo.vo.FileView;
+import com.miyu.backend.pojo.vo.KnowledgeText;
+import com.miyu.backend.pojo.vo.Page;
+import com.miyu.backend.pojo.vo.User;
+import com.miyu.backend.repository.ApprovalRepository;
+import com.miyu.backend.repository.AuditEventRepository;
+import com.miyu.backend.repository.FileRepository;
+import com.miyu.backend.repository.UserRepository;
+import com.miyu.backend.security.FileAccessPolicy;
+import com.miyu.backend.service.FileService;
+import com.miyu.backend.storage.PdfPreview;
+import com.miyu.backend.storage.PrivateFileStorage;
+import com.miyu.backend.storage.UploadPolicy;
+import com.miyu.backend.utils.BusinessTime;
+import com.miyu.backend.utils.SearchTerm;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/** 处理文件上传、预览、下载和知识库来源复核。业务拒绝保留审计，意外错误回滚。 */
+@Service
+@Profile("mysql")
+@Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
+public class FileServiceImpl implements FileService {
+
+    private final FileRepository files;
+    private final UserRepository users;
+    private final ApprovalRepository approvals;
+    private final FileAccessPolicy access;
+    private final PrivateFileStorage storage;
+    private final UploadPolicy uploadPolicy;
+    private final AuditEventRepository events;
+    private final BusinessTime time;
+
+    public FileServiceImpl(FileRepository files, UserRepository users, ApprovalRepository approvals,
+            FileAccessPolicy access, PrivateFileStorage storage, UploadPolicy uploadPolicy,
+            AuditEventRepository events, BusinessTime time) {
+        this.files = files;
+        this.users = users;
+        this.approvals = approvals;
+        this.access = access;
+        this.storage = storage;
+        this.uploadPolicy = uploadPolicy;
+        this.events = events;
+        this.time = time;
+    }
+
+    /**
+     * 登记个人根目录中的文件，写入加密正文、首版和上传审计。
+     * 文件媒体类型从真实内容识别，配额按保留版本的明文长度计量。
+     */
+    @Override
+    public FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId) {
+        return upload(call, name, body, securityLevel, applicantId, null);
+    }
+
+    /**
+     * 最终密级只取自本次明确提交的 securityLevel。可选建议编号用于关联审计，
+     * 不参与上传授权、正文校验、配额分配或后续分享判定。
+     */
+    @Override
+    public FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId, UUID suggestionRequest) {
+        Account owner = access.requireUploadActor(call, "FILE_UPLOAD");
+        String mediaType = uploadPolicy.mediaType(name, body);
+        if (securityLevel == null || !List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED").contains(securityLevel)) {
+            throw new FileWorkflowException(400, "INVALID_INPUT");
+        }
+        if (applicantId != null && (applicantId.equals(owner.id()) || !users.permissions(applicantId).containsAll(List.of("MANAGE_FILES", "REQUEST_ACCESS")))) {
+            throw new FileWorkflowException(422, "POLICY_BLOCKED");
+        }
+
+        // 所有者行锁覆盖额度查询、名称检查及新版本提交。并发上传会看见前一事务已登记的字节数。
+        users.lockOwner(owner.id());
+        long used = files.usedBytes(owner.id());
+        if (used > uploadPolicy.quotaBytes() - body.length) {
+            access.audit(call, "FILE_UPLOAD", "DENIED", null, owner.id(), null, null, "QUOTA_EXCEEDED");
+            throw new FileWorkflowException(422, "QUOTA_EXCEEDED", Map.of(
+                    "quotaBytes", uploadPolicy.quotaBytes(), "usedBytes", used));
+        }
+        if (files.exists(owner.id(), name)) {
+            throw new FileWorkflowException(409, "NAME_CONFLICT");
+        }
+
+        // 与上传登记共用账号锁。失败的上传不消耗建议的审计关联机会。
+        LocalDateTime now = time.now();
+        ClassificationAudit classification = classificationAudit(owner.id(), body, securityLevel, suggestionRequest, now);
+        UUID file = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        PrivateFileStorage.Stored stored = storage.write(body);
+        // 正文无法与 SQL 一起提交。数据库回滚时清理刚写入的私有文件。
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) storage.delete(stored.key());
+            }
+        });
+
+        files.insert(file, version, owner, applicantId, name, securityLevel, mediaType, stored, now);
+        access.audit(call, "FILE_UPLOAD", "SUCCESS", file, applicantId, null, null, null, classification);
+        return new FileInfo(file, version, name, owner.id(), securityLevel);
+    }
+
+    private ClassificationAudit classificationAudit(UUID owner, byte[] body, String level, UUID suggestionRequest,
+                                                    LocalDateTime observedAt) {
+        if (suggestionRequest == null) return new ClassificationAudit("NOT_REQUESTED", level, null, null, null);
+        var prior = events.priorSuggestion(owner, suggestionRequest)
+                .orElseThrow(() -> new FileWorkflowException(422, "CLASSIFICATION_REFERENCE_INVALID"));
+        // 只比较项目内置样例字节。用户上传的普通文件不会被传给分类进程，上传策略仍独立执行。
+        if (prior.fixture() != null && (prior.expiresAt() == null || !observedAt.isBefore(prior.expiresAt())
+                || !Arrays.equals(body, LocalTextClassification.Fixture.valueOf(prior.fixture()).read()))) {
+            throw new FileWorkflowException(422, "CLASSIFICATION_REFERENCE_INVALID");
+        }
+        return new ClassificationAudit(prior.status(), level, suggestionRequest, null, null);
+    }
+
+    /** 查看与下载共享权限判定。下载前重新读锁定的文件记录和有效授权，再访问私有内容。 */
+    @Override
+    public FileInfo view(RequestContext call, UUID fileId) {
+        Account caller = users.actor(call.actorId());
+        FileRow file = access.lockedFile(call, fileId, "FILE_VIEW");
+        Grant source = access.checkRead(call, caller, file, false);
+        access.auditRead(call, fileId, source, "FILE_VIEW");
+        return file.info();
+    }
+
+    @Override
+    public byte[] download(RequestContext call, UUID fileId) {
+        return readContent(call, fileId, true).body();
+    }
+
+    /** 默认预览第一页。预览只读取允许预览的格式，附件原件须通过下载权限校验。 */
+    @Override
+    public FilePayload readContent(RequestContext call, UUID fileId, boolean download) {
+        return readContent(call, fileId, download, 1);
+    }
+
+    @Override
+    public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page) {
+        Account caller = users.actor(call.actorId());
+        String action = download ? "FILE_DOWNLOAD" : "FILE_VIEW";
+        FileRow file = access.lockedFile(call, fileId, action);
+        Grant source = access.checkRead(call, caller, file, download);
+        ContentVersion version = files.contentVersion(fileId, file.info().versionId());
+        if (!download && !UploadPolicy.canPreview(version.mediaType())) {
+            // 文件权限先于格式判定。仅查看者能收到格式提示，原件不解密也不从预览路径返回。
+            throw access.deny(call, action, fileId, caller.id(), source == null ? null : source.request(),
+                    source == null ? null : source.id(), 415, "PREVIEW_UNSUPPORTED", "PREVIEW_UNSUPPORTED");
+        }
+        byte[] content;
+        try {
+            content = storage.read(version.metadata());
+        } catch (PrivateFileStorage.ReadFailure failure) {
+            // 文件和授权已核对，正文故障单列为失败；保留实际授权和申请关联，便于区分撤权与原件故障。
+            access.audit(call, action, "FAILURE", fileId, caller.id(), source == null ? null : source.request(),
+                    source == null ? null : source.id(), failure.code());
+            throw failure;
+        }
+        FilePayload payload;
+        if (!download && "application/pdf".equals(version.mediaType())) {
+            PdfPreview.Page preview = PdfPreview.render(content, page);
+            payload = new FilePayload(file.info().name() + "-" + preview.current() + ".png", "image/png", preview.png(),
+                    preview.current(), preview.total());
+        } else {
+            if (page != 1) throw new FileWorkflowException(400, "INVALID_INPUT");
+            payload = new FilePayload(file.info().name(), version.mediaType(), content, null, null);
+        }
+        access.auditRead(call, fileId, source, action);
+        return payload;
+    }
+
+    /**
+     * 知识库事务先确认范围和会话，再读取单个登记版本。文件锁与 ACL 写入共用；
+     * 直接 VIEW 或所有者权限通过后才读取正文。失权或换版的源不进入检索，也不写单文件拒绝审计。
+     */
+    @Override
+    public Optional<KnowledgeText> knowledgeText(UUID actor, UUID id, UUID versionId, String approvedLevel, boolean read) {
+        var selected = files.findLockedFile(id);
+        if (selected.isEmpty()) return Optional.empty();
+        FileInfo file = selected.orElseThrow().info();
+        if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
+        if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
+        var version = files.contentVersion(id, versionId, true);
+        if (!"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
+                || version.metadata().size() < 1 || version.metadata().size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
+        return Optional.of(new KnowledgeText(file, read ? new String(storage.read(version.metadata()), StandardCharsets.UTF_8) : null));
+    }
+
+    /** 团队目录只登记已核验的具体版本。发布前按原文件行锁复核，并认证磁盘正文。 */
+    @Override
+    public Optional<FileInfo> verifyTeamSource(UUID actor, UUID id, UUID versionId, String approvedLevel) {
+        var selected = files.findLockedFile(id);
+        if (selected.isEmpty()) return Optional.empty();
+        FileInfo file = selected.orElseThrow().info();
+        if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
+        if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
+        var version = files.contentVersion(id, versionId, true);
+        if (!"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
+        storage.read(version.metadata());
+        return Optional.of(file);
+    }
+
+    /** 上传完成后按可见范围回读响应。此处不重复产生 FILE_VIEW 事件。 */
+    @Override
+    public FileView file(RequestContext call, UUID id) {
+        return files.file(call.actorId(), id);
+    }
+
+    @Override
+    public Page<FileView> files(RequestContext call, String search, String scope, UUID parent, UUID department,
+                                String kind, String mediaType, String securityLevel, String sort, int page, int size) {
+        access.requirePermission(call, "MANAGE_FILES");
+        return files.files(call.actorId(), SearchTerm.normalize(search), scope, parent, department,
+                kind, mediaType, securityLevel, sort, page, size);
+    }
+
+    @Override
+    public List<User> people(RequestContext call, String query, boolean applicants) {
+        if (applicants) access.requirePermission(call, "MANAGE_FILES", "UPLOAD_FILES");
+        else access.requirePermission(call, "MANAGE_FILES");
+        return users.people(call.actorId(), SearchTerm.normalize(query), applicants);
+    }
+}

@@ -1,0 +1,879 @@
+[
+  {
+    "file": "KnowledgeWorkspace.vue",
+    "name": "submit",
+    "start": 145,
+    "end": 159,
+    "title": "乙按下提问后，页面会发出几次请求？",
+    "business": "乙 U2 在团队知识库填写问题。点示例只会填入输入框，提交表单才运行 submit。这里用合成问题演示，团队资料和校园公开资料走不同路径。",
+    "inputs": [
+      [
+        "question.value",
+        "  合成核对的第一步是什么？  ",
+        "用户输入的文字。函数括号里没有参数，它直接读取组件保存的状态，.value 取出当前值。"
+      ],
+      [
+        "activeRequest",
+        "undefined",
+        "组件正在跟踪的请求控制器。undefined 表示当前没有一轮提问在等待结果。"
+      ],
+      [
+        "props.scope.id / campus.value",
+        "campus-team / false",
+        "父组件传入团队库编号。只有 hutb-public 对应校园公开查询，名称包含 campus 的 campus-team 仍然是团队库。"
+      ]
+    ],
+    "steps": [
+      [
+        146,
+        "trim() 去掉文字两端的空白，把这次真正要发送的问题保存在 current。"
+      ],
+      [
+        147,
+        "!current 表示去掉空白后没有文字。|| 表示满足任意一项就行。空问题或已有请求时，return 让函数在这里结束。"
+      ],
+      [
+        148,
+        "resetAnswer() 清掉上次答案，接着第 149、150 行记住这次问题，并让页面显示正在查资料。"
+      ],
+      [
+        151,
+        "new AbortController() 创建本轮控制器。改写问题、切换知识库时，页面能据此取消旧请求。"
+      ],
+      [
+        155,
+        "Promise.all 等待这一轮的任务。loadKnowledge 总会启动。问号前的 campus.value 为真时，才会同时启动 loadWeb。团队只查一次，校园另查网页，找到可展示来源后还可能再请求摘要。"
+      ],
+      [
+        157,
+        "finally 表示成功或失败后都做收尾。=== 检查当前控制器是否还是本轮的那个，避免旧请求把新请求的标记清掉。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Promise<void>",
+        "完成后没有返回正文",
+        "async 使调用者可以等待函数结束。页面要显示的内容由两个子函数写进组件状态。"
+      ],
+      [
+        "submittedQuestion.value",
+        "合成核对的第一步是什么？",
+        "记住提交那一刻的文字。之后编辑成另一个问题，会清除旧答复。"
+      ],
+      [
+        "response.value / web.value / summary.value",
+        "团队答复 / 未设置 / 未设置",
+        "loadKnowledge 写入知识库答复。校园的 loadWeb 才会填写后两个位置。"
+      ]
+    ],
+    "failure": "乙输入三个空格，trim 后得到空字符串。第 147 行直接退出，页面不会发请求。若乙提交后又换了问题，旧答复也不会被当作新答案。",
+    "why": "先区分资料范围，能让团队提问只走团队检索路径。校园查资料和查网页可以各自先显示结果，网页摘要慢也不影响阅读已经返回的本地原文。"
+  },
+  {
+    "file": "workflow.ts",
+    "name": "askKnowledge",
+    "start": 132,
+    "end": 136,
+    "title": "页面交给服务器的具体字段有哪些？",
+    "business": "loadKnowledge 把乙的问题、知识库编号和取消信号传进来。askKnowledge 负责把它们分别放到请求地址、请求正文和浏览器请求选项里。",
+    "inputs": [
+      [
+        "scope",
+        "campus-team",
+        "字符串，指定查哪个库。另两个示例是校园公开库 hutb-public 和报销演示库 reimbursement-demo。"
+      ],
+      [
+        "question",
+        "合成核对的第一步是什么？",
+        "刚提交的问题字符串。这个请求正文只带 question 一个字段。"
+      ],
+      [
+        "signal",
+        "controller.signal",
+        "本轮 AbortSignal 对象，供浏览器取消等待。服务器收到的 JSON 里没有这个对象。"
+      ]
+    ],
+    "steps": [
+      [
+        133,
+        "scope === 'hutb-public' 会得到真或假。为真就把 ?localOnly=true 加到地址末尾，要求本次校园请求只查本地资料，网页由另一条请求查。团队库这里用空字符串。"
+      ],
+      [
+        134,
+        "反引号中的 ${…} 会替换成括号里算出的值。encodeURIComponent 把范围编号当作一个路径片段。加上 api 的统一前缀，本例发往 /api/v1/knowledge-bases/campus-team/questions。"
+      ],
+      [
+        135,
+        "{ question } 等价于把变量 question 的值放到同名字段中。json 准备 POST 和正文，前面的三个点把这些请求选项展开，再追加 signal。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Promise<KnowledgeAnswer>",
+        "等待后得到一个答复对象",
+        "尖括号里的类型描述成功时预期的数据结构。loadKnowledge 等待结果，确认问题没变后写入 response.value。"
+      ],
+      [
+        "status / answer",
+        "ANSWERED / [\"先核对合成批次编号。\"]",
+        "合成成功示例。前者决定页面展示答案或依据不足，后者是按条排列的文字，完整字段见 publish。"
+      ]
+    ],
+    "failure": "如果把 fileId 也塞进团队提问正文，后端发现对象多了字段，会以 400 INVALID_INPUT 拒绝。页面里的 api<KnowledgeAnswer> 类型标注无法替代服务端检查。",
+    "why": "知识库编号决定查询范围，登录会话决定谁在查。后端自己找出乙能读的资料，因此页面无需提交文件清单、身份编号或访问权限。"
+  },
+  {
+    "file": "KnowledgeWorkflow.java",
+    "name": "ask",
+    "start": 65,
+    "end": 98,
+    "title": "后端收到团队问题后，会调用生成模型吗？",
+    "business": "团队或报销演示库的控制器把问题交给 KnowledgeWorkflow.ask。它先检查问题，再按知识库选择查找和答复方式。校园公开库使用另一个同名函数 HutbKnowledgeService.ask。",
+    "inputs": [
+      [
+        "subject.call().actorId()",
+        "U2",
+        "后端确认的提问者乙。subject 是把调用信息和登录会话放在一起的 Java 对象。"
+      ],
+      [
+        "subject.call().requestId() / subject.sessionId()",
+        "T2 / 乙的当前会话编号",
+        "前者标记这一次提问，后者供复核登录状态。示例用短编号代替实际 UUID。"
+      ],
+      [
+        "scope",
+        "campus-team",
+        "来自请求路径，等于 TEAM_SCOPE 时进入团队分支。"
+      ],
+      [
+        "question",
+        "合成核对的第一步是什么？",
+        "控制器从请求正文中取出的字符串。"
+      ]
+    ],
+    "steps": [
+      [
+        66,
+        "先判断 null、全空白和长度。|| 遇到成立的条件就停止往下算，所以 null 不会再被调用 isBlank()。先筛掉长度超过 320 个 UTF-16 单元的字符串，再按 Unicode 码点限定 160，兼顾某些占两个单元的字符。"
+      ],
+      [
+        71,
+        "equals 比较两个字符串的内容。这里相等，teamMatch 会先用 teamEntries 取出乙能读的资料，再由 find 选出最符合问题的段落。"
+      ],
+      [
+        73,
+        "best == null 代表没选出可靠段落。直接返回 insufficient 的结果，后面不会再尝试别的知识库。"
+      ],
+      [
+        75,
+        "命中后把来源和摘录交给 publish 复核。LEXICAL 表示按照文字匹配，NOT_RUN 表示没运行生成器。前面的 return 会结束本次调用。"
+      ],
+      [
+        79,
+        "报销演示库才会继续执行这里。先读有权查看的候选资料，再检索，第 82 行还要确认所选来源仍可读。"
+      ],
+      [
+        86,
+        "生成器返回后，第 87 行的问号按 generated() 选一边。生成成功用生成结果，否则从匹配段落中摘取。"
+      ],
+      [
+        89,
+        "catch 接住列出的读取或数据库等异常，尝试记录不可用，再抛出 503。第 94 行另行处理会话或范围拒绝，并把原错误交还上层。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Answer.status",
+        "ANSWERED",
+        "复核成功时返回答复对象，控制器把它转成 JSON。没找到可信来源时可正常返回 INSUFFICIENT_EVIDENCE。"
+      ],
+      [
+        "Answer.retrieval / Answer.generation",
+        "LEXICAL / NOT_RUN",
+        "这次用文字查找，未运行生成器。前端可以分别说明资料怎么找到、答案怎么形成。"
+      ]
+    ],
+    "failure": "输入 161 个普通汉字时，第 68 行抛出 400 INVALID_INPUT。问题合法但没有相关材料则是依据不足。读取资料时发生异常又是另一种情况，页面收到 503 KNOWLEDGE_UNAVAILABLE。",
+    "why": "分支上的 return 很重要。团队库拿到原文就结束，不会继续走下方报销演示的生成逻辑。分开处理无依据和读取故障，也让读者知道应该换个问法还是稍后重试。"
+  },
+  {
+    "file": "KnowledgeRepository.java",
+    "name": "teamEntries",
+    "start": 72,
+    "end": 95,
+    "title": "同一个团队里，为什么甲能查到的文件乙可能查不到？",
+    "business": "甲 U1 拥有一份假设已登记的合成资料 F2，当前版本用 V2 表示。乙 U2 查目录或提问时，KnowledgeAccess.teamEntries 校验资格后调用这里。普通上传成功本身不会让一份文件自动进入此查询结果。",
+    "inputs": [
+      [
+        "account",
+        "U2",
+        "当前用户乙，既要检查是否为所有者，也要查有没有直接授给乙的查看权限。"
+      ],
+      [
+        "scope",
+        "campus-team",
+        "本次查找的知识库范围。"
+      ],
+      [
+        "s.file_id / s.version_id / s.approved_level",
+        "F2 / V2 / INTERNAL",
+        "知识库登记记录中允许引用的文件、具体版本和密级。s 是 knowledge_demo_sources 的短名。"
+      ],
+      [
+        "now",
+        "当前查询时刻",
+        "由服务端提供，和授权的到期时间比较。"
+      ]
+    ],
+    "steps": [
+      [
+        73,
+        "把账号编号换成可以绑定到 SQL 的文本。调用方 KnowledgeAccess.teamEntries 已检查会话、功能和成员资格，仓库还要逐份筛选乙可查看的资料。"
+      ],
+      [
+        77,
+        "FROM 从知识库登记表出发。JOIN 是按条件把记录配起来。第 78、79 行只保留当前版本和密级都与登记一致、状态 ACTIVE 且类型 FILE 的文件。"
+      ],
+      [
+        80,
+        "再对上同一文件的版本记录。版本要已验证 VERIFIED，属于本次范围，且包含读取加密文件所需的 cipher_nonce。"
+      ],
+      [
+        82,
+        "OR 两边满足一边即可。甲是所有者。乙要走 EXISTS 分支，也就是能在 file_acl 表中找到至少一条符合后面全部条件的记录。"
+      ],
+      [
+        83,
+        "授权必须属于同一文件和乙，未撤销，到期时间严格晚于现在，权限数组包含 VIEW。只有分享链接无法满足这条直接授权条件。"
+      ],
+      [
+        87,
+        "四个问号依次填入范围、乙、乙、当前时间。actor 重复两次，是因为前面所有者和授权对象各有一个占位符。"
+      ],
+      [
+        88,
+        "每行数据转换为一个 Entry。source 标明可以引用的版本，object 保存内部读取信息。最后的 list() 把所有符合条件的行收集成列表。"
+      ]
+    ],
+    "outputs": [
+      [
+        "List<Entry>",
+        "[F2 对应的条目]",
+        "供目录和检索使用的后端列表。通过范围检查但没有可读文件时可得到空列表。"
+      ],
+      [
+        "source.fileId / versionId / approvedLevel",
+        "F2 / V2 / INTERNAL",
+        "匹配完成后，publish 还会按这三个值复核。"
+      ],
+      [
+        "title / category / example",
+        "合成核对 · 操作指引.txt / 合成业务 / 合成核对的第一步是什么？",
+        "来自文件名、登记主题和示例问题，供目录展示和检索使用。"
+      ],
+      [
+        "object",
+        "Stored 对象",
+        "包含存储定位、加密读取和完整性核对所需的信息，只在服务端使用，目录不会把这些字段交给浏览器。"
+      ]
+    ],
+    "failure": "若乙的 VIEW 授权恰好在查询时刻到期，expires_at > 当前时间为假。即使乙仍是成员，F2 也不会出现在乙的目录或候选列表里。甲作为所有者仍可在其余条件通过时看到它。",
+    "why": "目录和检索共用筛选条件，可以避免目录已隐藏某份文件，回答却把它的标题或内容透露给乙。绑定具体版本和密级，也避免新版本自动沿用旧版的登记。"
+  },
+  {
+    "file": "TeamKnowledgeDocuments.java",
+    "name": "find",
+    "start": 47,
+    "end": 113,
+    "title": "已经拿到可读资料，程序怎样挑出一句回答？",
+    "business": "teamMatch 把乙的问题和筛选后的资料交给 find。假设 F2 登记的示例问题正是乙的问题，操作指引里有一节叫办理顺序。下面的文件、问题和段落均为教学假设。",
+    "inputs": [
+      [
+        "question",
+        "合成核对的第一步是什么？",
+        "乙提交的原始问题。"
+      ],
+      [
+        "allowed",
+        "[F2 对应的 Entry]",
+        "已经按乙的权限筛选过的资料列表。每一项携带来源、标题、主题、示例问题和读取正文所需的信息。"
+      ],
+      [
+        "entry.title() / entry.example()",
+        "合成核对 · 操作指引.txt / 合成核对的第一步是什么？",
+        "文件名按约定区分场景与文档种类。示例问题来自知识库登记记录。"
+      ]
+    ],
+    "steps": [
+      [
+        48,
+        "normalize 统一字符形式、转小写并去掉标点等字符。pairs 把相邻两个字符放进不重复的集合。单看合成核对，就得到合成、成核、核对三个组合。"
+      ],
+      [
+        53,
+        "for 表示逐个查看可读条目。第一轮为普通企业问答统计每个词出现在多少段里。F2 的名称能识别出操作指引，第 54 行用 continue 跳过它，留给下一轮。"
+      ],
+      [
+        67,
+        "第二轮处理操作指引等有固定结构的资料。如果问题明确要求核对台账，就跳过类型不符的操作指引。"
+      ],
+      [
+        70,
+        "从 F2 的名称取出场景合成核对。问题完整包含场景名，named 为真。若没有完整包含，重合的字符组合至少要有两组，且达到场景组合数的 46%。"
+      ],
+      [
+        75,
+        "sections 按资料种类整理段落。操作指引优先放有正文的办理顺序，其后才是开始前准备等。这解释了下文所说的第一段。"
+      ],
+      [
+        81,
+        "示例问题与用户问题经整理后相同，且当前正好是第一段，example 为真。第 83 行给 1000 分。直接匹配段落提示语也能得到这个分数，分数只用来排序。"
+      ],
+      [
+        86,
+        "普通改写还要看具体段落里的提示词。只知道场景却没有命中段落提示时，通常跳过这一段，单独问场景名是例外。"
+      ],
+      [
+        91,
+        "遇到更高分就更新 best。若不同场景的最高分相同，先记为有歧义。后面的普通企业问答也参与比较，它们同分时按是否来自不同来源判断歧义。"
+      ],
+      [
+        112,
+        "问号左侧成立时返回 null，否则创建 Match。List.of 把选中的一段原文放进列表，供后面的发布步骤复核。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Match.source",
+        "F2 / V2 / INTERNAL",
+        "被选中的来源，包含文件、版本和登记密级。"
+      ],
+      [
+        "Match.answer",
+        "[\"先核对合成批次编号。\"]",
+        "假设办理顺序只有这一句。实际返回所选段落的完整文字，段落也可能含多句话。"
+      ],
+      [
+        "null",
+        "无候选或结果仍有歧义",
+        "上层 ask 看到空值就走依据不足分支。"
+      ]
+    ],
+    "failure": "若有两条普通企业问答来自不同来源，问题完全相同并且都得了最高分 1000，第 108 行会标出歧义。最终返回 null，页面也就不会随意展示其中一条。",
+    "why": "先缩小到相关场景，再找具体章节，能减少用户问办理步骤却收到交接要求的情况。词频只统计乙能看的资料，未授权材料不会左右这些排名。"
+  },
+  {
+    "file": "KnowledgeAccess.java",
+    "name": "publish",
+    "start": 88,
+    "end": 101,
+    "title": "已经选出答案，为什么还要再查权限？返回的每个字段表示什么？",
+    "business": "KnowledgeWorkflow.ask 得到候选段落后调用 publish。这里的发布指把本轮答复交给提问者乙。它不会把私有文件改成公开文件。",
+    "inputs": [
+      [
+        "subject / scope",
+        "乙 U2 的提问 T2 / campus-team",
+        "用于再次核对当前会话、身份和成员范围。"
+      ],
+      [
+        "source",
+        "文件 F2，版本 V2，登记密级 INTERNAL",
+        "find 选择的具体资料。"
+      ],
+      [
+        "answer",
+        "[\"先核对合成批次编号。\"]",
+        "准备返回的一组文字，此时还不能发给浏览器。"
+      ],
+      [
+        "retrieval",
+        "LEXICAL",
+        "用什么方法找到证据，这里按文字匹配。"
+      ],
+      [
+        "generated",
+        "状态 NOT_RUN，生成内容为空列表",
+        "对象记录生成器是否运行。团队分支的摘录已经放在独立的 answer 参数里。"
+      ]
+    ],
+    "steps": [
+      [
+        90,
+        "requireScope 重新检查乙还能否进入该库。verified 复核是否仍登记该版本、密级及当前可读性。Optional 表示结果可能装着一份文件信息，也可能为空。"
+      ],
+      [
+        93,
+        "等文件锁时可能已经过了会话有效期，因此按此刻的时间再检查一次登录状态。"
+      ],
+      [
+        94,
+        "current.isEmpty() 为真说明来源不再符合要求，直接返回 noEvidence。否则下一行取出已经复核的文件信息。"
+      ],
+      [
+        97,
+        "在同一事务中写入成功审计，记录这次答复和来源的关联。"
+      ],
+      [
+        98,
+        "new Answer 按 Java 记录类型声明的顺序填字段。generated.generated() 判断是否使用生成内容。团队这里为假，所以选择 EXTRACTIVE。"
+      ],
+      [
+        99,
+        "name() 把枚举值变成名字。List.copyOf 复制答复列表，下一行从刚复核过的文件信息中取编号、版本和当前名称组成引用。"
+      ]
+    ],
+    "outputs": [
+      [
+        "requestId",
+        "T2",
+        "这次提问的编号，可与本次操作对应。再次提问会有另一编号。"
+      ],
+      [
+        "mode",
+        "EXTRACTIVE",
+        "回答方式为原文摘取。采用生成结果时对应 GENERATED。"
+      ],
+      [
+        "status",
+        "ANSWERED",
+        "本次有可展示的答案。依据不足对应 INSUFFICIENT_EVIDENCE。"
+      ],
+      [
+        "retrieval",
+        "LEXICAL",
+        "找到资料的方法。无可发布来源时会显示 NONE。"
+      ],
+      [
+        "generation",
+        "NOT_RUN",
+        "没有运行生成器。已经摘到原文时，这个值与 ANSWERED 可以同时出现。"
+      ],
+      [
+        "answer",
+        "[\"先核对合成批次编号。\"]",
+        "字符串列表，供页面逐条展示。"
+      ],
+      [
+        "citations[0].fileId / versionId",
+        "F2 / V2",
+        "第一个引用的文件及版本编号。数组从下标 0 开始，点击引用时可定位该版资料。"
+      ],
+      [
+        "citations[0].title",
+        "合成核对 · 操作指引.txt",
+        "来源标签使用刚复核的文件名。团队引用没有提供 publishedAt，序列化会省略它。"
+      ],
+      [
+        "web",
+        "本例省略",
+        "可选网页结果。这里创建答复时没有传它。"
+      ]
+    ],
+    "failure": "乙检索时仍有 VIEW，选出段落后甲撤销了这份直接授权。如果复核时乙已无查看权，第 94 行返回依据不足，answer 和 citations 都是空列表。若会话失效，则是 401。",
+    "why": "检索和答复之间存在时间差。最后复核可以阻止已撤权的文字和文件名被送出。即使内容已经在服务器内存里，也必须以发送前的有效权限为准。"
+  },
+  {
+    "file": "HutbKnowledgeService.java",
+    "name": "ask",
+    "start": 50,
+    "end": 60,
+    "title": "校园页发送 localOnly 有什么用，模型会改写答案吗？",
+    "business": "乙换到 hutb-public，改问一个合成的校园公开问题。HutbKnowledgeController.ask 处理 /questions 请求，再调用这里。以下示例只说明返回结构，不对应真实校方资料。",
+    "inputs": [
+      [
+        "subject",
+        "乙 U2 的当前会话与本次请求信息",
+        "由控制器取得。服务端用它检查校园库访问资格。"
+      ],
+      [
+        "question",
+        "公开阅览室开放时间？",
+        "校园公开问题字符串。localMatch 会检查空值和长度，再在可读资料里找证据。"
+      ],
+      [
+        "localOnly",
+        "true",
+        "地址上的布尔参数。控制器未收到时默认 false，当前工作台的 askKnowledge 明确传 true。页面另行请求网页结果。"
+      ]
+    ],
+    "steps": [
+      [
+        51,
+        "localMatch 先对可读资料按文字相关性排名，尝试用语义进一步区分。若语义匹配没有结果，只有文字排名能确定第一名时才采用它。"
+      ],
+      [
+        52,
+        "selection 先设为 null，表示尚未选择事实条目。&& 要求既找到资料，又启用了模型，才会进入下面的代码。"
+      ],
+      [
+        55,
+        "generationEvidence 再查一次该版本是否仍已发布。map 表示有资料才把问题、标题和事实列表交给 model.select，没有就由 orElse(null) 保持空值。"
+      ],
+      [
+        58,
+        "localOnly 为真，本次 web 取 null，不调用这里的网页检索。为假时才尝试 webAnswer。这个开关并不控制工作台单独发起的 loadWeb。"
+      ],
+      [
+        59,
+        "store.answer 最后检查成员和已发布版本。若模型选了第 1 条，就从复核后的事实列表取下标 0 的原句。没选出编号时沿用资料内的事实列表。"
+      ]
+    ],
+    "outputs": [
+      [
+        "mode / status",
+        "EXTRACTIVE / ANSWERED",
+        "假设找到本地资料。即使模型参与选择，最终也展示原句。"
+      ],
+      [
+        "generation / answer",
+        "DISABLED / [\"开放时间以当日合成公告为准。\"]",
+        "假设没有启动模型且资料只有一条事实。若有模型选择结果则使用其状态。"
+      ],
+      [
+        "citations[0].fileId / versionId / title",
+        "校园文档编号 / 发布版编号 / 合成阅览说明",
+        "这里沿用引用字段名，指向校园库已发布的文档及其版本。资料来源日期一致时还可能带 publishedAt。"
+      ],
+      [
+        "web",
+        "本次省略",
+        "当 localOnly 为 true，公开网页通过另一个接口独立返回。"
+      ]
+    ],
+    "failure": "若选出资料后管理员撤下该版本，store.answer 会丢弃失效的答复和引用，返回依据不足。若最初就没命中本地资料，页面的另一条网页请求仍可能找到公开来源。",
+    "why": "把模型限制在选择原句的环节，便于读者对照引用。localOnly 让这个请求先交付本地结果，网页搜索可以独立完成。"
+  },
+  {
+    "file": "KnowledgeWorkspace.vue",
+    "name": "loadWeb",
+    "start": 111,
+    "end": 130,
+    "title": "校园页为什么先出现网页标题，过一会儿才有摘要？",
+    "business": "submit 只在校园公开库中同时调用 loadKnowledge 和 loadWeb。这里讲的是后者。浏览器先向后端请求网页搜索结果，满足条件后再向后端请求摘要。",
+    "inputs": [
+      [
+        "current",
+        "公开阅览室开放时间？",
+        "本轮提交的问题。两个 POST 请求的 JSON 正文都只含 question。"
+      ],
+      [
+        "controller",
+        "本轮 AbortController 对象",
+        "来自 submit，负责取消等待，同时用来判断迟到的结果还属于哪一轮。"
+      ]
+    ],
+    "steps": [
+      [
+        112,
+        "清空上一轮网页和摘要，把 webPhase 写成 search，告诉页面正在查找公开网页。"
+      ],
+      [
+        116,
+        "等待 findCampusWebResults 从 /api/v1/knowledge-bases/hutb-public/web-results 取回结果。后端还会判断查询是否适合联网，因此这个请求也可能得到 SKIPPED。"
+      ],
+      [
+        117,
+        "!== 表示不是同一个对象。用户已改问时直接退出，否则第 119 行先保存搜索结果，网页卡片就能先显示。"
+      ],
+      [
+        120,
+        "仅当状态为 FOUND 且存在可展示的网页引用才继续。webCitations 会排除无效地址、非 HTTP(S) 地址以及带用户名或密码的地址。"
+      ],
+      [
+        121,
+        "进度切换为 summary，向同一知识库的 /web-summary 接口请求摘要。第 123 行只有本轮仍有效且状态为 ANSWERED 才保存它。"
+      ],
+      [
+        125,
+        "出错时先排除旧请求，再处理会话和访问资格问题。普通错误若发生在搜到网页之后，第 126 行不会覆盖已经保存的网页。"
+      ],
+      [
+        128,
+        "finally 收起当前轮次的网页进度，不改变本地知识库结果的加载状态。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Promise<void> / webPhase.value",
+        "无返回正文 / search → summary → undefined",
+        "进度供界面显示。没有满足要求的来源时会跳过 summary。"
+      ],
+      [
+        "web.value.status",
+        "FOUND",
+        "发现来源。NO_OFFICIAL_SOURCE 表示没有符合条件的官方来源，SKIPPED 表示跳过联网，UNAVAILABLE 表示当前不可用。"
+      ],
+      [
+        "web.value.citations[0].title / url",
+        "合成阅览公告 / https://example.org/notice",
+        "虚构的字段示例。页面显示标题和实际域名，用户可点开核对。"
+      ],
+      [
+        "web.value.citations[0].snippet / publishedAt",
+        "合成公告摘录 / 2026-01-01",
+        "可选的网页摘录和发布时间。"
+      ],
+      [
+        "summary.value.status / answer / citations",
+        "ANSWERED / 合成摘要文字 / 对应网页引用列表",
+        "网页摘要的 answer 是单段字符串。页面还要确认至少一个摘要引用地址与可展示网页一致，才会显示摘要。"
+      ]
+    ],
+    "failure": "如果网页搜索成功，接着摘要请求超时，第 126 行看到已有 web.value，就保留网页供读者查阅。若这次返回的是 401，handleAccessFailure 则清空整轮并通知上层会话已失效。",
+    "why": "搜索和摘要的失败原因可能不同。先给出处，摘要失败时读者仍能查看原始网页。要求摘要对应可见来源，也便于核实文字。"
+  },
+  {
+    "file": "UploadFilePanel.vue",
+    "name": "suggest",
+    "start": 127,
+    "end": 160,
+    "title": "甲点获取分级建议时，浏览器把文件传给模型了吗？",
+    "business": "回到上传面板。甲 U1 另行载入一份内置合成 TXT 样例，想在上传前参考建议密级。suggest 只发出建议请求，采用建议和正式上传分别由 adoptSuggestion 和 upload 处理。",
+    "inputs": [
+      [
+        "selected.value",
+        "已载入的合成 TXT 文件",
+        "页面当前选中的 File 对象。此处只检查是否已经选择文件。"
+      ],
+      [
+        "loadedFixture.value",
+        "INTERNAL_GUIDE",
+        "已载入的内置样例编号，供服务端找到同一份合成文本。"
+      ],
+      [
+        "sample.value",
+        "另一种用法下可选 INTERNAL_GUIDE",
+        "固定模拟场景。没有载入内置样例时才会走这条路径，模拟结果按场景映射。"
+      ],
+      [
+        "limits.value.localClassificationEnabled / mockSuggestionsEnabled.value",
+        "true / false",
+        "前者允许内置样例使用本机模型。后者是页面算出的模拟开关，仅在允许演示且本机模型关闭时为真。"
+      ]
+    ],
+    "steps": [
+      [
+        128,
+        "先把当前样例编号保存到 fixture。没有文件、正在上传或正在加载样例时直接退出。第 130 行还按所选方式检查对应功能是否开启。"
+      ],
+      [
+        131,
+        "问号表达式只会选一边。载入样例就构造 { fixtureId: fixture }，否则构造 { sample: sample.value }。这两个小对象都不含文件正文。"
+      ],
+      [
+        132,
+        "清除旧建议，给本次请求建立独立控制器并显示等待状态。第 136 行设置取消计时器，内置样例等 10000 毫秒，固定模拟等 5000 毫秒。"
+      ],
+      [
+        138,
+        "requestClassification 把选中的对象作为 JSON 发往 /api/v1/file-classification-suggestions。await 等待响应，再把可选的过期时间解析成毫秒时间值。"
+      ],
+      [
+        140,
+        "检查来源是否和请求方式相符、是否有请求编号、状态是否可识别。AVAILABLE 还要有页面认识的密级。本机模型另需版本号和仍有效的截止时间。"
+      ],
+      [
+        146,
+        "如果期间换了文件或请求，就忽略旧回复。否则保存建议，有截止时间就安排到期清理。"
+      ],
+      [
+        151,
+        "登录过期交给 sessionExpired 处理，其他异常提示手动选密级。finally 负责清理超时计时器，并结束本轮等待状态。"
+      ]
+    ],
+    "outputs": [
+      [
+        "Promise<void> / suggestion.value",
+        "无直接返回值 / 建议对象",
+        "界面从 suggestion 读取来源、密级、说明和编号。即使拿到建议，也要由用户决定是否采用。"
+      ],
+      [
+        "suggestion.value.requestId",
+        "T3",
+        "建议请求的编号。正式上传时若仍保存着建议，upload 会把它作为 classificationRequestId 发送。"
+      ],
+      [
+        "suggesting.value / suggestionError.value",
+        "false / 成功时为空",
+        "控制加载标记和错误提示。"
+      ]
+    ],
+    "failure": "假设返回 AVAILABLE，但 suggestedSecurityLevel 是页面不认识的字符串，第 141 行检查失败，随后抛出错误并走手动选择提示，不会自动写入密级。",
+    "why": "把建议与正式上传分开，页面就能展示模拟或内置样例的结果，同时保留用户最终确认的步骤。普通用户文件的正文不会被这次建议请求送去分类。"
+  },
+  {
+    "file": "ClassificationController.java",
+    "name": "classify",
+    "start": 40,
+    "end": 55,
+    "title": "同样是 INTERNAL_GUIDE，写在 fixtureId 和 sample 里有什么区别？",
+    "business": "上传面板的 requestClassification 调用这个 POST 接口。控制器通过唯一的字段名，判断甲要让本机模型分析内置样例，还是查看固定模拟结果。",
+    "inputs": [
+      [
+        "input.fixtureId",
+        "INTERNAL_GUIDE",
+        "第一种请求。JsonNode 表示收到的 JSON 数据。这个字段指定项目内置的合成 TXT 样例。"
+      ],
+      [
+        "input.sample",
+        "INTERNAL_GUIDE",
+        "第二种请求。只需要一个模拟场景编号，不能与 fixtureId 同时出现。"
+      ],
+      [
+        "request",
+        "甲 U1 的本轮请求 T3",
+        "服务器收到的 HTTP 请求对象。call(request) 从中取得当前操作者和请求编号。"
+      ]
+    ],
+    "steps": [
+      [
+        41,
+        "先检查演示功能开关。未启用时抛出 404 NOT_FOUND。"
+      ],
+      [
+        42,
+        "要求 input 是一个对象且只有一个字段。!= 1 表示数量不等于 1，空对象和带额外字段的对象都会被拒绝。"
+      ],
+      [
+        43,
+        "path 读取指定字段，isString 检查它是不是字符串。如果给了 fixtureId，就继续检查本机分类是否已启用。"
+      ],
+      [
+        46,
+        "Fixture.valueOf 把文字编号换成代码预先列好的枚举值。不存在的编号会抛出异常，catch 把它转换成输入错误。"
+      ],
+      [
+        48,
+        "本机分支把样例编号交给 suggestFromLocalModel。它检查上传资格，运行本机分类，记录状态并计算可引用的截止时间。return 后不会再跑模拟分支。"
+      ],
+      [
+        50,
+        "其余请求必须提供字符串 sample。换成合法枚举后调用 suggestClassification，它按固定映射给结果。例如 INTERNAL_GUIDE 对应 INTERNAL，UNAVAILABLE 用来演示无法建议。"
+      ]
+    ],
+    "outputs": [
+      [
+        "requestId",
+        "T3",
+        "本次建议请求的编号，演示用短名代替 UUID。后续上传可用它关联这一条记录。"
+      ],
+      [
+        "source",
+        "LOCAL_MODEL 或 LOCAL_MOCK",
+        "分别表示本机模型分析内置样例或固定模拟。前端按请求方式核对来源。"
+      ],
+      [
+        "status",
+        "AVAILABLE",
+        "表示拿到了建议。UNAVAILABLE 表示此次无法建议，页面会提醒用户手动选择。"
+      ],
+      [
+        "suggestedSecurityLevel",
+        "INTERNAL",
+        "代表内部密级。此处是假设的模型结果，在模拟分支则由映射确定。无法建议时值为 null。"
+      ],
+      [
+        "reason",
+        "本机中文文本分类模型已分析内置合成 TXT，请确认最终密级。",
+        "界面展示的固定说明文字，来源是服务端代码。"
+      ],
+      [
+        "modelVersion",
+        "miyu-zh-v1",
+        "本机模型版本标记，固定模拟时为 null。"
+      ],
+      [
+        "expiresAt",
+        "2026-01-01T01:02:00Z",
+        "假设本机推理在 01:00:00 UTC 结束，按代码再加 120 秒。Z 表示 UTC。固定模拟时为 null。"
+      ]
+    ],
+    "failure": "同时传 fixtureId 和 sample，哪怕值一样，input.size() 也会等于 2，第 42 行立即拒绝并返回 400 INVALID_INPUT。只有 fixtureId 但本机功能未启用时，会在第 44 行触发 404。",
+    "why": "由字段名选择路径，能区分固定演示和实际运行本机模型的结果。只接受预先定义的编号，也让服务端清楚要处理哪份内置样例。"
+  },
+  {
+    "file": "FileServiceImpl.java",
+    "name": "classificationAudit",
+    "start": 125,
+    "end": 136,
+    "title": "甲最终改选了密级，上传时怎样记录之前那条建议？",
+    "business": "甲在正式上传里带上建议编号 T3。FileServiceImpl.upload 通过上传资格和文件规则检查后，在写入正文前调用本函数。它核实建议引用是否有效，并为稍后的 FILE_UPLOAD 审计准备数据。",
+    "inputs": [
+      [
+        "owner",
+        "U1",
+        "上传者甲的账号编号，来自服务端确认的上传身份。"
+      ],
+      [
+        "body",
+        "与内置 INTERNAL_GUIDE 样例相同的字节",
+        "正式上传的文件内容。byte[] 是字节数组，用来核对是否仍是本机模型当时分析的那份内置样例。"
+      ],
+      [
+        "level",
+        "CONFIDENTIAL",
+        "上传表单 securityLevel 中用户最终确认的密级。假设建议为 INTERNAL，甲改选了 CONFIDENTIAL。"
+      ],
+      [
+        "suggestionRequest",
+        "T3",
+        "控制器从表单的 classificationRequestId 取得，用于找到之前的建议。没有携带时为 null。"
+      ],
+      [
+        "observedAt",
+        "2026-01-01 01:01:00",
+        "本次上传检查采用的服务端时间。例子与前面截止时间使用同一时间基准。"
+      ]
+    ],
+    "steps": [
+      [
+        127,
+        "如果没有建议编号，直接生成 NOT_REQUESTED 和用户确认的密级。这条路径无需查建议记录。"
+      ],
+      [
+        128,
+        "AuditEventRepository.priorSuggestion 在 audit_events 查找同一账号、同一请求编号的建议。建议状态可为 AVAILABLE 或 UNAVAILABLE。"
+      ],
+      [
+        128,
+        "仓库的 NOT EXISTS 条件排除已被上传关联过的建议，已使用一次的建议无法再次关联。"
+      ],
+      [
+        129,
+        "仓库返回 Optional，表示最多一条候选。找不到时 orElseThrow 抛出 422 CLASSIFICATION_REFERENCE_INVALID，正式上传在写入正文前中止。"
+      ],
+      [
+        131,
+        "只有记录里带 fixture 的本机样例需要额外核对。检查时间必须严格早于截止时间，Arrays.equals 还要逐字节确认上传内容与内置样例一致。"
+      ],
+      [
+        135,
+        "创建 ClassificationAudit，保留之前的建议状态、用户确认的密级和关联编号。这里没有把建议密级覆盖到 level 上。上传流程随后用 level 保存文件密级并写审计。"
+      ]
+    ],
+    "outputs": [
+      [
+        "ClassificationAudit.status",
+        "AVAILABLE",
+        "此前的建议是否可用。这个值不能说明用户是否采纳了建议。"
+      ],
+      [
+        "confirmedLevel",
+        "CONFIDENTIAL",
+        "甲实际确认的密级，供 FILE_UPLOAD 审计记录。"
+      ],
+      [
+        "suggestionRequest",
+        "T3",
+        "关联到原建议记录。这里返回的是后端内部对象，浏览器收到的上传成功结果由控制器另行查询成 FileView。"
+      ],
+      [
+        "fixture / expiresAt",
+        "null / null",
+        "原建议记录已有的样例编号和截止时间不再复制进这次上传记录。"
+      ]
+    ],
+    "failure": "若截止时间是 01:02:00，服务端检查时也正好是 01:02:00，isBefore 返回假，前面的 ! 把它变成真，第 133 行拒绝上传。只修改一个字节而继续引用这条本机建议，也会触发同一错误。",
+    "why": "保留建议和最终决定的区别，审计时才能看出甲最后确认了什么。把本机建议关联到用户、具体样例、有效期和一次成功上传，可以避免把旧建议误记在另一份文件上。"
+  }
+]

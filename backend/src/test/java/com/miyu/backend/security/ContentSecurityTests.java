@@ -1,0 +1,435 @@
+package com.miyu.backend.security;
+
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.vo.Decision;
+import com.miyu.backend.pojo.vo.FileInfo;
+import com.miyu.backend.service.AccessRequestService;
+import com.miyu.backend.service.ApprovalService;
+import com.miyu.backend.service.FileService;
+import com.miyu.backend.service.ShareService;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.transaction.AfterTransaction;
+import org.springframework.test.context.transaction.BeforeTransaction;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 四个文件正文入口的权限与审计验收。先由业务服务准备合成文件、授权和分享，
+ * 再通过 MockMvc 走实际拦截器、会话、控制器与 MySQL，逐请求比对响应和审计。
+ * 测试只模拟安全连接标志和业务时间，TLS 协商另由本机 HTTPS 验收。
+ */
+@EnabledIfEnvironmentVariable(named = "MIYU_TEST_MYSQL", matches = "true")
+@ActiveProfiles({"mysql", "https"})
+@SpringBootTest(properties = {"server.ssl.enabled=false", "miyu.https.demo=false"})
+@Transactional
+class ContentSecurityTests {
+    private static final String IP = "127.0.0.1";
+    private static final Instant START = Instant.parse("2026-12-12T00:00:00Z");
+    private static final Instant EXPIRY = START.plusSeconds(120);
+    private static final String MARKER = "synthetic-content-" + UUID.randomUUID();
+    private static final byte[] BODY = MARKER.getBytes(StandardCharsets.UTF_8);
+    private static final byte[] FILE_KEY = randomKey();
+    @TempDir static Path directory;
+
+    @Autowired WebApplicationContext context;
+    @Autowired Environment environment;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcClient db;
+    @Autowired LocalSessions sessions;
+    @Autowired FileService files;
+    @Autowired private AccessRequestService accessRequests;
+    @Autowired private ApprovalService approvalService;
+    @Autowired ShareService shares;
+    @MockitoBean Clock clock;
+
+    private final UUID department = UUID.randomUUID();
+    private final UUID owner = UUID.randomUUID();
+    private final UUID reader = UUID.randomUUID();
+    private final UUID approver = UUID.randomUUID();
+    private final UUID auditor = UUID.randomUUID();
+    private final String password = UUID.randomUUID().toString();
+    private JdbcClient fixtures;
+    private MockMvc http;
+    private FileInfo file;
+    private final Set<String> traces = new HashSet<>();
+    private final Set<Route> allowed = EnumSet.noneOf(Route.class);
+    private final Set<Route> denied = EnumSet.noneOf(Route.class);
+    private int audited;
+    private int successes;
+
+    /** 枚举名同时是审计动作。分母只包含本轮预先列明的四个正文入口。 */
+    private enum Route {
+        FILE_VIEW("/files/{id}/preview", "text/plain"),
+        FILE_DOWNLOAD("/files/{id}/download", "application/octet-stream"),
+        SHARE_PREVIEW("/public/shares/{id}/preview", "image/png"),
+        SHARE_DOWNLOAD("/public/shares/{id}/download", "application/octet-stream");
+
+        final String path;
+        final String mediaType;
+
+        Route(String path, String mediaType) {
+            this.path = path;
+            this.mediaType = mediaType;
+        }
+    }
+
+    private static byte[] randomKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return key;
+    }
+
+    @DynamicPropertySource
+    static void isolateStorage(DynamicPropertyRegistry properties) {
+        String signingKey = Base64.getEncoder().encodeToString(randomKey());
+        properties.add("MIYU_SESSION_SIGNING_KEY", () -> signingKey);
+        properties.add("MIYU_FILE_STORAGE_KEY", () -> Base64.getEncoder().encodeToString(FILE_KEY));
+        properties.add("miyu.storage.directory", () -> directory.resolve("objects").toString());
+        properties.add("miyu.https.parts", () -> directory.resolve("parts").toString());
+    }
+
+    /** 只有建立与移除合成账号需要迁移账号。业务数据、会话及审计使用应用账号，在测试事务结束时回滚。 */
+    @BeforeTransaction
+    void seedAccounts() {
+        fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成正文验收组')").param(department.toString()).update();
+        String hash = new BCryptPasswordEncoder(4).encode(password);
+        for (UUID id : List.of(owner, reader, approver, auditor)) {
+            fixtures.sql("""
+                    INSERT INTO accounts (id, department_id, username, display_name, email, password_hash, status)
+                    VALUES (?, ?, ?, '合成验收账号', ?, ?, 'ACTIVE')
+                    """).params(id.toString(), department.toString(), id.toString(), id + "@example.invalid", hash).update();
+            String role = id.equals(approver) ? "ADMIN" : id.equals(auditor) ? "AUDITOR" : "EMPLOYEE";
+            fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, ?)").params(id.toString(), role).update();
+        }
+        http = MockMvcBuilders.webAppContextSetup(context).build();
+    }
+
+    @AfterTransaction
+    void removeAccounts() {
+        fixtures.sql("DELETE r FROM account_roles r JOIN accounts a ON a.id=r.account_id WHERE a.department_id=?")
+                .param(department.toString()).update();
+        fixtures.sql("DELETE FROM accounts WHERE department_id=?").param(department.toString()).update();
+        fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
+    }
+
+    @Test
+    void verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成正文.txt", BODY, "INTERNAL", reader);
+        verifyEncryptedObject();
+        var recipient = login(reader);
+        var observer = login(auditor);
+        var preview = invite("PREVIEW");
+        var download = invite("DOWNLOAD");
+
+        // 无登录在拦截器即被拒绝，不计入已识别主体的文件业务审计分母。
+        for (Route route : Route.values()) {
+            verify(route, null, route.name().startsWith("SHARE_") ? preview : null, null,
+                    401, "UNAUTHENTICATED", null);
+        }
+        // 审计职责与正文权限相互独立。被指定可申请、受邀但尚未兑换，也都不能交付正文。
+        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+            verify(route, observer, null, null, 404, "NOT_FOUND", "NOT_FOUND");
+            verify(route, recipient, null, null, 403, "ACCESS_REQUESTABLE", "NO_GRANT");
+        }
+        for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
+            verify(route, observer, download, null, 403, "SHARE_AUDIENCE_DENIED", "SHARE_AUDIENCE_DENIED");
+            verify(route, recipient, download, null, 401, "INVALID_SHARE_TICKET", "INVALID_SHARE_TICKET");
+        }
+
+        var viewGrant = approve("VIEW");
+        verify(Route.FILE_VIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
+        verify(Route.FILE_DOWNLOAD, recipient, null, null, 403, "DOWNLOAD_NOT_GRANTED", "DOWNLOAD_NOT_GRANTED");
+        var downloadGrant = approve("DOWNLOAD");
+
+        // 直接 ACL 已允许下载，分享仍须按仅预览政策返回栅格图，不能借用直接下载权。
+        preview.redeem(recipient);
+        verify(Route.SHARE_PREVIEW, recipient, preview, null, 200, null, null);
+        verify(Route.SHARE_DOWNLOAD, recipient, preview, null, 403, "DOWNLOAD_NOT_GRANTED", "DOWNLOAD_NOT_GRANTED");
+        shares.revokeInvitation(call(owner), preview.id, reader);
+        for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
+            verify(route, recipient, preview, null, 403, "SHARE_INVITATION_REVOKED", "SHARE_INVITATION_REVOKED");
+        }
+        verify(Route.FILE_VIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
+        verify(Route.FILE_DOWNLOAD, recipient, null, downloadGrant, 200, null, "ACL_ACTIVE");
+
+        // 撤销查看权时，即使另有下载 ACL 也不能直接读。先前独立领取的下载分享仍然有效。
+        download.redeem(recipient);
+        approvalService.revoke(call(owner), file.id(), viewGrant.decision().grantId());
+        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+            verify(route, recipient, null, viewGrant, 403, "ACL_REVOKED", "ACL_REVOKED");
+        }
+        for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
+            verify(route, recipient, download, null, 200, null, null);
+        }
+        shares.revoke(call(owner), download.id);
+        for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
+            verify(route, recipient, download, null, 410, "SHARE_UNAVAILABLE", "SHARE_REVOKED");
+        }
+
+        // 令新授权创建时间晚于旧授权，精确推进到两条路径共同的截止时间，不靠等待或实际系统时钟。
+        when(clock.instant()).thenReturn(START.plusSeconds(1));
+        var renewed = approve("VIEW");
+        var expiring = invite("DOWNLOAD");
+        expiring.redeem(recipient);
+        when(clock.instant()).thenReturn(EXPIRY);
+        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+            verify(route, recipient, null, renewed, 403, "ACL_EXPIRED", "ACL_EXPIRED");
+        }
+        for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
+            verify(route, recipient, expiring, null, 410, "SHARE_UNAVAILABLE", "SHARE_EXPIRED");
+        }
+
+        assertThat(allowed).containsExactlyInAnyOrder(Route.values());
+        assertThat(denied).containsExactlyInAnyOrder(Route.values());
+        assertThat(traces).hasSize(30);
+        assertThat(successes).isEqualTo(6);
+        assertThat(audited).isEqualTo(26);
+    }
+
+    /**
+     * 从 HTTP 层串联拆分后的控制器。只通过上一步响应取得文件、申请和授权编号，
+     * 避免直接调用服务时漏掉请求绑定、权限范围、返回字段或路由错误。
+     */
+    @Test
+    void followsOneApplicationFromUploadThroughRevocationAndAudit() throws Exception {
+        when(clock.instant()).thenReturn(Instant.now());
+        var uploader = login(owner);
+        var applicant = login(reader);
+        var reviewer = login(approver);
+        var observer = login(auditor);
+        var upload = multipart("/api/v1/files")
+                .file(new MockMultipartFile("file", "分层验收.txt", "text/plain", BODY))
+                .param("securityLevel", "INTERNAL").param("requestApplicantId", reader.toString());
+        var saved = send(uploader, upload, 201);
+        String id = saved.get("id").asString();
+        assertThat(saved.get("requestApplicantId").asString()).isEqualTo(reader.toString());
+
+        var submitted = send(applicant, post("/api/v1/files/{id}/access-requests", id)
+                .contentType("application/json").content("""
+                    {"permissions":["VIEW","DOWNLOAD"],"reason":"合成验收"}
+                    """), 201);
+        assertThat(submitted.get("status").asString()).isEqualTo("PENDING");
+        String request = submitted.get("id").asString();
+        var mine = send(applicant, get("/api/v1/access-requests").param("fileId", id), 200);
+        assertThat(mine.get("items").get(0).get("id").asString()).isEqualTo(request);
+        send(applicant, get("/api/v1/access-requests").param("scope", "REVIEW"), 403);
+        send(reviewer, get("/api/v1/access-requests").param("scope", "REVIEW").param("fileId", id), 400);
+
+        // 显式 null 应被拒绝且不改申请状态。省略字段后可按默认期限批准同一笔申请。
+        String decision = "/api/v1/access-requests/{id}/decisions";
+        send(reviewer, post(decision, request).contentType("application/json")
+                .content("""
+                    {"decision":"APPROVE","expiresAt":null}
+                    """), 422);
+        var approved = send(reviewer, post(decision, request).contentType("application/json")
+                .content("""
+                    {"decision":"APPROVE"}
+                    """), 200);
+        assertThat(approved.get("status").asString()).isEqualTo("APPROVED");
+        String grant = approved.get("aclId").asString();
+        assertThat(send(uploader, get("/api/v1/files/{id}/acl", id), 200).get(0).get("id").asString()).isEqualTo(grant);
+        var bytes = http.perform(get("/api/v1/files/{id}/download", id).secure(true)
+                        .header("Authorization", applicant.authorization()))
+                .andExpect(status().is(200)).andReturn().getResponse().getContentAsByteArray();
+        assertThat(bytes).containsExactly(BODY);
+        http.perform(delete("/api/v1/files/{id}/acl/{grant}", id, grant).secure(true)
+                .header("Authorization", uploader.authorization())).andExpect(status().is(204));
+        var denied = send(applicant, get("/api/v1/files/{id}/download", id), 403);
+        assertThat(denied.get("code").asString()).isEqualTo("ACL_REVOKED");
+        var events = send(observer, get("/api/v1/audit-events").param("q", denied.get("requestId").asString()), 200);
+        var event = events.get("items").get(0);
+        assertThat(event.get("accessRequestId").asString()).isEqualTo(request);
+        assertThat(event.get("aclId").asString()).isEqualTo(grant);
+        assertThat(event.get("outcome").asString()).isEqualTo("DENIED");
+    }
+
+    /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */
+    private JsonNode send(Client client, AbstractMockHttpServletRequestBuilder<?> request, int expected) throws Exception {
+        var response = http.perform(request.secure(true).header("Authorization", client.authorization()))
+                .andExpect(status().is(expected)).andReturn().getResponse();
+        return json.readTree(response.getContentAsByteArray());
+    }
+
+    private static RequestContext call(UUID account) {
+        return new RequestContext(account, UUID.randomUUID(), IP);
+    }
+
+    /** 从真实会话服务取得签名身份，仅在内存中交给请求构造器。验证码另有登录接口测试。 */
+    private Client login(UUID account) {
+        var issued = sessions.login(null, account + "@example.invalid", password, false, UUID.randomUUID(), IP);
+        return new Client(account, "Bearer " + issued.body().accessToken());
+    }
+
+    private record Client(UUID account, String authorization) {
+        @Override public String toString() { return "合成会话"; }
+    }
+
+    private record Grant(Decision decision, String permission) {}
+
+    private Grant approve(String permission) {
+        UUID request = accessRequests.request(call(reader), file.id(), "VIEW".equals(permission), "DOWNLOAD".equals(permission), "合成访问申请");
+        return new Grant(approvalService.decide(call(approver), request, true, EXPIRY, null), permission);
+    }
+
+    private Invitation invite(String permission) {
+        return new Invitation(shares.create(call(owner), new ShareService.Input(file.id(), "INVITED",
+                List.of(reader), permission, EXPIRY, null, true, null)));
+    }
+
+    /** 分享链接、访问票据只用于业务调用，断言和审计关联都使用内部编号。 */
+    private class Invitation {
+        final UUID id;
+        final String link;
+        final List<String> permissions;
+        String ticket;
+
+        Invitation(ShareService.Created created) {
+            id = created.share().id();
+            link = created.linkToken();
+            permissions = "DOWNLOAD".equals(created.share().permission()) ? List.of("VIEW", "DOWNLOAD") : List.of("VIEW");
+        }
+
+        void redeem(Client recipient) {
+            UUID session = sessions.identity(recipient.authorization(), false).session();
+            ticket = shares.redeem(call(recipient.account()), session, link, null).accessTicket();
+        }
+    }
+
+    /** 对每次请求单独检查返回类型、正文和追踪号；拒绝时验证错误信封及正文标记，排除原件和预览交付。 */
+    private void verify(Route route, Client client, Invitation invitation, Grant grant,
+                        int expected, String code, String reason) throws Exception {
+        var request = get("/api/v1" + route.path, invitation == null ? file.id() : invitation.link).secure(true);
+        if (client != null) request.header("Authorization", client.authorization());
+        if (invitation != null && invitation.ticket != null) request.header("X-Share-Ticket", invitation.ticket);
+        var response = http.perform(request).andExpect(status().is(expected)).andReturn().getResponse();
+        String trace = response.getHeader("X-Request-Id");
+        assertThat(trace).isNotBlank();
+        assertThat(traces.add(trace)).as("每次读取应有独立追踪号").isTrue();
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        if (expected == 200) {
+            verifyPayload(route, response);
+            allowed.add(route);
+            successes++;
+        } else {
+            assertThat(response.getContentType()).startsWith("application/json");
+            assertThat(response.getHeader("Content-Disposition")).isNull();
+            byte[] bytes = response.getContentAsByteArray();
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            assertThat(text.contains(MARKER) || text.contains(Base64.getEncoder().encodeToString(BODY))).isFalse();
+            var error = json.readTree(bytes);
+            assertThat(error.propertyNames()).containsExactlyInAnyOrder("code", "message", "details", "requestId");
+            assertThat(error.get("details").isObject()).isTrue();
+            assertThat(error.get("details").propertyNames()).isSubsetOf("reasonCode", "requestablePermissions", "status");
+            assertThat(error.get("code").asString()).isEqualTo(code);
+            assertThat(error.get("requestId").asString()).isEqualTo(trace);
+            if (client != null) denied.add(route);
+        }
+        if (client == null) return;
+        verifyAudit(trace, route, client, invitation, grant, expected == 200, reason);
+        audited++;
+    }
+
+    /** 同一追踪号必须恰好有一个可关联的正文事件。成功的分享读取允许原因为空，拒绝原因逐例匹配。 */
+    private void verifyAudit(String trace, Route route, Client client, Invitation invitation, Grant grant,
+                             boolean success, String reason) throws Exception {
+        var event = db.sql("""
+                SELECT category, action, outcome, actor_id, subject_id, target_id, reason_code, share_id,
+                       access_request_id, acl_id, source_ip, occurred_at, expires_at, permissions
+                FROM audit_events WHERE request_id = ?
+                """).param(trace).query().singleRow();
+        // 明确区分授权本身允许的动作与本次实际请求动作，例如仅预览的邀请被拒下载时仍只记录 VIEW。
+        var permissions = invitation != null ? invitation.permissions : grant == null ? List.of() : List.of(grant.permission());
+        assertThat(json.readTree((String) event.get("permissions"))).isEqualTo(json.valueToTree(permissions));
+        assertThat(event).containsEntry("category", invitation == null ? "FILE" : "SHARE")
+                .containsEntry("action", route.name()).containsEntry("outcome", success ? "SUCCESS" : "DENIED")
+                .containsEntry("actor_id", client.account().toString()).containsEntry("subject_id", client.account().toString())
+                .containsEntry("target_id", file.id().toString()).containsEntry("reason_code", reason)
+                .containsEntry("share_id", invitation == null ? null : invitation.id.toString())
+                .containsEntry("access_request_id", grant == null ? null : grant.decision().requestId().toString())
+                .containsEntry("acl_id", grant == null ? null : grant.decision().grantId().toString())
+                .containsEntry("source_ip", IP)
+                .containsEntry("occurred_at", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
+                .containsEntry("expires_at", grant == null && invitation == null ? null : LocalDateTime.ofInstant(EXPIRY, ZoneOffset.UTC));
+    }
+
+    private void verifyPayload(Route route, MockHttpServletResponse response) throws Exception {
+        assertThat(response.getContentType()).startsWith(route.mediaType);
+        boolean download = route == Route.FILE_DOWNLOAD || route == Route.SHARE_DOWNLOAD;
+        assertThat(response.getHeader("Content-Disposition")).startsWith(download ? "attachment" : "inline");
+        byte[] bytes = response.getContentAsByteArray();
+        if (route == Route.SHARE_PREVIEW) {
+            assertThat(ImageIO.read(new ByteArrayInputStream(bytes))).isNotNull();
+            assertThat(new String(bytes, StandardCharsets.ISO_8859_1)).doesNotContain(MARKER);
+        } else {
+            assertThat(bytes).containsExactly(BODY);
+        }
+    }
+
+    /** 仅对本次合成版本独立复核密文、认证标签、关联数据与摘要，不据此推断其他字段或备份的加密范围。 */
+    private void verifyEncryptedObject() throws Exception {
+        var version = db.sql("""
+                SELECT storage_key, cipher_nonce, sha256, size_bytes FROM file_versions WHERE id = ? AND file_id = ?
+                """).params(file.versionId().toString(), file.id().toString()).query().singleRow();
+        String key = (String) version.get("storage_key");
+        byte[] ciphertext = Files.readAllBytes(directory.resolve("objects").resolve(UUID.fromString(key).toString()));
+        assertThat(ciphertext).hasSize(BODY.length + 16);
+        assertThat(new String(ciphertext, StandardCharsets.ISO_8859_1)).doesNotContain(MARKER);
+        byte[] nonce = (byte[]) version.get("cipher_nonce");
+        assertThat(nonce).hasSize(12);
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(FILE_KEY, "AES"), new GCMParameterSpec(128, nonce));
+        cipher.updateAAD(key.getBytes(StandardCharsets.US_ASCII));
+        assertThat(cipher.doFinal(ciphertext)).containsExactly(BODY);
+        assertThat(version.get("size_bytes")).isEqualTo((long) BODY.length);
+        assertThat((byte[]) version.get("sha256")).containsExactly(MessageDigest.getInstance("SHA-256").digest(BODY));
+    }
+}

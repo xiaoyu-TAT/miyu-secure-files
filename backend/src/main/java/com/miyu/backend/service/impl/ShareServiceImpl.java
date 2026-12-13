@@ -1,0 +1,370 @@
+package com.miyu.backend.service.impl;
+
+import com.miyu.backend.exception.FileWorkflowException;
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.entity.Share;
+import com.miyu.backend.pojo.entity.ShareTarget;
+import com.miyu.backend.pojo.entity.ContentVersion;
+import com.miyu.backend.pojo.vo.FileInfo;
+import com.miyu.backend.pojo.vo.FilePayload;
+import com.miyu.backend.repository.ShareRepository;
+import com.miyu.backend.repository.ShareRepository.Locator;
+import com.miyu.backend.security.ShareAuthority;
+import com.miyu.backend.repository.FileRepository;
+import com.miyu.backend.service.ShareService;
+import com.miyu.backend.storage.PrivateFileStorage;
+import com.miyu.backend.storage.SharedPreview;
+import com.miyu.backend.storage.UploadPolicy;
+import com.miyu.backend.utils.BusinessTime;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 从 ShareController 接收请求，交给 ShareAuthority 检查授权，使用 ShareRepository 读写邀请。
+ * 管理指定企业账号的邀请、兑换和内容访问。变更统一先锁文件再锁分享；
+ * 业务拒绝保留审计及已经确认的永久终止状态，意外错误回滚整个事务。
+ */
+@Service
+@Profile("mysql")
+@Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
+public class ShareServiceImpl implements ShareService {
+    private static final Duration TICKET_TTL = Duration.ofMinutes(5);
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final List<String> STATUSES = List.of("ACTIVE", "EXPIRED", "EXHAUSTED", "REVOKED", "UNAVAILABLE");
+
+    private final ShareRepository shares;
+    private final ShareAuthority authority;
+    private final FileRepository files;
+    private final PrivateFileStorage storage;
+    private final BusinessTime time;
+    private final SecureRandom random = new SecureRandom();
+    private final Pbkdf2PasswordEncoder passwords = Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
+    private final BCryptPasswordEncoder previousPasswords = new BCryptPasswordEncoder();
+
+    ShareServiceImpl(ShareRepository shares, ShareAuthority authority, FileRepository files,
+                     PrivateFileStorage storage, BusinessTime time) {
+        this.shares = shares;
+        this.authority = authority;
+        this.files = files;
+        this.storage = storage;
+        this.time = time;
+    }
+
+    private record Locked(Share share, ShareTarget file) {}
+
+    @Override
+    public Created create(RequestContext call, Input input) {
+        if (input.fileId() == null || input.audience() == null || input.expiresAt() == null
+                || input.inviteeIds() == null || input.inviteeIds().isEmpty()
+                || input.inviteeIds().stream().anyMatch(Objects::isNull)
+                || input.inviteeIds().size() != new HashSet<>(input.inviteeIds()).size()
+                || (!"PREVIEW".equals(input.permission()) && !"DOWNLOAD".equals(input.permission()))
+                || (input.maxAccessCount() != null && (input.maxAccessCount() < 1 || input.maxAccessCount() > 10000))) {
+            throw error(400, "INVALID_INPUT");
+        }
+        boolean download = "DOWNLOAD".equals(input.permission());
+        if (!"INVITED".equals(input.audience())) throw error(422, "POLICY_BLOCKED");
+        if (input.password() != null && !validPassword(input.password())) throw error(400, "INVALID_INPUT");
+        // 与角色撤权使用同一账号锁，防止撤权已扫描完旧分享后又提交一个先前获准的新分享。
+        shares.lockCreator(call.actorId());
+        var target = findFile(input.fileId(), true);
+        var now = time.now();
+        if (!authority.continuous(input.fileId(), target.info().owner(), call.actorId(), download, now, now)) {
+            authority.audit(call, "SHARE_CREATED", "DENIED", input.fileId(), null, call.actorId(),
+                    null, "NO_GRANT", download, null, now);
+            throw error(403, "FORBIDDEN");
+        }
+        if (!target.allowed() || input.inviteeIds().stream().anyMatch(id -> id.equals(call.actorId()) || !authority.canWorkWithFiles(id))) {
+            throw error(422, "POLICY_BLOCKED");
+        }
+        if (!download && !UploadPolicy.canPreview(target.mediaType())) throw error(415, "PREVIEW_UNSUPPORTED");
+        var expiry = LocalDateTime.ofInstant(input.expiresAt().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+        if (!expiry.isAfter(now) || expiry.isAfter(now.plusDays(MAX_DAYS))) throw error(422, "SHARE_EXPIRY_INVALID");
+        var id = UUID.randomUUID();
+        var token = mint();
+        var hash = input.password() == null ? null : passwords.encode(input.password());
+        var share = new Share(id, input.fileId(), call.actorId(), input.permission(), hash,
+                input.watermark() == null || input.watermark(), now, expiry, input.maxAccessCount(), 0, null);
+        shares.insert(share, digest(token));
+        for (var invitee : input.inviteeIds()) {
+            shares.invite(id, invitee);
+            audit(call, share, "SHARE_CREATED", "SUCCESS", invitee, null, now);
+        }
+        return new Created(view(share, target, "ACTIVE", null), token);
+    }
+
+    @Override
+    public Page list(RequestContext call, String status, int page, int size) {
+        if (page < 1 || size < 1 || size > 100 || (status != null && !STATUSES.contains(status))) throw error(400, "INVALID_INPUT");
+        requireFilePermission(call);
+        var observed = time.now();
+        var mine = shares.findByCreator(call.actorId());
+        // 列表按观察时点计算状态。详情和所有写操作在文件锁内保存创建者失权终止。
+        record Listing(Share share, ShareTarget file, String status) {}
+        var entries = mine.stream().map(share -> {
+            var file = findFile(share.file(), false);
+            return new Listing(share, file, status(share, file, observed, false));
+        }).filter(entry -> status == null || status.equals(entry.status())).toList();
+        var items = entries.stream().skip((long) (page - 1) * size).limit(size).map(entry ->
+                view(entry.share(), entry.file(), entry.status(), reason(entry.share(), entry.status()))).toList();
+        return new Page(items, page, size, entries.size());
+    }
+
+    @Override
+    public View detail(RequestContext call, UUID id) {
+        Locked locked = owned(call, id);
+        var status = reconcile(call, locked, time.now(), false);
+        return view(locked.share(), locked.file(), status, reason(locked.share(), status));
+    }
+
+    @Override
+    public void revoke(RequestContext call, UUID id) {
+        var locked = owned(call, id);
+        var now = time.now();
+        if ("REVOKED".equals(reconcile(call, locked, now, false))) return;
+        shares.revoke(id, now);
+        shares.invalidateTickets(id, null);
+        audit(call, locked.share(), "SHARE_REVOKED", "SUCCESS", null, "SHARE_REVOKED", now);
+    }
+
+    @Override
+    public void revokeInvitation(RequestContext call, UUID id, UUID recipient) {
+        var locked = owned(call, id);
+        var now = time.now();
+        var invitation = shares.invitation(id, recipient).orElseThrow(() -> error(404, "NOT_FOUND"));
+        if (invitation.revokedAt() != null) return;
+        shares.revokeInvitation(id, recipient, now);
+        shares.invalidateTickets(id, recipient);
+        audit(call, locked.share(), "SHARE_INVITATION_REVOKED", "SUCCESS", recipient, "SHARE_INVITATION_REVOKED", now);
+    }
+
+    @Override
+    public Entry inspect(RequestContext call, String link) {
+        var locked = linked(link);
+        checkRecipient(call, locked, "SHARE_INSPECT", time.now(), true);
+        return new Entry("ACTIVE", "INVITED", locked.share().passwordHash() != null);
+    }
+
+    /** 整条分享锁内完成身份与口令确认、签发及计数，失败的兑换没有计数副作用。 */
+    @Override
+    public Access redeem(RequestContext call, UUID loginSession, String link, String password) {
+        var locked = linked(link);
+        var share = locked.share();
+        var now = time.now();
+        checkRecipient(call, locked, "SHARE_REDEEM", now, true);
+        if (share.passwordHash() != null && !passwordMatches(password, share.passwordHash())) {
+            throw deny(call, share, "SHARE_REDEEM", 403, "SHARE_PASSWORD_INVALID", null, now);
+        }
+        var checkedAt = time.now();
+        checkRecipient(call, locked, "SHARE_REDEEM", checkedAt, true);
+        var ticket = mint();
+        var expiry = checkedAt.plus(TICKET_TTL);
+        if (expiry.isAfter(share.expiry())) expiry = share.expiry();
+        shares.issueTicket(share.id(), call.actorId(), loginSession, digest(ticket), checkedAt, expiry);
+        audit(call, share, "SHARE_REDEEM", "SUCCESS", call.actorId(), null, checkedAt);
+        return new Access(ticket, Math.max(1, Duration.between(checkedAt, expiry).toSeconds()),
+                locked.file().info().name(), share.permission(), share.watermark());
+    }
+
+    @Override
+    public FilePayload content(RequestContext call, UUID loginSession, String link, String ticket,
+                               boolean download, int page) {
+        var action = download ? "SHARE_DOWNLOAD" : "SHARE_PREVIEW";
+        var locked = linked(link);
+        var share = locked.share();
+        var now = time.now();
+        checkRecipient(call, locked, action, now, false);
+        boolean ticketValid = isToken(ticket)
+                && shares.validTicket(share.id(), call.actorId(), loginSession, digest(ticket), now);
+        if (!ticketValid) throw deny(call, share, action, 401, "INVALID_SHARE_TICKET", null, now);
+        if (download && !share.download()) throw deny(call, share, action, 403, "DOWNLOAD_NOT_GRANTED", null, now);
+        FilePayload payload;
+        try {
+            String watermark = share.watermark() ? "Miyu  |  " + call.actorId() : null;
+            payload = readSharedContent(locked.file().info(), download, page, watermark);
+        } catch (PrivateFileStorage.ReadFailure failure) {
+            // 邀请和领取凭证均已通过；磁盘交付失败不会伪装成拒绝访问，也不改变已授予的分享权限。
+            audit(call, share, action, "FAILURE", call.actorId(), failure.code(), now);
+            throw failure;
+        } catch (FileWorkflowException error) {
+            throw deny(call, share, action, error.status(), error.code(), null, now);
+        }
+        audit(call, share, action, "SUCCESS", call.actorId(), null, now);
+        return payload;
+    }
+
+    /**
+     * 只允许 content 在文件锁内通过收件人、票据、期限和动作检查后调用。
+     * 复用私有正文的解密与完整性检查。预览只交付重新生成的 PNG。
+     */
+    private FilePayload readSharedContent(FileInfo file, boolean download, int page, String watermark) {
+        ContentVersion version = files.contentVersion(file.id(), file.versionId());
+        if (!download && !UploadPolicy.canPreview(version.mediaType())) throw new FileWorkflowException(415, "PREVIEW_UNSUPPORTED");
+        byte[] bytes = storage.read(version.metadata());
+        if (download) return new FilePayload(file.name(), version.mediaType(), bytes, null, null);
+        SharedPreview.Page preview = SharedPreview.render(bytes, version.mediaType(), page, watermark);
+        return new FilePayload("preview-" + page + ".png", "image/png", preview.png(), page, preview.total());
+    }
+
+    private void checkRecipient(RequestContext call, Locked locked, String action, LocalDateTime now, boolean newTicket) {
+        var share = locked.share();
+        var invitation = shares.invitation(share.id(), call.actorId()).orElse(null);
+        if (invitation == null || !authority.canWorkWithFiles(call.actorId())) {
+            throw deny(call, share, action, 403, "SHARE_AUDIENCE_DENIED", null, now);
+        }
+        String status = reconcile(call, locked, now, !newTicket);
+        // 整体终止优先于单个邀请；仅耗尽额度时仍能说明该收件人的邀请已被撤销。
+        if (!"ACTIVE".equals(status) && !"EXHAUSTED".equals(status)) {
+            throw deny(call, share, action, 410, "SHARE_UNAVAILABLE", status, now);
+        }
+        if (invitation.revokedAt() != null) {
+            throw deny(call, share, action, 403, "SHARE_INVITATION_REVOKED", null, now);
+        }
+        if ("EXHAUSTED".equals(status)) throw deny(call, share, action, 410, "SHARE_UNAVAILABLE", status, now);
+    }
+
+    private String reconcile(RequestContext call, Locked locked, LocalDateTime now, boolean existingTicket) {
+        var share = locked.share();
+        var status = status(share, locked.file(), now, existingTicket);
+        if ("REVOKED".equals(status) && share.revokedReason() == null) {
+            authority.terminate(call, share.file(), share.id(), share.creator(), null, share.download(), now);
+            shares.invalidateTickets(share.id(), null);
+        }
+        return status;
+    }
+
+    private String status(Share share, ShareTarget target, LocalDateTime now, boolean existingTicket) {
+        if (share.revokedReason() != null) return "REVOKED";
+        if (!now.isBefore(share.expiry())) return "EXPIRED";
+        if (!authority.continuous(share.file(), target.info().owner(), share.creator(), share.download(), share.created(), now)) {
+            return "REVOKED";
+        }
+        if (!target.allowed()) return "UNAVAILABLE";
+        if (!existingTicket && share.exhausted()) return "EXHAUSTED";
+        return "ACTIVE";
+    }
+
+    /**
+     * 角色配置事务删除文件能力后执行。按账号加锁可串行化同一创建者多个角色的并发撤权，
+     * 同时与创建分享互斥。只终止已失去最后一份文件能力的创建者所发出的有效分享。
+     */
+    @Override
+    public void terminateAfterRoleChange(RequestContext call, String roleId) {
+        var members = shares.lockMembers(roleId);
+        var at = time.now();
+        for (String account : members) {
+            UUID creator = UUID.fromString(account);
+            if (authority.canWorkWithFiles(creator)) continue;
+            var active = shares.activeByCreator(account, at);
+            for (Locator locator : active) {
+                // 与手动撤销及凭证兑换统一先锁文件再锁分享。重新取得的记录可能已被其他事务终止。
+                var share = locked(locator).share();
+                if (share.revokedReason() == null) {
+                    authority.terminate(call, share.file(), share.id(), creator, null, share.download(), at);
+                    shares.invalidateTickets(share.id(), null);
+                }
+            }
+        }
+    }
+
+    private void requireFilePermission(RequestContext call) {
+        if (!authority.canWorkWithFiles(call.actorId())) throw error(403, "FORBIDDEN");
+    }
+
+    private Locked owned(RequestContext call, UUID id) {
+        requireFilePermission(call);
+        var locator = shares.findOwned(id, call.actorId()).orElseThrow(() -> error(404, "NOT_FOUND"));
+        return locked(locator);
+    }
+
+    private Locked linked(String link) {
+        if (!isToken(link)) throw error(404, "NOT_FOUND");
+        var locator = shares.findByLink(digest(link)).orElseThrow(() -> error(404, "NOT_FOUND"));
+        return locked(locator);
+    }
+
+    /** 遵循文件、分享的统一加锁顺序。行锁持续到外层业务事务结束。 */
+    private Locked locked(Locator locator) {
+        ShareTarget file = findFile(locator.file(), true);
+        Share share = shares.lockShare(locator.id());
+        return new Locked(share, file);
+    }
+
+    private ShareTarget findFile(UUID id, boolean lock) {
+        return shares.findFile(id, lock).orElseThrow(() -> error(404, "NOT_FOUND"));
+    }
+
+    private View view(Share share, ShareTarget target, String status, String reason) {
+        var invitees = shares.invitations(share.id()).stream()
+                .map(row -> new Invitation(row.invitee(), instant(row.revokedAt()))).toList();
+        return new View(share.id(), share.file(), target.info().name(), instant(share.created()), instant(share.expiry()),
+                status, "INVITED", share.permission(), share.watermark(), share.passwordHash() != null,
+                share.used(), share.max(), reason, invitees);
+    }
+
+    private FileWorkflowException deny(RequestContext call, Share share, String action, int status, String code,
+                                       String state, LocalDateTime now) {
+        String why = "REVOKED".equals(state) && !"MANUAL".equals(share.revokedReason()) ? "CREATOR_PERMISSION_LOST"
+                : state == null ? code : "SHARE_" + state;
+        audit(call, share, action, "DENIED", call.actorId(), why, now);
+        if ("CREATOR_PERMISSION_LOST".equals(why)) return new FileWorkflowException(status, code, Map.of("status", state, "reasonCode", why));
+        return state == null ? error(status, code) : new FileWorkflowException(status, code, Map.of("status", state));
+    }
+
+    private void audit(RequestContext call, Share share, String action, String outcome, UUID subject, String reason, LocalDateTime now) {
+        authority.audit(call, action, outcome, share.file(), share.id(), subject, null, reason, share.download(), share.expiry(), now);
+    }
+
+    private static String reason(Share share, String state) {
+        if (!"REVOKED".equals(state)) return null;
+        return share.revokedReason() == null ? "CREATOR_PERMISSION_LOST" : share.revokedReason();
+    }
+
+    private static boolean validPassword(String password) {
+        if (password == null || password.length() > 128) return false;
+        int length = password.codePointCount(0, password.length());
+        return length >= 6 && length <= 64 && password.codePoints().noneMatch(Character::isISOControl);
+    }
+    private boolean passwordMatches(String password, String hash) {
+        if (!validPassword(password)) return false;
+        // 早先本机生成的 BCrypt 分享继续可用，新记录采用支持多字节口令的 PBKDF2。
+        if (hash.startsWith("$2")) {
+            return password.getBytes(StandardCharsets.UTF_8).length <= 72 && previousPasswords.matches(password, hash);
+        }
+        return passwords.matches(password, hash);
+    }
+    private String mint() {
+        byte[] value = new byte[32];
+        random.nextBytes(value);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
+    }
+    private static boolean isToken(String value) { return value != null && TOKEN.matcher(value).matches(); }
+    private static byte[] digest(String value) {
+        try { return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.US_ASCII)); }
+        catch (NoSuchAlgorithmException cause) { throw new IllegalStateException("缺少 SHA-256", cause); }
+    }
+    private static Instant instant(LocalDateTime time) { return time == null ? null : time.toInstant(ZoneOffset.UTC); }
+    private static FileWorkflowException error(int status, String code) { return new FileWorkflowException(status, code); }
+}

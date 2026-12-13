@@ -15,3 +15,9 @@
 - 已确认规则与待议项见 [业务规格第 7 节](business-analysis.md#7-已确认的授权与分享规则)。
 - 原型、契约与真实服务证据见 [本地验收](security-acceptance.md)。
 - 已交付的 0.1.0 可从 [第一版快照](../versions/v0.1.0/README.md) 查阅。
+
+## 后端分层约定（2026-12-13）
+
+普通业务接口按 `controller → service → service.impl → repository` 阅读。控制器负责 HTTP 参数和响应，业务实现负责权限、事务及操作顺序，仓库负责 Spring JDBC 查询、写入和行映射。文件、申请、审批与审计各有独立入口。会话与授权判断在 `security`，正文和预览在 `storage`，分级及问答逻辑按用途放在 `ai` 子包。共享请求、数据库记录和响应对象分别放入 `pojo.dto`、`pojo.entity` 和 `pojo.vo`，只在一个组件内部使用的辅助类型可保留在原类中。
+
+以[审批服务](../backend/src/main/java/com/miyu/backend/service/impl/ApprovalServiceImpl.java)为例，先查申请以定位文件，锁定文件后再次读取申请。批复、直接授权和审计沿用同一事务。改动后同步[后端类与方法速查](../learning/05-后端基础与源码精读/类与方法速查.md)及受影响的函数讲义，按照[学习站维护说明](../learning/tools/README.md)重建离线站点。此次回归见[本地验收](security-acceptance.md#后端分层回归2026-12-13)。

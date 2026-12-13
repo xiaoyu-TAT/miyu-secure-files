@@ -1,0 +1,18 @@
+package com.miyu.backend.service;
+
+import com.miyu.backend.ai.classification.ClassificationSuggestion;
+import com.miyu.backend.ai.classification.LocalClassificationDemo;
+import com.miyu.backend.ai.classification.LocalTextClassification;
+import com.miyu.backend.pojo.dto.RequestContext;
+
+/** 为上传者提供合成样例的分级建议，最终密级由用户确认。 */
+public interface ClassificationService {
+    /** 读取固定场景的演示结果并记录状态。 */
+    ClassificationSuggestion suggestClassification(RequestContext call, LocalClassificationDemo.Sample sample);
+
+    /** 获取指定合成样本，调用者须具备上传资格。 */
+    LocalTextClassification.SampleFile classificationFixture(RequestContext call, LocalTextClassification.Fixture fixture);
+
+    /** 调用本机模型，等待期间不占用数据库事务。 */
+    ClassificationSuggestion suggestFromLocalModel(RequestContext call, LocalTextClassification.Fixture fixture);
+}

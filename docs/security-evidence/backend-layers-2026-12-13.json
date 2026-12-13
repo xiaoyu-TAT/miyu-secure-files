@@ -1,0 +1,50 @@
+{
+  "apiEventsByStatus": {
+    "200": 8,
+    "400": 3,
+    "401": 1,
+    "403": 2
+  },
+  "backendSha256": "6f1bf81929f355e1a1aebd3a8d2c506653a8c4913a5983fa479310b303faf934",
+  "https": {
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "suites": {
+      "SecurityTransportDrill": 4
+    },
+    "tests": 4
+  },
+  "mysql": "8.4.13",
+  "regression": {
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "suites": {
+      "ApiEventFilterTests": 4,
+      "ArchiveUploadFormatTests": 3,
+      "CampusDeepSeekSearchTests": 38,
+      "CampusKnowledgeModelTests": 18,
+      "CampusSearchTermsTests": 11,
+      "ContentSecurityTests": 2,
+      "DeepSeekKnowledgeGeneratorTests": 10,
+      "EncryptedStorageCoverageTests": 26,
+      "FileErrorResponseTests": 7,
+      "FileWorkflowTests": 8,
+      "HutbFacultyDirectoryTests": 4,
+      "HutbFacultyProfileTests": 27,
+      "HutbKnowledgeServiceTests": 36,
+      "HutbOrganizationDirectoryTests": 3,
+      "LocalClassificationDemoTests": 2,
+      "LoginCaptchasTests": 4,
+      "MiyuApplicationTests": 2,
+      "MySqlFoundationTests": 2,
+      "RolePolicyHttpTests": 5,
+      "RolePolicyRulesTests": 4,
+      "UploadPolicyTests": 2,
+      "WorkflowQueriesTests": 4
+    },
+    "tests": 222
+  },
+  "startedAt": "2026-12-13T03:25:01+00:00"
+}

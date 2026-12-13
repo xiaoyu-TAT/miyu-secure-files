@@ -2,11 +2,13 @@
 
 本台账以本机 HTTPS 工作台为产品范围，分别记录登录身份、对象关系和功能权限。员工可以同时是某份文件的所有者、另一份文件的申请人和一条独立分享的收件人。系统管理员拥有审批及审计入口，文件内容仍逐件鉴权。安全审计员按授权看事件。知识库的范围资格、阅读权、管理权在这些角色之上单独判定。
 
+2026-12-13 补注：后端源码链接已指向分层后的对应实现。运行记录、截图与原评审结论保留当时的范围。
+
 **证据读法**　S 表示本次核对的源码或规格，H 表示 12 月 5 日既有本机验收。运行时走到哪一步、何处遇阻，见[本轮操作记录](evidence/runtime.md)。布局、键盘和视口的本轮证据见[渲染记录](evidence/visual.md)。下表中“源码已查”仅说明发现了对应入口或分支，不能证明界面体验通过。
 
 ## 分母与本轮操作覆盖
 
-按 Vue Router 展开后的**路由记录共 10 条**。其中 8 条命名业务路由为员工、审批、审计、文件详情、我的分享、接收分享、知识库范围、校园引用版本。其余 2 条为根地址重定向和未匹配回退。登录、改初始密码、会话恢复都是外层工作台的状态。服务端额外接收的登录地址会送入同一入口。知识库的团队/校园是同一个动态路由的两个范围。创建分享、我的申请、管理资料/成员和审计追踪详情均按区域计。源码与本轮页面走查均覆盖 8/8 个命名业务路由。校园版本来源只实走不可用与返回，成功显示资料仍未实测。其余角色和状态按下表计。依据 S01、S02，另见 [WorkspaceEntry.java 第 24 行](../../../backend/src/main/java/com/miyu/backend/web/WorkspaceEntry.java#L24)。
+按 Vue Router 展开后的**路由记录共 10 条**。其中 8 条命名业务路由为员工、审批、审计、文件详情、我的分享、接收分享、知识库范围、校园引用版本。其余 2 条为根地址重定向和未匹配回退。登录、改初始密码、会话恢复都是外层工作台的状态。服务端额外接收的登录地址会送入同一入口。知识库的团队/校园是同一个动态路由的两个范围。创建分享、我的申请、管理资料/成员和审计追踪详情均按区域计。源码与本轮页面走查均覆盖 8/8 个命名业务路由。校园版本来源只实走不可用与返回，成功显示资料仍未实测。其余角色和状态按下表计。依据 S01、S02，另见 [WorkspaceEntry.java 第 24 行](../../../backend/src/main/java/com/miyu/backend/controller/WorkspaceEntry.java#L24)。
 
 **实例区分**　18443 答辩实例的前端资源与当前源码的临时构建逐字节相符。8443 普通实例对应磁盘已有的另一份构建。四个窗口的 V02–V05 来自 8443。当前构建的桌面、窄窗、200% 缩放见 V13、V14、V16。运行事实只归入对应实例，前后端、数据卷和浏览器条件一并见[本轮操作](evidence/runtime.md)及[本轮视口记录](evidence/visual.md)。
 
@@ -60,7 +62,7 @@
 
 | 编号 | 位置 | 可核对的事实 |
 | --- | --- | --- |
-| S01 | [App.vue 第 10 行](../../../frontend/src/App.vue#L10)、[router.ts 第 11 行](../../../frontend/src/router.ts#L11)、[LiveWorkspace.vue 第 32 行](../../../frontend/src/components/LiveWorkspace.vue#L32)、[LocalSessions.java 第 198 行](../../../backend/src/main/java/com/miyu/backend/web/LocalSessions.java#L198) | 协议分支、路由、由会话与知识库范围生成的导航 |
+| S01 | [App.vue 第 10 行](../../../frontend/src/App.vue#L10)、[router.ts 第 11 行](../../../frontend/src/router.ts#L11)、[LiveWorkspace.vue 第 32 行](../../../frontend/src/components/LiveWorkspace.vue#L32)、[LocalSessions.java 第 165 行](../../../backend/src/main/java/com/miyu/backend/security/LocalSessions.java#L165) | 协议分支、路由、由会话与知识库范围生成的导航 |
 | S02 | [LiveWorkspace.vue 第 44 行](../../../frontend/src/components/LiveWorkspace.vue#L44)、同文件第 73、111、125、146 行、[workflow.ts 第 84 行](../../../frontend/src/api/workflow.ts#L84) | 会话恢复、改密、失效和主内容跳转，分享凭证失效不会自动重新兑换 |
 | S03 | [EmployeeFiles.vue 第 46 行](../../../frontend/src/components/EmployeeFiles.vue#L46)、同文件第 57、178、205、217、239、300、305 行 | 查询和首次并行加载四组数据，文件搜索、入口、上传转详情、我的申请显示字段 |
 | S04 | [EmployeeFiles.vue 第 68 行](../../../frontend/src/components/EmployeeFiles.vue#L68)、同文件第 115、126、164、248、265、291 行 | 真实本机样例和固定模拟的开关、过期、采用、人工确认、换文件清空 |
@@ -69,11 +71,11 @@
 | S07 | [ShareForm.vue 第 13 行](../../../frontend/src/components/ShareForm.vue#L13)、同文件第 43、53、78 行、[ShareManager.vue 第 15 行](../../../frontend/src/components/ShareManager.vue#L15)、同文件第 31、47、65、77 行 | 初始动作及期限、多收件人、一次显示、管理分页、单人与整条撤销 |
 | S08 | [ShareInbox.vue 第 27 行](../../../frontend/src/components/ShareInbox.vue#L27)、同文件第 49、55、62、86 行、[workflow.ts 第 63 行](../../../frontend/src/api/workflow.ts#L63) | 领取前后信息差异、凭证短期失效、重新领取、预览与下载 |
 | S09 | [AuditLog.vue 第 14 行](../../../frontend/src/components/AuditLog.vue#L14)、同文件第 24、49、72 行、[auditLabels.ts 第 1 行](../../../frontend/src/components/auditLabels.ts#L1) | 上海时间、单查询、前 50 条、中文标签及追踪标识 |
-| S10 | [KnowledgeWorkspace.vue 第 49 行](../../../frontend/src/components/KnowledgeWorkspace.vue#L49)、同文件第 58、92、126、145、155、171、186 行、[KnowledgeController.java 第 42 行](../../../backend/src/main/java/com/miyu/backend/web/KnowledgeController.java#L42) | 范围与双路径、独立结果、来源新页、换题清空 |
+| S10 | [KnowledgeWorkspace.vue 第 49 行](../../../frontend/src/components/KnowledgeWorkspace.vue#L49)、同文件第 58、92、126、145、155、171、186 行、[KnowledgeController.java 第 44 行](../../../backend/src/main/java/com/miyu/backend/controller/KnowledgeController.java#L44) | 范围与双路径、独立结果、来源新页、换题清空 |
 | S11 | [HutbKnowledgeManagement.vue 第 21 行](../../../frontend/src/components/HutbKnowledgeManagement.vue#L21)、同文件第 38、46、55、65 行、[HutbKnowledgeSource.vue 第 17 行](../../../frontend/src/components/HutbKnowledgeSource.vue#L17)、同文件第 33 行 | 同步、版本发布或移出、授撤阅读、来源详情按版本重查 |
-| S12 | [business-analysis.md 第 16 行](../../business-analysis.md#L16)、同文件第 48、82、101、111、145、189、201 行、[FileWorkflow.java 第 452 行](../../../backend/src/main/java/com/miyu/backend/files/FileWorkflow.java#L452)、同文件第 547 行、[LocalResponses.java 第 29 行](../../../backend/src/main/java/com/miyu/backend/web/LocalResponses.java#L29) | 已确认规则、申请与分享关系、到期、不可发现性、知识库边界、错误呈现 |
-| S13 | [WorkflowController.java 第 108 行](../../../backend/src/main/java/com/miyu/backend/web/WorkflowController.java#L108)、同文件第 120、160、177、202、214 行 | 真实文件和申请各默认每页 20 条。截止日期、授权查询/撤销、审计筛选已接入 |
-| S14 | [WorkflowQueries.java 第 27 行](../../../backend/src/main/java/com/miyu/backend/web/WorkflowQueries.java#L27)、同文件第 62、84、100、140、149、159、184、211 行、[api-contract.md 第 27 行](../../api-contract.md#L27) | 真实可见域、申请时间/批复理由/截止时间、筛选字段、查询限制、总数和排序 |
+| S12 | [business-analysis.md 第 16 行](../../business-analysis.md#L16)、同文件第 48、82、101、111、145、189、201 行、[FileAccessPolicy.java 第 64 行](../../../backend/src/main/java/com/miyu/backend/security/FileAccessPolicy.java#L64)、[ApprovalServiceImpl.java 第 101 行](../../../backend/src/main/java/com/miyu/backend/service/impl/ApprovalServiceImpl.java#L101)、[LocalResponses.java 第 30 行](../../../backend/src/main/java/com/miyu/backend/exception/LocalResponses.java#L30) | 已确认规则、申请与分享关系、到期、不可发现性、知识库边界、错误呈现 |
+| S13 | [FileController.java 第 86 行](../../../backend/src/main/java/com/miyu/backend/controller/FileController.java#L86)、[AccessRequestController.java 第 49 行](../../../backend/src/main/java/com/miyu/backend/controller/AccessRequestController.java#L49)、[ApprovalController.java 第 41 行](../../../backend/src/main/java/com/miyu/backend/controller/ApprovalController.java#L41)、[AuditController.java 第 29 行](../../../backend/src/main/java/com/miyu/backend/controller/AuditController.java#L29) | 真实文件和申请各默认每页 20 条。截止日期、授权查询/撤销、审计筛选已接入 |
+| S14 | [FileRepository.java 第 120 行](../../../backend/src/main/java/com/miyu/backend/repository/FileRepository.java#L120)、[AccessRequestRepository.java 第 84 行](../../../backend/src/main/java/com/miyu/backend/repository/AccessRequestRepository.java#L84)、[AuditRepository.java 第 77 行](../../../backend/src/main/java/com/miyu/backend/repository/AuditRepository.java#L77)、[QuerySupport.java 第 21 行](../../../backend/src/main/java/com/miyu/backend/repository/QuerySupport.java#L21)、[api-contract.md 第 27 行](../../api-contract.md#L27) | 真实可见域、申请时间/批复理由/截止时间、筛选字段、查询限制、总数和排序 |
 | S15 | [workspaces.ts 第 16 行](../../../frontend/src/workspaces.ts#L16)、[WorkspacePage.vue 第 10 行](../../../frontend/src/components/WorkspacePage.vue#L10)、[BackendHealthPanel.vue 第 33 行](../../../frontend/src/components/BackendHealthPanel.vue#L33) | HTTP 三页的展示性质及健康状态 |
 | S16 | [app.js 第 469 行](../../../prototype/app.js#L469)、同文件第 568、629、798、817、833、993、1033、1056、1092、1176、1213、1430、1548、1599、1703、1846、1932 行 | 原型导航、已实现的演示页签/弹窗、模拟数据交互 |
 | S17 | [api-contract.md 第 9 行](../../api-contract.md#L9)、[openapi.yaml 第 346 行](../../openapi.yaml#L346)、同文件第 1166、1636、2231、2380、2518 行、[development-workflow.md 第 5 行](../../development-workflow.md#L5)、[README.md 第 1 行](../../../versions/v0.1.0/README.md#L1) | 设计契约、实现阶段与归档边界 |
