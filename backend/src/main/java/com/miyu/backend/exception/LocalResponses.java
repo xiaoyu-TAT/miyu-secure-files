@@ -38,6 +38,8 @@ class LocalResponses {
             Map.entry("FILE_TOO_LARGE", "文件超过单件大小限制"),
             Map.entry("QUOTA_EXCEEDED", "文件超过账号剩余存储配额"), Map.entry("FILE_TYPE_BLOCKED", "文件内容与允许类型不符"),
             Map.entry("REQUEST_PENDING", "相同权限已有待审申请"), Map.entry("ALREADY_AUTHORIZED", "已有该权限"),
+            Map.entry("FOLDER_CYCLE", "文件夹不能移入自己或下级目录"),
+            Map.entry("EXTENSION_CHANGED", "请保留原文件的扩展名"),
             Map.entry("DELEGATION_LIMIT", "拟授予的动作或期限超出了你的授权范围"),
             Map.entry("DOWNLOAD_CONFIRMATION_REQUIRED", "查看权恢复后原下载授权将再次可用。请核对最新期限并确认。"),
             Map.entry("REQUEST_DECIDED", "此申请已处理"), Map.entry("STATE_CONFLICT", "申请条件已变化"),

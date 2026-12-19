@@ -9,6 +9,8 @@ import { useWorkspaceRead } from './workspaceRead'
 
 /** 上传面板保留本次选择。目录、策略和建议分别读取；只有上传按钮会把文件发送给正式上传接口。 */
 const props = defineProps<{
+  parentId?: string | null
+  folderName?: string
   checkedName: string  // 父页面已完成核对查询的文件名，用于避免在回执丢失后直接重传
 }>()
 const emit = defineEmits<{
@@ -202,6 +204,7 @@ async function upload() {
   cancelSuggestion()
   const data = new FormData()
   data.set('file', file)
+  if (props.parentId) data.set('parentId', props.parentId)
   data.set('securityLevel', securityLevel.value)
   if (applicant.value) data.set('requestApplicantId', applicant.value)
   // 分级请求号用于审计关联，最终密级单独提交。用户可以在查看建议后作出不同选择。
@@ -240,6 +243,7 @@ async function upload() {
     <label>选择文件<input ref="fileInput" type="file" :accept="accept" :disabled="uploading || loadingFixture"
       :required="!loadedFixture" @change="onFileChange" /></label>
     <template v-if="limits">
+      <p>保存到 <strong>{{ parentId ? folderName || '当前文件夹' : '我的空间' }}</strong></p>
       <p class="muted">{{ limits.allowedExtensions.map(type => type.toUpperCase()).join('、') }} · 单个文件上限 {{ decimalMB(limits.maxUploadBytes) }} · 账号配额 {{ decimalMB(limits.quotaBytes) }}</p>
       <div v-if="limits.usedBytes != null && limits.remainingBytes != null" class="usage">
         <meter min="0" :value="limits.usedBytes" :max="limits.quotaBytes" aria-label="存储用量" />

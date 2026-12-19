@@ -25,6 +25,10 @@ public interface FileService {
      */
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId, UUID suggestionRequest);
 
+    /** 指定父目录时，必须在当前所有者的有效空间内，不可自动退回根目录。 */
+    FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId,
+                    UUID suggestionRequest, UUID parent);
+
     /** 核验查看权并写审计，返回当前版本信息。 */
     FileView view(RequestContext call, UUID fileId);
 

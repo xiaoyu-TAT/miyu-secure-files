@@ -211,3 +211,11 @@ h1, h2, p { margin: 0; }
   .workspace-shell *, .workspace-shell *::before, .workspace-shell *::after { animation: none !important; transition: none !important; }
   :is(.primary-button, .secondary-button):active:not(:disabled) { transform: none; transition: none; }
 }
+
+/* 工作台原生对话框沿用页面颜色，窄屏或放大后只在弹层内部滚动。 */
+.item-dialog { box-sizing: border-box; width: min(32rem, calc(100vw - 24px)); max-height: calc(100dvh - 36px);
+  margin: auto; padding: clamp(16px, 4vw, 26px); color: var(--text); background: var(--surface); border: 1px solid var(--control-border);
+  border-radius: 14px; box-shadow: 0 20px 72px #0006; overflow-wrap: anywhere; }
+.item-dialog::backdrop { background: #0009; }
+.item-dialog .workflow-actions { justify-content: flex-end; }
+.item-dialog input { box-sizing: border-box; width: 100%; min-width: 0; }

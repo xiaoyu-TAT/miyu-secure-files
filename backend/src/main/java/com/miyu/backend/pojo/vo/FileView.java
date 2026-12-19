@@ -26,7 +26,8 @@ public record FileView(
         Integer versionNumber,    // 当前版本序号，目录为空
         Instant lastCheckedAt,    // 最近一次执行校验的时刻
         UUID latestCheckId,       // 仅文件管理者可查询最近一次校验任务
-        boolean favorite,         // 收藏标记，当前查询固定返回 false
+        boolean favorite,         // 当前用户收藏标记
+        Instant lastAccessedAt,   // 当前用户最后一次成功预览或直接下载，单看详情不更新
         List<String> permissions, // 当前用户在该文件上的可用动作，实际访问时服务端会再次校验
         Instant createdAt,        // 文件条目创建时间
         Instant updatedAt,        // 文件条目最近修改时间

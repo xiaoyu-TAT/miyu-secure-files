@@ -44,6 +44,7 @@ public class FileRepository {
     private static final String FILE_FROM = """
             FROM file_entries f JOIN accounts o ON o.id = f.owner_id JOIN departments d ON d.id = f.department_id
             LEFT JOIN file_versions v ON v.id = f.current_version_id
+            LEFT JOIN personal_file_activity m ON m.account_id = :actor AND m.file_id = f.id
             LEFT JOIN (SELECT file_id,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('VIEW'))) AS may_view,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD'))) AS may_download,
@@ -54,7 +55,8 @@ public class FileRepository {
             """;
     // 指定申请人编号只回传给所有者，其他读者不需要知道谁还能发起首次申请。
     private static final String FILE_COLUMNS = """
-            SELECT f.id, f.parent_id, f.name, f.kind, v.version_number, v.last_checked_at,
+            SELECT f.id, CASE WHEN f.owner_id=:actor THEN f.parent_id END AS parent_id,
+                f.name, f.kind, v.version_number, v.last_checked_at, m.favorite, m.accessed_at,
                 (SELECT c.id FROM integrity_checks c WHERE c.version_id = v.id
                     ORDER BY (c.status='PENDING') DESC, c.created_at DESC, c.id LIMIT 1) AS latest_check,
                 v.size_bytes, v.media_type, f.department_id, d.name AS department,
@@ -72,21 +74,21 @@ public class FileRepository {
                 """).param(owner.toString()).query(Long.class).single();
     }
 
-    /** 检查该所有者的根目录是否已存在有效同名条目，其他账号的同名文件不影响上传。 */
-    public boolean exists(UUID owner, String name) {
+    /** 调用方先锁所有者。根目录以 NULL 表示，使用空安全比较，同时排除改名对象自身。 */
+    public boolean exists(UUID owner, UUID parent, String name, UUID except) {
         return db.sql("""
-                SELECT EXISTS(SELECT 1 FROM file_entries WHERE owner_id = ? AND parent_id IS NULL
-                    AND state = 'ACTIVE' AND name = ?)
-                """).params(owner.toString(), name).query(Boolean.class).single();
+                SELECT EXISTS(SELECT 1 FROM file_entries WHERE owner_id=? AND parent_id <=> ?
+                    AND state='ACTIVE' AND name=? AND (? IS NULL OR id<>?))
+                """).params(text(owner), text(parent), name, text(except), text(except)).query(Boolean.class).single();
     }
 
     /** 登记首版并更新当前版本指针。加密正文在调用前已写好，数据库回滚时由服务清理。 */
     public void insert(UUID file, UUID version, Account owner, UUID applicantId, String name, String securityLevel,
-                       String mediaType, PrivateFileStorage.Stored stored, LocalDateTime now) {
+                       String mediaType, PrivateFileStorage.Stored stored, LocalDateTime now, UUID parent) {
         db.sql("""
-                INSERT INTO file_entries (id, owner_id, department_id, request_applicant_id, name, kind,
-                    security_level, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'FILE', ?, ?, ?)
-                """).params(file.toString(), owner.id().toString(), owner.department().toString(), text(applicantId),
+                INSERT INTO file_entries (id, parent_id, owner_id, department_id, request_applicant_id, name, kind,
+                    security_level, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'FILE', ?, ?, ?)
+                """).params(file.toString(), text(parent), owner.id().toString(), owner.department().toString(), text(applicantId),
                         name, securityLevel, now, now).update();
         db.sql("""
                 INSERT INTO file_versions (id, file_id, uploaded_by, version_number, storage_key, media_type,
@@ -144,18 +146,21 @@ public class FileRepository {
     public Page<FileView> files(UUID actor, String search, String scope, UUID parent, UUID department, String kind,
                          String mediaType, String securityLevel, String sort, int page, int size) {
         String sortSql = switch (sort) {
-            case "UPDATED_DESC", "ACCESSED_DESC" -> "f.updated_at DESC";
+            case "UPDATED_DESC" -> "f.updated_at DESC";
+            case "ACCESSED_DESC" -> "m.accessed_at DESC, f.updated_at DESC";
             case "NAME_ASC" -> "f.name";
             case "SIZE_DESC" -> "v.size_bytes DESC";
             default -> throw new FileWorkflowException(400, "INVALID_INPUT");
         };
-        // SHARED 取他人所有且本人能查看的文件。收藏和最近访问尚无独立记录，返回空页以免误展示全部文件。
+        // 个人目录只含本人条目。所有快捷列表均在基础查看权范围上进一步过滤，不根据历史授予权限。
         String scopeSql = switch (scope) {
             case "ALL" -> "";
             case "MINE" -> " AND f.owner_id = :actor";
             case "SHARED" -> " AND f.owner_id <> :actor";
             case "DEPARTMENT" -> " AND f.department_id = (SELECT department_id FROM accounts WHERE id = :actor)";
-            case "FAVORITES", "RECENT" -> " AND 1 = 0";
+            case "FAVORITES" -> " AND m.favorite = TRUE";
+            case "RECENT" -> " AND m.accessed_at IS NOT NULL";
+            case "PERSONAL" -> " AND f.owner_id = :actor AND f.parent_id <=> :parent";
             default -> throw new FileWorkflowException(400, "INVALID_INPUT");
         };
         String where = """
@@ -174,6 +179,7 @@ public class FileRepository {
         args.put("kind", kind);
         args.put("media", mediaType);
         args.put("security", securityLevel);
+        if ("PERSONAL".equals(scope)) sortSql = "(f.kind='FOLDER') DESC, " + sortSql;
         return paged(db, FILE_COLUMNS, FILE_FROM + where, sortSql + ", f.id", args, page, size, FileRepository::fileRow);
     }
 
@@ -183,7 +189,8 @@ public class FileRepository {
      */
     private static FileView fileRow(ResultSet r, int index) throws SQLException {
         var permissions = new ArrayList<String>();
-        if (r.getBoolean("owned")) permissions.addAll(List.of("VIEW", "DOWNLOAD", "EDIT", "SHARE", "DELETE", "MANAGE_ACL"));
+        if ("FOLDER".equals(r.getString("kind"))) permissions.addAll(List.of("VIEW", "EDIT", "DELETE"));
+        else if (r.getBoolean("owned")) permissions.addAll(List.of("VIEW", "DOWNLOAD", "EDIT", "SHARE", "DELETE", "MANAGE_ACL"));
         else {
             if (r.getBoolean("may_view")) permissions.add("VIEW");
             if (r.getBoolean("may_view") && r.getBoolean("may_download")) permissions.add("DOWNLOAD");
@@ -196,7 +203,7 @@ public class FileRepository {
                 new User(id(r, "owner_id"), r.getString("owner_name")), r.getString("security_level"),
                 r.getBoolean("encrypted"), id(r, "current_version_id"), r.getObject("version_number", Integer.class),
                 instant(r, "last_checked_at"), permissions.contains("MANAGE_ACL") ? id(r, "latest_check") : null,
-                false, permissions, instant(r, "created_at"),
+                r.getBoolean("favorite"), instant(r, "accessed_at"), permissions, instant(r, "created_at"),
                 instant(r, "updated_at"), r.getString("sha256"), media == null ? "NOT_APPLICABLE" : r.getString("integrity_status"),
                 UploadPolicy.canPreview(media), id(r, "request_applicant_id"));
     }

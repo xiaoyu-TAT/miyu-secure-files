@@ -403,6 +403,7 @@ paths:
           enum:
           - ALL
           - MINE
+          - PERSONAL
           - DEPARTMENT
           - SHARED
           - FAVORITES
@@ -424,7 +425,7 @@ paths:
           example: '3101'
           minLength: 1
           maxLength: 64
-        description: 传入目录 ID 时限定该目录的直接子项。省略时在整个 scope 范围内列出或搜索。
+        description: 传入本人目录编号时只查直接子项。PERSONAL 省略时查本人根目录，其他范围省略时允许跨目录。
       - name: departmentId
         in: query
         required: false
@@ -496,6 +497,35 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/UploadInput'
+  /folders/{folderId}/path:
+    get:
+      tags: [文件与目录]
+      operationId: folderPath
+      summary: 当前成员的可见目录路径
+      parameters:
+      - name: folderId
+        in: path
+        required: true
+        schema: *id004
+      responses:
+        '200':
+          description: 从根目录下第一级到指定目录的有序列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name]
+                  properties:
+                    id: *id004
+                    name: { type: string }
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /folders:
     post:
       tags:
@@ -560,8 +590,8 @@ paths:
       tags:
       - 文件与目录
       operationId: updateFile
-      summary: 重命名、移动或更新安全等级
-      description: 访问范围为具有 EDIT 权限并满足目标目录及安全策略的用户。
+      summary: 重命名或移动本人条目
+      description: 仅所有者可改名和移动。不得更改扩展名，目标必须是本人有效目录。
       responses:
         '200':
           description: 操作成功
@@ -3765,6 +3795,7 @@ components:
         currentVersionId:
           type: string
           nullable: true
+        lastAccessedAt: { type: string, format: date-time, nullable: true }
         favorite:
           type: boolean
         permissions:
@@ -3896,14 +3927,14 @@ components:
           description: 本机模型建议的有效期。固定模拟返回 null。
     FilePatch:
       type: object
+      additionalProperties: false
       properties:
         name: *id007
-        parentId:
-          type: string
-          nullable: true
-        securityLevel:
-          $ref: '#/components/schemas/SecurityLevel'
-      minProperties: 1
+        parentId: { type: string, nullable: true }
+        expectedUpdatedAt: { type: string, format: date-time }
+      anyOf:
+      - required: [name]
+      - required: [parentId]
     Destination:
       type: object
       properties:

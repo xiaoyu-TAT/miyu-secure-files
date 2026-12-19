@@ -1,0 +1,101 @@
+package com.miyu.backend.service.impl;
+
+import com.miyu.backend.exception.FileWorkflowException;
+import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.vo.FileView;
+import com.miyu.backend.pojo.vo.FolderSegment;
+import com.miyu.backend.repository.FileRepository;
+import com.miyu.backend.repository.UserRepository;
+import com.miyu.backend.repository.WorkspaceRepository;
+import com.miyu.backend.security.FileAccessPolicy;
+import com.miyu.backend.security.WorkspacePolicy;
+import com.miyu.backend.service.WorkspaceService;
+import com.miyu.backend.utils.BusinessTime;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 本人的目录与快捷入口。结构写入统一先锁所有者，防止同层重名和并发交叉移动形成环。
+ * 文件授权、版本及邀请使用稳定的文件编号，改名或移动均不复制它们。
+ */
+@Service
+@Profile("mysql")
+@Transactional(isolation=Isolation.READ_COMMITTED, noRollbackFor=FileWorkflowException.class)
+public class WorkspaceServiceImpl implements WorkspaceService {
+    private final WorkspaceRepository workspace;
+    private final WorkspacePolicy policy;
+    private final FileRepository files;
+    private final UserRepository users;
+    private final FileAccessPolicy access;
+    private final BusinessTime time;
+    public WorkspaceServiceImpl(WorkspaceRepository workspace, WorkspacePolicy policy, FileRepository files,
+                                UserRepository users, FileAccessPolicy access, BusinessTime time) {
+        this.workspace = workspace;
+        this.policy = policy;
+        this.files = files;
+        this.users = users;
+        this.access = access;
+        this.time = time;
+    }
+
+    @Override
+    public FileView create(RequestContext call, UUID parent, String name, String level) {
+        var owner = access.requireUploadActor(call, "FILE_FOLDER_CREATED");
+        WorkspacePolicy.name(name);
+        if (level == null || !List.of("PUBLIC","INTERNAL","CONFIDENTIAL","RESTRICTED").contains(level)) {
+            throw new FileWorkflowException(400, "INVALID_INPUT");
+        }
+        users.lockOwner(owner.id());
+        policy.destination(owner.id(), parent, name, null);
+        var id = UUID.randomUUID();
+        workspace.folder(id, owner, parent, name, level, time.now());
+        access.audit(call, "FILE_FOLDER_CREATED", "SUCCESS", id, owner.id(), null, null, null);
+        return files.file(owner.id(), id);
+    }
+
+    @Override
+    public List<FolderSegment> path(RequestContext call, UUID id) {
+        access.requirePermission(call, "MANAGE_FILES");
+        users.lockOwner(call.actorId());
+        return policy.path(call.actorId(), id, null);
+    }
+
+    @Override
+    public FileView change(RequestContext call, UUID id, String name, boolean move, UUID parent, Instant expected) {
+        access.requirePermission(call, "MANAGE_FILES");
+        UUID actor = call.actorId();
+        users.lockOwner(actor);
+        var original = workspace.owned(actor, id, false, true).orElseThrow(() -> access.deny(call,
+                "FILE_UPDATED", id, actor, null, null, 404, "NOT_FOUND", "NOT_FOUND"));
+        if (expected != null && !expected.equals(original.updated())) throw new FileWorkflowException(409, "STATE_CONFLICT");
+        var nextName = name == null ? original.name() : WorkspacePolicy.name(name);
+        var nextParent = move ? parent : original.parent();
+        boolean renamed = !nextName.equals(original.name());
+        boolean moved = !Objects.equals(original.parent(), nextParent);
+        if (!renamed && !moved) return files.file(actor, id);
+        if (!original.folder()) WorkspacePolicy.sameType(original.name(), nextName);
+        policy.destination(actor, nextParent, nextName, id);
+        workspace.update(id, nextParent, nextName, time.now());
+        if (renamed) access.audit(call, "FILE_RENAMED", "SUCCESS", id, actor, null, null, null);
+        if (moved) access.audit(call, "FILE_MOVED", "SUCCESS", id, actor, null, null, null);
+        return files.file(actor, id);
+    }
+
+    @Override
+    public void favorite(RequestContext call, UUID id, boolean value) {
+        access.requirePermission(call, "MANAGE_FILES");
+        var actor = call.actorId();
+        // 目录无正文，凭所有权校验。普通文件始终复查实时查看权，并与撤权、回收互斥。
+        if (workspace.owned(actor, id, false, true).isEmpty()) {
+            var file = access.lockedFile(call, id, "FILE_FAVORITE");
+            access.checkRead(call, users.actor(actor), file, "FILE_FAVORITE", false, time.now());
+        }
+        workspace.favorite(actor, id, value);
+    }
+}

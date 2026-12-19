@@ -545,6 +545,7 @@ class FileWorkflowTests {
                 .param(ownerId).update();
         fixtures.sql("DELETE r FROM access_requests r JOIN file_entries f ON f.id = r.file_id WHERE f.owner_id = ?")
                 .param(ownerId).update();
+        fixtures.sql("DELETE m FROM personal_file_activity m JOIN file_entries f ON m.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("DELETE a FROM security_alerts a JOIN file_entries f ON a.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("DELETE c FROM integrity_checks c JOIN file_entries f ON c.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("UPDATE file_entries SET current_version_id = NULL WHERE owner_id = ?").param(ownerId).update();

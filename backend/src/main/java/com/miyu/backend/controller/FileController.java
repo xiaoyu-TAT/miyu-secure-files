@@ -79,11 +79,10 @@ public class FileController {
             @RequestParam(required = false) UUID parentId, @RequestParam(required = false) UUID requestApplicantId,
             @RequestParam(required = false) UUID classificationRequestId,
             HttpServletRequest request) throws IOException {
-        // 当前上传只支持个人根目录，不能将指定父目录的请求静默改存到根目录。
-        if (parentId != null) throw new FileWorkflowException(404, "NOT_FOUND");
+        // 目录归属和同名检查与额度核对在同一所有者锁内完成。
         RequestContext call = LocalWebConfiguration.call(request);
         var saved = files.upload(call, file.getOriginalFilename(), file.getBytes(), securityLevel,
-                requestApplicantId, classificationRequestId);
+                requestApplicantId, classificationRequestId, parentId);
         return ResponseEntity.status(201).body(files.file(call, saved.id()));
     }
 

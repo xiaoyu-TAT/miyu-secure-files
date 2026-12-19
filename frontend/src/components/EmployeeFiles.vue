@@ -1,8 +1,10 @@
 <script lang="ts">
 /** 只记导航位置。每次登录得到独立的资料对象，退出后的下次登录不会恢复旧会话。 */
+type Scope = 'ALL' | 'MINE' | 'SHARED' | 'PERSONAL' | 'FAVORITES' | 'RECENT'
 interface WorkspacePosition {
+  parent: string | null
   search: string                    // 上次提交的文件检索词，不随输入草稿即时变化
-  scope: 'ALL' | 'MINE' | 'SHARED'  // 全部可见、本人上传或获授权的文件范围
+  scope: Scope                       // 当前列表的可见范围
   level: string                     // 文件密级，空值表示不限
   order: string                     // 文件列表排序代码
   status: string                    // 本人申请的审批进度筛选项
@@ -17,14 +19,15 @@ const positions = new WeakMap<Profile, WorkspacePosition>()
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, securityLevelNames } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames, setFavorite } from '../api/workflow'
 import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceDistribution from './WorkspaceDistribution.vue'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
+import FileItemDialog from './FileItemDialog.vue'
 import UploadFilePanel from './UploadFilePanel.vue'
 import { useWorkspaceRead } from './workspaceRead'
-import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
+import { byteCount, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
 /** 文件、本人记录与上传各有独立请求。导航缓存不持有文件正文、申请理由或凭据。 */
 const props = defineProps<{
@@ -35,18 +38,66 @@ const sessionExpired = () => emit('sessionExpired')
 const route = useRoute()
 const router = useRouter()
 const position: WorkspacePosition = positions.get(props.profile) ?? {
-  search: '', scope: 'ALL', level: '', order: 'UPDATED_DESC', status: '',
+  search: '', scope: 'ALL', parent: null, level: '', order: 'UPDATED_DESC', status: '',
   filePage: 1, requestPage: 1, scrollY: 0, focusId: '',
 }
 positions.set(props.profile, position)
 // URL 只选择视图。关键词和筛选留在本次登录的内存中，浏览器返回详情上一页时恢复。
 const tab = computed(() => route.query.tab === 'requests' ? 'requests' : 'files')
-const scope = computed(() => {
+const headings: Record<Scope, string> = {
+  ALL: '文件工作台', PERSONAL: '我的空间', MINE: '我上传的', SHARED: '授权给我的', FAVORITES: '我的收藏', RECENT: '最近使用',
+}
+const scope = computed<Scope>(() => {
   const value = route.query.scope
-  return tab.value === 'files' && (value === 'MINE' || value === 'SHARED') ? value : 'ALL'
+  return tab.value === 'files' && typeof value === 'string' && Object.hasOwn(headings, value) ? value as Scope : 'ALL'
 })
-const heading = computed(() => tab.value === 'requests' ? '我的申请' : scope.value === 'MINE'
-  ? '我上传的' : scope.value === 'SHARED' ? '授权给我的' : '文件工作台')
+const parent = computed(() => scope.value === 'PERSONAL' && typeof route.query.folder === 'string' ? route.query.folder : null)
+const heading = computed(() => tab.value === 'requests' ? '我的申请' : headings[scope.value])
+const editor = ref<{ item?: FileView }>()
+const changing = ref('')
+const note = ref('')
+const actionError = ref('')
+const { data: path, error: pathError, read: readPath, clear: clearPath } = useWorkspaceRead<{ id: string; name: string }[]>(sessionExpired)
+const folderLink = (id?: string) => ({ name: 'employee', query: { scope: 'PERSONAL', folder: id } })
+function loadPath() {
+  clearPath()
+  const id = parent.value
+  if (id) void readPath(signal => api<{ id: string; name: string }[]>('/folders/' + encodeURIComponent(id) + '/path', { signal }))
+}
+
+/** 编辑完成后回读当页。移走最后一项时由分页方法回到上一页。 */
+async function saved(message: string) {
+  editor.value = undefined
+  note.value = message
+  actionError.value = ''
+  await findFiles()
+  await nextTick()
+  focusList()
+}
+
+/** 收藏成功后只更新对应的行。若正在收藏列表移除，则回读分页及总数。 */
+async function favorite(item: FileView) {
+  if (changing.value) return
+  changing.value = item.id
+  const current = files.value
+  note.value = actionError.value = ''
+  try {
+    await setFavorite(item.id, !item.favorite)
+    if (!active || !current || files.value !== current) return
+    const marked = !item.favorite
+    note.value = marked ? '已添加到我的收藏。' : '已取消收藏。'
+    if (!marked && scope.value === 'FAVORITES') {
+      await findFiles()
+      focusList()
+    } else files.value = { ...current, items: current.items.map(row => row.id === item.id ? { ...row, favorite: marked } : row) }
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) return sessionExpired()
+    if (active && files.value === current) {
+      actionError.value = '请核对当前列表。' + errorMessage(cause)
+      await findFiles()
+    }
+  } finally { changing.value = '' }
+}
 const level = ref(position.level)
 const status = ref(position.status)
 const order = ref(position.order)
@@ -94,6 +145,8 @@ async function findFiles(page = position.filePage) {
   position.filePage = page
   const term = position.search
   const params = new URLSearchParams({ scope: scope.value, q: term, sort: order.value })
+  if (scope.value === 'MINE') params.set('kind', 'FILE')
+  if (parent.value) params.set('parentId', parent.value)
   if (level.value) params.set('securityLevel', level.value)
   const result = await readFiles(signal => loadPage<FileView>('/files?' + params, page, signal))
   if (result) {
@@ -208,11 +261,16 @@ function showTab(next: 'files' | 'requests', request?: string) {
 function syncView() {
   if (route.name !== 'employee') return
   uploadOpen.value = false
+  editor.value = undefined
   if (tab.value === 'requests') {
     void findRequests()
     return
   }
-  if (position.scope !== scope.value) {
+  loadPath()
+  if (position.scope !== scope.value || position.parent !== parent.value) {
+    position.parent = parent.value
+    note.value = actionError.value = ''
+    position.order = order.value = scope.value === 'RECENT' ? 'ACCESSED_DESC' : 'UPDATED_DESC' 
     position.scope = scope.value
     position.filePage = 1
     position.search = search.value = ''
@@ -225,7 +283,7 @@ function syncView() {
     void findRequests(1)
   }
 }
-watch([tab, scope], syncView)
+watch([tab, scope, parent], syncView)
 // 重新打开同一列表的记录时，上一条文件入口错误不应覆盖新上下文。
 watch(lookup, () => { lookupError.value = '' })
 watch(requestId, () => { if (route.name === 'employee') void findRecord() }, { immediate: true })
@@ -281,6 +339,7 @@ async function checkUpload(name: string) {
   recoveryName.value = name
   checkedName.value = ''
   position.scope = 'MINE'
+  position.parent = null
   position.search = search.value = name
   position.level = level.value = ''
   position.filePage = 1
@@ -297,14 +356,6 @@ function openFile(manage = false) {
     position.focusId = 'file-lookup'
     void router.push({ name: 'file', params: { fileId: id }, query: manage ? { manage: '1' } : undefined })
   } else lookupError.value = '请填写文件编号或密屿文件入口。'
-}
-
-/** 将接口字节数按十进制换算成 B、KB 或 MB，无效数值显示占位符。 */
-function sizeText(bytes: number) {
-  if (!Number.isFinite(bytes)) return '—'
-  if (bytes < 1000) return bytes + ' B'
-  if (bytes < 1_000_000) return (bytes / 1000).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' KB'
-  return (bytes / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' MB'
 }
 
 /** 按扩展名选择列表图标。能否预览和上传仍由服务端检查格式及内容。 */
@@ -326,6 +377,9 @@ onBeforeUnmount(() => { active = false })
     <p v-if="tab === 'requests'">查看审批结果、驳回理由和每笔授权的有效期。</p>
     <p v-else-if="scope === 'SHARED'">这里是其他成员直接授权给你的文件。指定收件人分享请从收到的链接打开。</p>
     <p v-else-if="scope === 'MINE'">查看本人上传的文件，核对密级和管理授权。</p>
+    <p v-else-if="scope === 'PERSONAL'">整理个人文件夹。移动文件不会改变现有授权。</p>
+    <p v-else-if="scope === 'FAVORITES'">收藏仅自己可见，文件访问权限由所有者管理。</p>
+    <p v-else-if="scope === 'RECENT'">仅显示最近成功预览或下载且现在仍可打开的文件。</p>
     <p v-else>查找可访问的文件，跟进你的访问申请。</p>
   </header>
   <nav class="workspace-tasks" aria-label="文件工作台任务">
@@ -342,9 +396,11 @@ onBeforeUnmount(() => { active = false })
       <h2 id="upload-title" ref="uploadTitle" tabindex="-1">上传文件</h2>
       <button class="secondary-button" @click="closeUpload">关闭上传</button>
     </div>
-    <UploadFilePanel :checked-name="checkedName" @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" />
+    <UploadFilePanel :parent-id="parent" :folder-name="path?.at(-1)?.name" :checked-name="checkedName" @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" />
   </section>
 
+  <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"
+    @saved="saved" @session-expired="sessionExpired" />
   <div v-if="scope === 'ALL' && !requestId" v-show="!uploadOpen" class="panel file-overview">
     <WorkspaceDistribution :mode="tab" :selected="tab === 'files' ? level : status" @select="selectGroup" @session-expired="sessionExpired" />
     <section v-if="tab === 'files'" class="recent-requests" aria-label="最近提交的申请">
@@ -376,9 +432,23 @@ onBeforeUnmount(() => { active = false })
 
   <section v-show="!uploadOpen && tab === 'files'" class="panel workflow-panel" aria-labelledby="files-title">
     <div class="panel-heading">
-      <h2 id="files-title" tabindex="-1">可访问的文件</h2>
-      <span v-if="files" class="list-count">{{ files.total.toLocaleString() }} 份文件</span>
+      <h2 id="files-title" tabindex="-1">{{ scope === 'PERSONAL' ? '当前目录' : '可访问的文件' }}</h2>
+      <span v-if="files" class="list-count">{{ files.total.toLocaleString() }} 项</span>
+      <div class="file-tools-buttons">
+        <button v-if="canUpload && ['ALL', 'PERSONAL', 'MINE'].includes(scope)" class="secondary-button"
+          :disabled="!!parent && !path" @click="editor = {}"><WorkspaceGlyph name="personal" />新建文件夹</button>
+        <button class="icon-action" title="刷新列表" aria-label="刷新文件列表" :disabled="filesBusy" @click="loadPath(); findFiles()"><WorkspaceGlyph name="refresh" /></button>
+      </div>
     </div>
+    <nav v-if="scope === 'PERSONAL'" aria-label="当前位置" class="folder-path">
+      <RouterLink :to="folderLink()">我的空间</RouterLink>
+      <template v-for="folder in path" :key="folder.id">
+        <WorkspaceGlyph name="chevron-right" /><RouterLink :to="folderLink(folder.id)">{{ folder.name }}</RouterLink>
+      </template>
+      <p v-if="pathError" role="alert" class="notice">{{ pathError }}</p>
+    </nav>
+    <p v-if="note" class="success-notice" role="status">{{ note }}</p>
+    <p v-if="actionError" role="alert" class="notice">{{ actionError }}</p>
     <form class="inline-form files-tools" @submit.prevent="searchFiles">
       <label class="text-search">
         <WorkspaceGlyph name="search" />
@@ -391,6 +461,7 @@ onBeforeUnmount(() => { active = false })
       </select>
       <select v-model="order" aria-label="文件排序" @change="searchFiles">
         <option value="UPDATED_DESC">最近更新</option>
+        <option value="ACCESSED_DESC">最近使用</option>
         <option value="NAME_ASC">名称升序</option>
         <option value="SIZE_DESC">大小降序</option>
       </select>
@@ -415,16 +486,28 @@ onBeforeUnmount(() => { active = false })
       </div>
       <ul v-if="files.items.length" class="workflow-list file-list">
         <li v-for="file in files.items" :key="file.id" class="file-row">
-          <RouterLink class="file-name" :id="'open-' + file.id" :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">
-            <WorkspaceGlyph name="document" :data-type="fileType(file.name)" /><span>{{ file.name }}</span>
+          <RouterLink v-if="file.kind === 'FOLDER'" class="file-name" :id="'open-' + file.id" :to="folderLink(file.id)">
+            <WorkspaceGlyph name="FILES" data-type="folder" /><span>{{ file.name }}</span>
+          </RouterLink>
+          <RouterLink v-else class="file-name" :id="'open-' + file.id" :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">
+            <WorkspaceGlyph name="document" :data-type="fileType(file.name)" /><span>{{ file.name }}
+              <small v-if="file.integrityStatus === 'FAILED'" class="problem-badge">暂停交付</small>
+              <small v-else-if="scope === 'RECENT' && file.lastAccessedAt" class="visited">{{ displayTime(file.lastAccessedAt) }} 使用</small>
+            </span>
           </RouterLink>
           <small class="owner">{{ file.owner.name }}</small>
           <small class="level" :data-level="file.securityLevel">{{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }}</small>
-          <small class="bytes">{{ sizeText(file.sizeBytes) }}</small>
-          <RouterLink class="file-share-link" v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'" :id="'share-' + file.id"
+          <small class="bytes">{{ file.kind === 'FOLDER' ? '文件夹' : byteCount(file.sizeBytes) }}</small>
+          <div class="row-actions">
+          <button class="icon-action" :disabled="!!changing" :aria-label="'收藏 ' + file.name" :aria-pressed="!!file.favorite"
+            :title="file.favorite ? '取消收藏' : '收藏'" @click="favorite(file)"><WorkspaceGlyph name="star" /></button>
+          <RouterLink class="file-share-link" v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" :id="'share-' + file.id"
             :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">分享此文件</RouterLink>
-          <RouterLink v-else class="file-share-link" :id="'details-' + file.id"
+          <RouterLink v-else-if="file.kind !== 'FOLDER'" class="file-share-link" :id="'details-' + file.id"
             :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">查看详情</RouterLink>
+          <button v-if="file.permissions.includes('EDIT')" class="icon-action" :aria-label="'重命名或移动 ' + file.name"
+            title="重命名或移动" @click="editor = { item: file }"><WorkspaceGlyph name="more" /></button>
+          </div>
         </li>
       </ul>
       <div v-else-if="position.search || level">
@@ -432,6 +515,9 @@ onBeforeUnmount(() => { active = false })
       </div>
       <p v-else-if="scope === 'MINE'">{{ canUpload ? '还没有上传文件，可使用上方的“上传文件”。' : '暂无本人上传的文件。' }}</p>
       <p v-else-if="scope === 'SHARED'">暂无他人授权的文件。可到“我的申请”核对审批进度和授权有效期。</p>
+      <p v-else-if="scope === 'PERSONAL'">此目录还没有内容。<template v-if="canUpload">可新建文件夹或上传文件。</template></p>
+      <p v-else-if="scope === 'FAVORITES'">暂无可访问的收藏。点击文件旁的星标即可收藏。</p>
+      <p v-else-if="scope === 'RECENT'">还没有可显示的使用记录。预览或下载文件后会出现在这里。</p>
       <p v-else>暂无可访问的文件。</p>
       <PaginationControls :page="files.page" :size="files.size" :total="files.total" :busy="filesBusy" @change="findFiles" />
     </template>
@@ -544,11 +630,25 @@ onBeforeUnmount(() => { active = false })
 .files-tools .workspace-glyph { position: absolute; left: 12px; color: var(--quiet); pointer-events: none; }
 .files-tools .text-search input { padding-left: 38px; }
 .workflow-panel .status-filter { width: auto; min-width: 8rem; }
-.file-row, .file-list li { display: grid; grid-template-columns: minmax(0, 1fr) 16% 5rem 5.5rem 5rem; gap: 14px; align-items: center; overflow-wrap: anywhere; }
+.file-row, .file-list li { display: grid; grid-template-columns: minmax(0, 1fr) 14% 4.8rem 5.3rem 10rem; gap: 14px; align-items: center; overflow-wrap: anywhere; }
 .column-labels { margin: 2px 0 -8px; }
 .column-labels span:nth-last-child(-n+2), .file-row .bytes { text-align: end; }
 .file-list .file-name { display: inline-flex; align-items: center; gap: 10px; min-width: 0; width: fit-content; max-width: 100%; color: var(--text); text-decoration: none; }
 .file-name .workspace-glyph { color: var(--muted); }
+.file-tools-buttons, .row-actions, .folder-path { display: flex; align-items: center; gap: 6px; }
+.file-tools-buttons { margin-inline-start: auto; }
+.folder-path { flex-wrap: wrap; font-size: .9rem; overflow-wrap: anywhere; }
+.folder-path a:last-of-type { color: var(--text); text-decoration: none; }
+.folder-path a { min-height: 30px; display: inline-flex; align-items: center; }
+.row-actions { justify-content: flex-end; }
+.icon-action { display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none;
+  color: var(--muted); border-radius: 7px; min-width: 34px; min-height: 36px; padding: 3px; cursor: pointer; }
+.icon-action:hover, .icon-action:focus-visible { background: var(--raised); color: var(--text); }
+.icon-action[aria-pressed="true"] svg { color: var(--amber); fill: currentColor; }
+.icon-action[title="重命名或移动"] svg { stroke-width: 3; }
+.problem-badge { display: block; color: var(--danger); }
+.visited { display: block; margin-top: 4px; }
+.file-name [data-type=folder] { color: var(--amber); }
 .file-name [data-type=pdf] { color: var(--danger); }
 .file-name [data-type=sheet] { color: var(--accent); }
 .file-name [data-type=slide] { color: var(--amber); }
@@ -564,7 +664,7 @@ onBeforeUnmount(() => { active = false })
 @media (max-width: 1030px) {
   .file-overview { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .file-overview > section + section { padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); }
-  .file-row, .file-list li { grid-template-columns: minmax(0, 1fr) 16% 4.5rem 4.5rem 4.5rem; gap: 8px; }
+  .file-row, .file-list li { grid-template-columns: minmax(0, 1fr) 14% 4.5rem 4.5rem 9rem; gap: 8px; }
 }
 @media (max-width: 930px) {
   .files-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
@@ -575,7 +675,7 @@ onBeforeUnmount(() => { active = false })
   .file-list .file-name { grid-column: 1 / -1; }
   .file-row .bytes { text-align: start; }
   .file-row .owner { padding-left: 28px; }
-  .file-list .file-share-link { grid-column: 4; }
+  .file-list .row-actions { grid-column: 4; }
   .request-list li { grid-template-columns: minmax(0, 1fr) auto; }
   .request-list li > div:first-child { grid-column: 1 / -1; }
 }
@@ -590,7 +690,11 @@ onBeforeUnmount(() => { active = false })
 }
 @media (max-width: 430px) {
   .file-list li { grid-template-columns: auto 1fr auto; }
-  .file-list .file-share-link { grid-column: 3; }
+  .file-list .row-actions { grid-column: 3; gap: 3px; }
+  .file-list .row-actions a { font-size: .8rem; }
+  .file-list .file-name { align-items: start; }
+  .file-list .file-name svg { margin-top: 2px; }
+  .file-list .file-row { column-gap: 7px; }
   .file-row .bytes { display: none; }
 }
 .panel-heading { justify-content: space-between; }

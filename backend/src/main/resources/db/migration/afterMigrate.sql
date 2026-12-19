@@ -30,3 +30,5 @@ GRANT SELECT, INSERT, DELETE ON miyu.role_menus TO 'miyu_app'@'%';
 -- 持久任务及告警保留处理历史，业务账号不能删除。
 GRANT SELECT, INSERT, UPDATE ON miyu.integrity_checks TO 'miyu_app'@'%';
 GRANT SELECT, INSERT, UPDATE ON miyu.security_alerts TO 'miyu_app'@'%';
+
+GRANT SELECT, INSERT, UPDATE ON miyu.personal_file_activity TO 'miyu_app'@'%';

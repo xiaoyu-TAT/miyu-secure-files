@@ -58,6 +58,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -533,6 +534,79 @@ class ContentSecurityTests {
         assertThat(integrity.check(call(owner), timeout.id()).reasonCode()).isEqualTo("CHECK_TIMED_OUT");
         assertThat(files.file(call(owner), file.id()).integrityStatus()).isEqualTo("VERIFIED");
         Files.delete(object);
+    }
+
+    /** 目录名和路径仅本人可见。同名、循环、改扩展名均在服务端拒绝，直接授权不随目录扩散。 */
+    @Test
+    void managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var issuer = login(owner);
+        var subject = login(reader);
+        String create = "/api/v1/folders";
+        String list = "/api/v1/files";
+        String root = "{\"name\":\"合成空间\",\"securityLevel\":\"INTERNAL\"}";
+        String folder = send(issuer, post(create).contentType("application/json").content(root), 201).path("id").asString();
+        send(issuer, post(create).contentType("application/json").content(root), 409);
+        send(subject, post(create).contentType("application/json").content(root), 201);
+        String child = send(issuer, post(create).contentType("application/json").content(
+                "{\"name\":\"子目录\",\"parentId\":\"" + folder + "\",\"securityLevel\":\"INTERNAL\"}"), 201).path("id").asString();
+        assertThat(send(issuer, get(create + "/" + child + "/path"), 200).size()).isEqualTo(2);
+        send(subject, get(create + "/" + child + "/path"), 404);
+        assertThat(send(issuer, get(list).param("scope","PERSONAL"), 200).path("total").asInt()).isOne();
+        send(issuer, patch(list + "/" + folder).contentType("application/json").content("{\"parentId\":\"" + child + "\"}"), 409);
+        send(issuer, patch(list + "/" + child).contentType("application/json").content("{\"parentId\":\"" + child + "\"}"), 409);
+        var saved = send(issuer, multipart(list).file(new MockMultipartFile("file","合成.txt","text/plain",BODY))
+                .param("parentId",child).param("securityLevel","INTERNAL"), 201);
+        String item = list + "/" + saved.path("id").asString();
+        assertThat(saved.path("parentId").asString()).isEqualTo(child);
+        send(subject, multipart(list).file(new MockMultipartFile("file","合成.txt","text/plain",BODY))
+                .param("parentId",child).param("securityLevel","INTERNAL"), 404);
+        send(subject, patch(item).contentType("application/json").content("{\"name\":\"误改.txt\"}"), 404);
+        send(issuer, patch(item).contentType("application/json").content("{\"name\":\"伪装.pdf\"}"), 422);
+        send(issuer, patch(item).contentType("application/json").content("{\"parentId\":\"\"}"), 400);
+        var rename = send(issuer, patch(item).contentType("application/json").content("{\"name\":\"协作.txt\"}"), 200);
+        assertThat(rename.path("parentId").asString()).isEqualTo(child);
+        send(issuer, post(item + "/acl").contentType("application/json").content(
+                "{\"subjectType\":\"USER\",\"subjectId\":\"" + reader + "\",\"permissions\":[\"VIEW\"]}"), 201);
+        assertThat(send(subject, get(item), 200).path("parentId").isNull()).isTrue();
+        send(subject, get(list).param("parentId",child), 404);
+        when(clock.instant()).thenReturn(START.plusSeconds(1));
+        var moved = send(issuer, patch(item).contentType("application/json").content("{\"parentId\":null}"), 200);
+        assertThat(moved.path("parentId").isNull()).isTrue();
+        send(issuer, patch(item).contentType("application/json").content(
+                "{\"name\":\"过期尝试.txt\",\"expectedUpdatedAt\":\"" + START + "\"}"), 409);
+        assertThat(send(subject, get(item), 200).path("name").asString()).isEqualTo("协作.txt");
+    }
+
+    /** 成员只可读取自己的收藏和最近正文记录，撤权后重新过滤数据和总数。 */
+    @Test
+    void recentAndFavoritesRecheckAccessOnEveryPage() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var issuer = login(owner);
+        var subject = login(reader);
+        file = files.upload(call(owner), "快捷入口.txt", BODY, "INTERNAL", reader);
+        var grant = approve("VIEW");
+        String list = "/api/v1/files";
+        String item = list + "/" + file.id();
+        send(subject, get(item), 200);
+        send(subject, get(item + "/download"), 403);
+        for (int i = 0; i < 2; i++) {
+            http.perform(put(item + "/favorite").secure(true).header("Authorization", subject.authorization())
+                    .contentType("application/json").content("{\"favorite\":true}")).andExpect(status().is(204));
+        }
+        assertThat(send(subject, get(list).param("scope","RECENT"), 200).path("total").asInt()).isZero();
+        assertThat(send(subject, get(list).param("scope","FAVORITES"), 200).path("total").asInt()).isOne();
+        assertThat(send(issuer, get(list).param("scope","FAVORITES"), 200).path("total").asInt()).isZero();
+        files.readContent(call(reader), file.id(), false);
+        var recent = send(subject, get(list).param("scope","RECENT").param("sort","ACCESSED_DESC"), 200);
+        assertThat(recent.path("items").get(0).path("favorite").asBoolean()).isTrue();
+        assertThat(recent.path("items").get(0).path("lastAccessedAt").asString()).isEqualTo(START.toString());
+        approvalService.revoke(call(owner), file.id(), grant.decision().grantId());
+        for (String scope : List.of("FAVORITES","RECENT")) {
+            var hidden = send(subject, get(list).param("scope",scope), 200);
+            assertThat(hidden.path("total").asInt()).isZero();
+            assertThat(hidden.toString()).doesNotContain("快捷入口");
+        }
     }
 
     /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */

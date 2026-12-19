@@ -248,3 +248,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 - `GET /file-capabilities` 包含 usedBytes 和 remainingBytes，均按本人保留的所有版本计算。`FileView` 增加 versionNumber、lastCheckedAt 和 latestCheckId（仅有管理权时）。sha256 是登记摘要，不能代表最近实测结果。
 - `POST /files/{fileId}/integrity-checks` 在文件锁内确定版本并返回 202。同版本的待处理任务复用。`GET /integrity-checks/{checkId}` 供现任文件管理者及审计人员复核。PENDING 可重试，VERIFIED 通过，FAILED 确认损坏，UNAVAILABLE 表示缺失、不可读或超时，SUPERSEDED 表示任务依据已变更。
 - `GET /security-alerts` 可按 status、risk、fileId 及分页查询，`GET /security-alerts/{alertId}` 查看单条。需要 VIEW_AUDIT。`PATCH /security-alerts/{alertId}` 须有 MANAGE_ROLES 与 VIEW_AUDIT，提交 status、resolution、revision，支持 IN_PROGRESS、RESOLVED、IGNORED。版本不符或已关闭返回 409。处置说明不能留空，最多 500 个字符。
+
+### 个人空间、收藏与最近使用
+
+- `GET /files?scope=PERSONAL` 只查本人根目录的直接子项，传 parentId 时只查该目录。ALL、MINE 等范围省略 parentId 时跨目录检索。RECENT 按最后成功读取排序，FAVORITES 查询当前仍可查看的收藏。返回项增加 lastAccessedAt，非所有者的 parentId 为空。`GET /folders/{folderId}/path` 按从根到目标顺序返回本人目录的 id、name，不含虚拟根。
+- `POST /folders` 传 name、securityLevel、可选 parentId。`POST /files` 支持目标 parentId。`PATCH /files/{fileId}` 传 name 或 parentId，可组合。未传 parentId 不移动，显式 null 表示根目录。expectedUpdatedAt 可用于检测过期操作。不支持经此入口调整密级。同层冲突返回 409 NAME_CONFLICT，循环返回 409 FOLDER_CYCLE，扩展名变更返回 422 EXTENSION_CHANGED。`PUT /files/{fileId}/favorite` 提交布尔 favorite，成功 204。

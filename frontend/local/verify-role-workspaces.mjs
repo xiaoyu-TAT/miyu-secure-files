@@ -204,7 +204,7 @@ class RolePage {
       await page.getByRole('heading',{name:'已批准',level:1}).waitFor()
       await page.goto(this.origin + '/employee?tab=requests')
       await page.getByRole('heading',{name:'审批工作台',level:1}).waitFor()
-    } else assert.equal(count, 7)
+    } else assert.equal(count, 10)
     console.log(role.name, role.landing, count + ' 个可见入口，布局和导航通过')
   }
   /** 在未登录预览页依次选择五个岗位，逐组切换样例并确认明细与选中状态同步。 */

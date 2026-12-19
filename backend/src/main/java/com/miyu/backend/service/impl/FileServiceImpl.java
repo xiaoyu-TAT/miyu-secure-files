@@ -20,6 +20,8 @@ import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.repository.UserRepository;
 import com.miyu.backend.security.FileAccessPolicy;
 import com.miyu.backend.service.FileService;
+import com.miyu.backend.repository.WorkspaceRepository;
+import com.miyu.backend.security.WorkspacePolicy;
 import com.miyu.backend.storage.PdfPreview;
 import com.miyu.backend.storage.PrivateFileStorage;
 import com.miyu.backend.service.IntegrityService;
@@ -46,6 +48,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
 public class FileServiceImpl implements FileService {
 
+    private final WorkspaceRepository workspace;
+    private final WorkspacePolicy policy;
     private final FileRepository files;
     private final UserRepository users;
     private final ApprovalRepository approvals;
@@ -58,7 +62,9 @@ public class FileServiceImpl implements FileService {
 
     public FileServiceImpl(FileRepository files, UserRepository users, ApprovalRepository approvals,
             FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadPolicy uploadPolicy,
-            AuditEventRepository events, BusinessTime time) {
+            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy) {
+        this.workspace = workspace;
+        this.policy = policy;
         this.files = files;
         this.users = users;
         this.approvals = approvals;
@@ -90,6 +96,12 @@ public class FileServiceImpl implements FileService {
      */
     @Override
     public FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId, UUID suggestionRequest) {
+        return upload(call, name, body, securityLevel, applicantId, suggestionRequest, null);
+    }
+
+    @Override
+    public FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId,
+                           UUID suggestionRequest, UUID parent) {
         Account owner = access.requireUploadActor(call, "FILE_UPLOAD");
         String mediaType = uploadPolicy.mediaType(name, body);
         if (securityLevel == null || !List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED").contains(securityLevel)) {
@@ -108,9 +120,7 @@ public class FileServiceImpl implements FileService {
             throw new FileWorkflowException(422, "QUOTA_EXCEEDED", Map.of(
                     "quotaBytes", uploadPolicy.quotaBytes(), "usedBytes", used));
         }
-        if (files.exists(owner.id(), name)) {
-            throw new FileWorkflowException(409, "NAME_CONFLICT");
-        }
+        policy.destination(owner.id(), parent, WorkspacePolicy.name(name), null);
 
         // 与上传登记共用账号锁。失败的上传不消耗建议的审计关联机会。
         LocalDateTime now = time.now();
@@ -126,7 +136,7 @@ public class FileServiceImpl implements FileService {
             }
         });
 
-        files.insert(file, version, owner, applicantId, name, securityLevel, mediaType, stored, now);
+        files.insert(file, version, owner, applicantId, name, securityLevel, mediaType, stored, now, parent);
         access.audit(call, "FILE_UPLOAD", "SUCCESS", file, applicantId, null, null, null, classification);
         return new FileInfo(file, version, name, owner.id(), securityLevel);
     }
@@ -207,6 +217,7 @@ public class FileServiceImpl implements FileService {
             if (page != 1) throw new FileWorkflowException(400, "INVALID_INPUT");
             payload = new FilePayload(file.info().name(), version.mediaType(), content, null, null);
         }
+        workspace.visited(caller.id(), fileId, time.now());
         access.auditRead(call, fileId, file.info().versionId(), payload.previewPage(), rights, action);
         return payload;
     }
@@ -255,6 +266,7 @@ public class FileServiceImpl implements FileService {
     public Page<FileView> files(RequestContext call, String search, String scope, UUID parent, UUID department,
                                 String kind, String mediaType, String securityLevel, String sort, int page, int size) {
         access.requirePermission(call, "MANAGE_FILES");
+        if (parent != null) policy.path(call.actorId(), parent, null);
         return files.files(call.actorId(), SearchTerm.normalize(search), scope, parent, department,
                 kind, mediaType, securityLevel, sort, page, size);
     }

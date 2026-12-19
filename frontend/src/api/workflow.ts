@@ -20,6 +20,7 @@ export interface Profile extends User {
 export interface FileView {
   kind: 'FILE' | 'FOLDER';
   parentId: string | null;
+  lastAccessedAt?: string | null;
   favorite: boolean;
   versionNumber: number | null;
   encrypted: boolean;
@@ -420,6 +421,11 @@ export async function changePassword(currentPassword: string, newPassword: strin
 /** 按文件编号和授权编号撤销一条直接授权，调用端随后回读列表核实最新状态。 */
 export async function revoke(file: string, acl: string) {
   await request(`/files/${file}/acl/${acl}`, { method: 'DELETE' })
+}
+
+/** 无响应体的修改也经过会话校验。避免对成功的 204 调用 response.json() 而误报失败。 */
+export async function setFavorite(id: string, favorite: boolean) {
+  await request('/files/' + encodeURIComponent(id) + '/favorite', json('PUT', { favorite }))
 }
 
 /** 取指定页的预览内容，页码和总页数以响应头为准，未分页的内容默认一页。 */
