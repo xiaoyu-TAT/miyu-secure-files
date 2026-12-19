@@ -38,6 +38,7 @@ export interface FileView {
   securityLevel: string;              // 上传人确认的密级代码，对照 securityLevelNames 显示
   currentVersionId: string;           // 当前文件版本编号，用于核对知识库引用是否仍然有效
   previewAvailable: boolean;          // 文件格式是否支持在线预览，实际查看还需要授权
+  requestApplicant: User | null;      // 所有者在详情中核对的指定成员，失去申请资格时为空
   requestApplicantId: string | null;  // 被指定可申请访问的账号编号，未指定时为 null
 }
 

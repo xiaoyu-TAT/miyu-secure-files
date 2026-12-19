@@ -173,6 +173,32 @@ class ContentSecurityTests {
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
     }
 
+    /** 所有者只在单件详情中核对指定申请人。即使同名，也不能把目录中的其他员工当作收件对象。 */
+    @Test
+    void onlyOwnerCanConfirmAnEligibleApplicantOnTheDetail() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var issuer = login(owner);
+        var member = login(reader);
+        var code = send(member,get("/api/v1/me"),200).path("memberCode").asString();
+        file = files.upload(call(owner),"交付对象.txt",BODY,"INTERNAL",reader);
+        String path = "/api/v1/files/" + file.id();
+        var detail = send(issuer,get(path),200);
+        var recipient = detail.path("requestApplicant");
+        assertThat(recipient.propertyNames()).containsExactlyInAnyOrder("id","name","memberCode");
+        assertThat(recipient.path("id").asString()).isEqualTo(reader.toString());
+        assertThat(recipient.path("memberCode").asString()).isEqualTo(code);
+        var list = send(issuer,get("/api/v1/files"),200);
+        assertThat(list.path("items").get(0).path("requestApplicant").isNull()).isTrue();
+        approvalService.grant(call(owner),file.id(),reader,false,EXPIRY,null);
+        var restricted = send(member,get(path),200);
+        assertThat(restricted.path("requestApplicantId").isNull()).isTrue();
+        assertThat(restricted.path("requestApplicant").isNull()).isTrue();
+        db.sql("DELETE FROM role_permissions WHERE role_id='EMPLOYEE' AND permission_code='REQUEST_ACCESS'").update();
+        var changed = send(issuer,get(path),200);
+        assertThat(changed.path("requestApplicantId").asString()).isEqualTo(reader.toString());
+        assertThat(changed.path("requestApplicant").isNull()).isTrue();
+    }
+
     /** 从同一账号查看待办、结果和撤权影响，菜单隐藏后摘要和标题必须同时清空。 */
     @Test
     void remindersFollowCurrentScopeAndKeepDetailOutOfTheSummary() throws Exception {

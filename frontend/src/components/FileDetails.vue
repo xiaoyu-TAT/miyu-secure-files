@@ -4,13 +4,14 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, downloadFile, previewPage, readQuery, securityLevelNames, submitJson } from '../api/workflow'
 import type { AccessRequest, FileView, Page, SecurityLevel } from '../api/workflow'
 import ShareForm from './ShareForm.vue'
+import CopyField from './CopyField.vue'
 import FileVersions from './FileVersions.vue'
 import FileItemDialog from './FileItemDialog.vue'
 import FileProtection from './FileProtection.vue'
 import type { IntegrityCheck } from '../api/workflow'
 import FileGrants from './FileGrants.vue'
 import FileNotice from './FileNotice.vue'
-import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
+import { displayTime, grantStateText, memberLabel, permissionText, requestStateText } from './workflowLabels'
 
 // 路由按身份和文件编号重新挂载。所有异步结果均检查代次，避免失权后重新显示旧正文。
 const props = defineProps<{
@@ -91,7 +92,8 @@ const overlap = computed(() => pending.value.find(r => r.permissions.some(action
 const chooseActions = computed(() => !file.value && !pending.value.some(row => row.permissions.includes('VIEW')))
 const progress = computed(() => overlap.value ?? receipt.value)
 // 这是普通文件详情入口，复制地址不会授予权限。指定收件人的邀请由 ShareForm 单独创建。
-const shareUrl = computed(() => new URL(`/files/${props.id}`, window.location.origin).href)
+const shareForm = ref<InstanceType<typeof ShareForm>>()
+const requestUrl = computed(() => new URL(`/files/${props.id}`, window.location.origin).href)
 let generation = 0
 
 /** 清除文本、释放临时图片地址并重置页码，换页、卸载和重新检查权限时共用。 */
@@ -237,7 +239,10 @@ function onChecked(check: IntegrityCheck) {
 
 /** 从创建分享入口跳转时，等待获取权限且表单存在后再移动焦点。 */
 function focusShareForm() {
-  if (route.hash === '#share-create') document.getElementById('share-create')?.focus()
+  if (route.hash === '#share-create') {
+    shareForm.value?.begin()
+    document.getElementById('share-create')?.focus()
+  }
 }
 watch(() => route.hash, focusShareForm)
 watch([() => route.query.version, onlyGrants], () => { void load() })
@@ -356,19 +361,18 @@ function download() {
       <button class="secondary-button" :disabled="busy || currentPage >= pageCount" @click="preview(currentPage + 1)">下一页</button>
     </div>
     <template v-if="!fromKnowledge && file.owner.id === accountId">
-      <label v-if="file.requestApplicantId">申请入口链接<input :value="shareUrl" readonly @focus="($event.target as HTMLInputElement).select()" /></label>
-      <p v-if="file.requestApplicantId" class="muted">只有指定成员可以从这个入口申请。复制链接不会授予查看权。</p>
+      <div v-if="file.requestApplicant && file.requestApplicant.id === file.requestApplicantId" class="designated">
+        <p>指定申请人　<strong>{{ memberLabel(file.requestApplicant) }}</strong></p>
+        <CopyField label="申请入口链接" action="复制申请入口" :value="requestUrl" done="已复制申请入口，请发给指定申请人。" />
+        <small class="muted">对方登录后可提交申请。仅凭链接无法查看文件。</small>
+      </div>
+      <p v-else-if="file.requestApplicantId" class="muted">当前无法核实指定成员的申请资格。请刷新权限或联系平台管理员。</p>
       <p v-else>未指定申请人。可直接为成员限时授权<span v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'">，或分享给指定收件人</span>。</p>
     </template>
   </section>
 
   <FileItemDialog v-if="editing && file" :item="file" :parent="file.parentId" @close="editing = false"
     @saved="changed" @session-expired="emit('sessionExpired')" />
-  <FileVersions v-if="!fromKnowledge && file?.currentVersionId" :key="file.currentVersionId" :file="file" :can-upload="canUpload"
-    @reload="changed" @session-expired="emit('sessionExpired')" />
-  <ShareForm v-if="!fromKnowledge && file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'"
-    :file="file" :show-shares="showShares" @session-expired="emit('sessionExpired')" />
-
   <section v-if="!fromKnowledge && progress && !loading" class="panel workflow-panel" aria-labelledby="progress-title">
     <h2 id="progress-title">申请进度</h2>
     <p role="status">{{ permissionText(progress.permissions) }} · {{ requestStateText(progress.status) }}</p>
@@ -397,5 +401,15 @@ function download() {
 
   <FileGrants v-if="!fromKnowledge && file?.permissions.includes('MANAGE_ACL')" :id="id" :account-id="accountId" :file="file"
     @session-expired="emit('sessionExpired')" @access-changed="load()" />
+  <ShareForm ref="shareForm" v-if="!fromKnowledge && file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'"
+    :file="file" :show-shares="showShares" @session-expired="emit('sessionExpired')" />
+  <FileVersions v-if="!fromKnowledge && file?.currentVersionId" :key="file.currentVersionId" :file="file" :can-upload="canUpload"
+    @reload="changed" @session-expired="emit('sessionExpired')" />
   </template>
 </template>
+
+<style scoped>
+.designated { min-width: 0; display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 14px; }
+.designated strong { color: var(--text); overflow-wrap: anywhere; }
+.designated small { font-size: .83rem; }
+</style>

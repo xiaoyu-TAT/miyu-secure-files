@@ -79,6 +79,17 @@ public class FileRepository {
                 f.owner_id = :actor AS owned, access.may_view, access.may_download, access.may_manage, access.may_share
             """;
 
+    // 仅查询单份文件的详情才关联申请人。按目录相同规则检查启用状态、文件和申请权限，
+    // 两项能力可分别由不同角色提供。无关读者不能借详情推断其他申请人的身份。
+    private static final String DESIGNATED = """
+            LEFT JOIN accounts candidate ON f.owner_id=:actor AND candidate.id=f.request_applicant_id
+                AND candidate.status='ACTIVE' AND (
+                    SELECT COUNT(DISTINCT p.permission_code)
+                    FROM account_roles r JOIN role_permissions p ON p.role_id=r.role_id
+                    WHERE r.account_id=candidate.id AND p.permission_code IN ('MANAGE_FILES','REQUEST_ACCESS')
+                )=2
+            """;
+
     /** 按所有者累计所有未彻底清除文件的各版本明文字节数，没有历史记录时返回零。 */
     public long usedBytes(UUID owner) {
         return db.sql("""
@@ -146,7 +157,8 @@ public class FileRepository {
 
     /** 锁内核对权限并构造响应时复用同一时刻，避免跨过截止时间造成两次查询结果相反。 */
     public FileView file(UUID actor, UUID file, LocalDateTime observedAt) {
-        return db.sql(FILE_COLUMNS + FILE_FROM + " WHERE f.id = :file AND f.state = 'ACTIVE' "
+        return db.sql(FILE_COLUMNS + ",candidate.display_name AS applicant_name, candidate.member_number AS applicant_number "
+                        + FILE_FROM + DESIGNATED + " WHERE f.id = :file AND f.state = 'ACTIVE' "
                         + "AND (f.owner_id = :actor OR access.may_view = 1)")
                 .param("observedAt", observedAt).param("actor", actor.toString()).param("file", file.toString()).query(FileRepository::fileRow)
                 .optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
@@ -193,7 +205,8 @@ public class FileRepository {
         args.put("media", mediaType);
         args.put("security", securityLevel);
         if ("PERSONAL".equals(scope)) sortSql = "(f.kind='FOLDER') DESC, " + sortSql;
-        return paged(db, FILE_COLUMNS, FILE_FROM + where, sortSql + ", f.id", args, page, size, FileRepository::fileRow);
+        return paged(db, FILE_COLUMNS + ", NULL AS applicant_name, NULL AS applicant_number ",
+                FILE_FROM + where, sortSql + ", f.id", args, page, size, FileRepository::fileRow);
     }
 
     /**
@@ -211,6 +224,9 @@ public class FileRepository {
             if (r.getBoolean("may_manage")) permissions.add("MANAGE_ACL");
         }
         String media = r.getString("media_type");
+        UUID applicant = id(r, "request_applicant_id");
+        User recipient = applicant == null || r.getString("applicant_name") == null ? null
+                : new User(applicant, r.getString("applicant_name"), User.code(r.getLong("applicant_number")));
         return new FileView(id(r, "id"), id(r, "parent_id"), r.getString("name"), r.getString("kind"),
                 r.getObject("size_bytes", Long.class), media, id(r, "department_id"), r.getString("department"),
                 new User(id(r, "owner_id"), r.getString("owner_name")), r.getString("security_level"),
@@ -218,6 +234,6 @@ public class FileRepository {
                 instant(r, "last_checked_at"), permissions.contains("MANAGE_ACL") ? id(r, "latest_check") : null,
                 r.getBoolean("favorite"), instant(r, "accessed_at"), permissions, instant(r, "created_at"),
                 instant(r, "updated_at"), r.getString("sha256"), media == null ? "NOT_APPLICABLE" : r.getString("integrity_status"),
-                UploadPolicy.canPreview(media), id(r, "request_applicant_id"));
+                UploadPolicy.canPreview(media), applicant, recipient);
     }
 }

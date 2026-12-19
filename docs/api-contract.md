@@ -1,6 +1,6 @@
 # 密屿 · 接口文档
 
-版本 0.2.19。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.20。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
@@ -63,6 +63,8 @@
 `GET /files?scope=ALL&q=方案&page=1&size=20` 仅返回当前调用者可查看的文件。`q` 匹配文件名或所有者显示名，`parentId` 限定直接子项。`MINE` 限本人所有，`SHARED` 限他人通过直接授权提供的可读文件，不含仅凭邀请领取的文件。`DEPARTMENT` 在可读范围内进一步限制部门。`FAVORITES` 取本人仍可查看的收藏项，`RECENT` 取成功预览或下载的记录，`ACCESSED_DESC` 按最近一次成功读取的时间降序排列。
 
 `POST /files` 使用 `multipart/form-data`，必填 `file`、`securityLevel`，可选 `requestApplicantId` 和 `classificationRequestId`。省略 `parentId` 上传至个人根目录，也可指定本人有效目录。无权目录与不存在的目录均返回 `404 NOT_FOUND`。允许内容与后缀均匹配的 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP。默认单文件 20,000,000 字节，每账号 200,000,000 字节，按未永久清理文件的全部保留版本的原文长度计量。超出单件大小返回 `413 FILE_TOO_LARGE`，类型不符合返回 `415 FILE_TYPE_BLOCKED`，账号超配额返回 `422 QUOTA_EXCEEDED`。前端通过 `GET /file-capabilities` 读取 `maxUploadBytes`、`quotaBytes`、`allowedExtensions` 和仅能附件下载的 `attachmentOnlyExtensions`。
+
+`GET /files/{fileId}` 在所有者视角保留 `requestApplicantId`，仅在对应成员仍启用且有文件与申请功能时额外给出 `requestApplicant`（`id`、`name`、`memberCode`）。该摘要只为核对交付对象，不含邮箱。列表不填充摘要，非所有者的两个字段均为 `null`。打开申请入口时仍按会话复核资格。
 
 普通文件预览校验 `VIEW`。PDF 按页生成 PNG，TXT、PNG、JPEG 直接返回原始字节。普通下载接口另查 `DOWNLOAD`，此限制无法阻止用户保存已经收到的预览内容。受邀分享通过独立入口预览，所有支持的格式均返回生成的 PNG。
 

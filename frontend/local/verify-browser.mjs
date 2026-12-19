@@ -84,6 +84,12 @@ async function navigateToUpload(samples = false) {
   if (samples) await page.locator('summary').filter({ hasText: '合成样例与分级建议' }).click()
 }
 
+/** 逐笔核对当前成员的单独查看授权。不能误撤同一成员的下载授权。 */
+function viewGrant() {
+  return page.getByRole('listitem').filter({ hasText: applicantName })
+    .filter({ has: page.getByText('查看 · 有效', { exact: true }) })
+}
+
 /** 看到待审回执的同时，确认同一动作的重复提交入口已隐藏。 */
 async function verifyPending() {
   const progress = page.getByRole('region', { name: '申请进度' })
@@ -123,7 +129,10 @@ try {
   // 浏览器以通用 MIME 上传，页面仍应根据服务端检测结果展示 Office 的附件行为。
   await page.getByLabel('选择文件', { exact: true }).setInputFiles({ name: syntheticName, mimeType: 'application/octet-stream', buffer: attachment })
   await confirmUpload('INTERNAL')
-  await page.getByRole('combobox', { name: /^指定申请人/ }).selectOption({ label: applicantName })
+  // 候选项同时显示非登录成员号。按合成名字找到唯一选项，避免把同名人员默认为第一位。
+  const candidate = page.locator('#designated-applicant option').filter({ hasText: applicantName })
+  await candidate.waitFor({ state: 'attached' })
+  await page.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
   await page.getByRole('button', { name: '上传', exact: true }).click()
   await page.getByRole('heading', { name: syntheticName, exact: true }).waitFor()
   const fileUrl = await page.getByLabel('申请入口链接').inputValue()
@@ -200,9 +209,9 @@ try {
 
   await login('OWNER')
   await page.goto(fileUrl)
-  await page.getByRole('listitem').filter({ hasText: /· 查看 · 有效/ }).getByRole('button', { name: '撤销授权' }).click()
+  await viewGrant().getByRole('button', { name: '撤销授权' }).click()
   await page.getByRole('button', { name: '确认撤销授权' }).click()
-  await page.getByRole('status').filter({ hasText: `已撤销${applicantName}的这项授权` }).waitFor()
+  await page.getByRole('status').filter({ hasText: applicantName }).filter({ hasText: /已撤销.*的这项授权/ }).waitFor()
   await logout()
 
   await login('APPLICANT')
@@ -226,7 +235,7 @@ try {
   await page.getByRole('button', { name: '检索' }).click()
   const downloaded = page.getByRole('row').filter({ hasText: '下载文件' }).filter({ hasText: '成功' }).first()
   await downloaded.getByText(syntheticName, { exact: true }).waitFor()
-  await page.getByRole('row').filter({ hasText: '查看文件' }).filter({ hasText: '授权已撤销' }).first().waitFor()
+  await page.getByRole('row').filter({ hasText: '打开文件详情' }).filter({ hasText: '授权已撤销' }).first().waitFor()
   const trace = downloaded.locator('details')
   const fileNumber = trace.getByText(fileUrl.split('/').at(-1), { exact: true })
   assert.equal(await fileNumber.isVisible(), false)
@@ -274,6 +283,7 @@ try {
   await page.goto(pdfUrl)
   // 同一邀请分别用未受邀、受邀、已被撤销邀请的身份打开，验证收件范围和仅预览限制。
   const create = page.getByRole('region', { name: '创建指定收件人分享' })
+  await create.getByRole('button', { name:'设置限时邀请' }).click()
   await create.getByRole('checkbox', { name: applicantName }).check()
   await create.getByLabel('最多领取次数').fill('2')
   await create.getByRole('button', { name: '创建分享', exact: true }).click()
@@ -382,6 +392,9 @@ async function verifyKnowledgeIfEnabled() {
   }
   await capture('knowledge-authorized')
   const oldCitation = new URL(await ref.getAttribute('href'), origin).href
+  // 本机独立报销样例沿用普通文件入口。企业团队入口的版本限定见 verify-enterprise.mjs。
+  const requestAddress = origin + new URL(oldCitation).pathname
+  assert(requestAddress === oldCitation)
   await page.goto(`${origin}/knowledge/another-scope`)
   await page.waitForURL(url => url.pathname !== '/knowledge/another-scope')
   assert.equal(await sources.count(), 0)
@@ -400,7 +413,7 @@ async function verifyKnowledgeIfEnabled() {
   assert.equal(await answer.count(), 0)
   await ask('报销受理时间是什么时候？')
   await answer.getByText('每周二上午受理', { exact: true }).waitFor()
-  await page.goto(oldCitation)
+  await page.goto(requestAddress)
   await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
   await page.getByLabel('申请理由').fill('合成知识库浏览器验收')
   await page.getByRole('button', { name: '提交申请' }).click()
@@ -421,10 +434,9 @@ async function verifyKnowledgeIfEnabled() {
 
   await login('OWNER')
   await page.goto(oldCitation)
-  await page.getByRole('listitem').filter({ hasText: `${applicantName} · 查看 · 有效` })
-    .getByRole('button', { name: '撤销授权' }).click()
+  await viewGrant().getByRole('button', { name: '撤销授权' }).click()
   await page.getByRole('button', { name: '确认撤销授权' }).click()
-  await page.getByRole('status').filter({ hasText: `已撤销${applicantName}的这项授权` }).waitFor()
+  await page.getByRole('status').filter({ hasText: applicantName }).filter({ hasText: /已撤销.*的这项授权/ }).waitFor()
   await logout()
   await login('APPLICANT')
   await knowledge.click()
@@ -434,7 +446,7 @@ async function verifyKnowledgeIfEnabled() {
   await noEvidence.waitFor()
   assert.equal(await sources.count(), 0)
   await capture('knowledge-revoked')
-  await page.goto(oldCitation)
+  await page.goto(requestAddress)
   await page.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '查看正文' }).count(), 0)
   await logout()

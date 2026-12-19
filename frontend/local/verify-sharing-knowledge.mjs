@@ -214,6 +214,7 @@ try {
 
   await open('/files/' + source.id)
   const create = page.getByRole('region', { name: '创建指定收件人分享' })
+  await create.getByRole('button', { name:'设置限时邀请' }).click()
   await create.getByRole('checkbox', { name: employee.name }).check()
   await create.getByLabel('最多领取次数').fill('1')
   await btn('创建分享', create).click()

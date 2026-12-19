@@ -43,7 +43,7 @@ The launcher prepares MySQL and the local certificate, builds both applications 
 
 Use separate browser profiles or sign out between roles. The interface is in Simplified Chinese. The labels below match the controls you will see.
 
-1. **File owner `owner`** opens `销售与合同 · 客户报价版本确认.txt` in `文件工作台` and copies the request URL from `申请入口链接`.
+1. **File owner `owner`** opens `销售与合同 · 客户报价版本确认.txt` in `文件工作台` and checks the applicant’s name and member ID. Select `复制申请入口` to copy the request URL. Expand the version and encryption details to copy the file ID for the auditor.
 2. **Collaborator `applicant`** follows the URL, selects `查看及下载` (view and download), explains the purpose and submits. File content stays unavailable until access is granted.
 3. **Approver `admin`** clicks the sidebar bell, opens `待我审批`, chooses `其他期限` and grants access for three days. The collaborator opens `协作提醒`, selects the quote under recent results, previews it and downloads a copy.
 4. **File owner** revokes the grant under `文件授权`. The collaborator retries the download and checks the denial.

@@ -79,7 +79,8 @@ async function prepare(context) {
       code: 'ACL_REVOKED', message: '这项授权已撤销。', details: { requestablePermissions:['VIEW'],
         requestOptions:[['VIEW']], downloadRestoresUntil:'2030-01-02T08:00:00Z', previewAvailable:false },
     },403)
-    if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0], permissions:['VIEW','DOWNLOAD','SHARE'], previewAvailable:true })
+    if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0],
+      requestApplicantId:other.id, requestApplicant:state.noApplicant ? null : { ...other, memberCode:'M000032' }, permissions:['VIEW','DOWNLOAD','SHARE'], previewAvailable:true })
     if (state.sharing && path === '/directory/users' && !state.directoryDown) return json([
       { ...other, memberCode:'M000032' }, { ...other, id:uuid(333), memberCode:'M000037' },
     ])
@@ -176,7 +177,9 @@ async function prepare(context) {
         barrier.started.release()
         await barrier.done.wait
       }
-      return json(paginate(url, rows))
+      const visible = state.sharing ? rows.map(row => row.id === files[0].id
+        ? { ...row, permissions:[...row.permissions,'SHARE'] } : row) : rows
+      return json(paginate(url, visible))
     }
     if (path.startsWith('/files/')) {
       const target = '/files/' + files[0].id
@@ -268,9 +271,45 @@ async function exerciseGrantAndShare(page, state) {
   state.sharing = true
   state.sent = []
   const submit = page.getByRole('button',{name:'创建分享', exact:true})
+  const address = origin + '/files/' + files[0].id
+  await page.goto(address)
+  const openForm = page.getByRole('button', {name:'设置限时邀请'})
+  await openForm.waitFor()
+  assert.equal(await submit.count(),0)
+  await page.getByText('合成成员 · M000032', {exact:true}).waitFor()
+  // 仅在页面内模拟剪贴板，检查无查询串、无分享凭证的普通入口及浏览器拒绝时的完整选区。
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable:true, value:{writeText:async value => { window.copiedEntry = value }}
+  }))
+  const copy = page.getByRole('button',{name:'复制申请入口'})
+  await copy.click()
+  await page.getByText('已复制申请入口，请发给指定申请人。').waitFor()
+  assert.equal(await page.evaluate(() => window.copiedEntry), address)
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('模拟拒绝') } })
+  await copy.click()
+  await page.getByText('请手动复制已选中的内容。').waitFor()
+  assert(await page.getByLabel('申请入口链接').evaluate(input => document.activeElement === input &&
+    input.selectionStart === 0 && input.selectionEnd === input.value.length))
+  await openForm.click()
+  await page.getByRole('checkbox',{name:'合成成员 · M000037'}).check()
+  await page.getByLabel('分享口令').fill('用于检查取消清空')
+  await page.getByLabel('最多领取次数').fill('3')
+  await page.getByRole('button',{name:'取消设置'}).click()
+  await openForm.click()
+  await page.getByRole('checkbox',{name:'合成成员 · M000037'}).waitFor()
+  assert(!(await page.getByRole('checkbox',{name:'合成成员 · M000037'}).isChecked()))
+  assert.equal(await page.getByLabel('分享口令').inputValue(),'')
+  assert.equal(await page.getByLabel('最多领取次数').inputValue(),'')
+  assert(await submit.isDisabled())
+  state.noApplicant = true
+  await page.reload()
+  await page.getByText(/当前无法核实指定成员/).waitFor()
+  assert.equal(await copy.count(),0)
+  state.noApplicant = false
   for (const failure of ['directoryDown','policyDown']) {
     state[failure] = true
-    await page.goto(origin+'/files/'+files[0].id)
+    await page.goto(origin + '/employee')
+    await page.locator('.file-list').getByRole('link',{name:/^分享此文件/}).click()
     await page.locator('#share-create').getByRole('alert').waitFor()
     const otherMember = page.getByRole('checkbox',{name:'合成成员 · M000037'})
     if (failure === 'policyDown') await otherMember.check()

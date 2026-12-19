@@ -109,6 +109,7 @@ async function save(item?: Acl) {
       <button v-if="file && rows && !adding" class="secondary-button" :disabled="busy"
         @click="adding = true; confirming = ''; feedback = ''; search()">新增限时授权</button>
     </div>
+    <p v-if="file && !adding" class="muted">直接授权后，成员可在“授权给我的”中打开文件。撤销授权不影响独立邀请。</p>
     <p v-if="!file">此入口仅核对和撤销直接授权，不读取文件正文。</p>
     <p v-if="error" class="notice" role="alert">{{ error }} <button class="secondary-button" @click="refresh">刷新授权列表</button></p>
     <p v-if="loading" role="status">正在核对授权…</p>

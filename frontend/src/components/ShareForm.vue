@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { dateInput, memberLabel, shanghaiInstant } from './workflowLabels'
 import { useWorkspaceRead } from './workspaceRead'
 import { RouterLink } from 'vue-router'
@@ -13,8 +13,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const expire = () => emit('sessionExpired')
-const { data: limits, error: policyError, read: readPolicy } = useWorkspaceRead<Capabilities>(expire)
-const { data: members, busy: searching, error: lookupError, read: readMembers } = useWorkspaceRead<User[]>(expire)
+const { data: limits, error: policyError, read: readPolicy, clear: clearPolicy } = useWorkspaceRead<Capabilities>(expire)
+const { data: members, busy: searching, error: lookupError, read: readMembers, clear: clearMembers } = useWorkspaceRead<User[]>(expire)
 const selected = ref<User[]>([])
 const query = ref('')
 const permission = ref<SharePermission>(props.file.previewAvailable ? 'PREVIEW' : 'DOWNLOAD')
@@ -51,7 +51,36 @@ function searchMembers() {
 function loadPolicy() {
   return readPolicy(signal => api<Capabilities>('/file-capabilities', { signal }))
 }
-onMounted(() => { void loadPolicy(); void searchMembers() })
+const editing = ref(false)
+const setupButton = ref<HTMLButtonElement>()
+const searchInput = ref<HTMLInputElement>()
+const allowed = computed(() => props.file.previewAvailable || canDownload.value)
+
+/** 只在用户选择设置邀请时读取目录和策略。列表的分享快捷入口也调用本方法。 */
+function begin(focus = false) {
+  if (editing.value || !allowed.value || url.value) return
+  editing.value = true
+  expiry.value = dateInput(new Date(Date.now() + 86400000))
+  void loadPolicy()
+  void searchMembers()
+  if (focus) void nextTick(() => searchInput.value?.focus())
+}
+defineExpose({ begin })
+
+/** 取消和开始下一次交付都要重置收件人、次数与口令，不把上一份邀请的范围带到下一份。 */
+function reset(another = false) {
+  if (busy.value) return
+  editing.value = false
+  clearMembers()
+  clearPolicy()
+  query.value = recipients.value = password.value = status.value = error.value = url.value = ''
+  selected.value = []
+  permission.value = props.file.previewAvailable ? 'PREVIEW' : 'DOWNLOAD'
+  watermark.value = true
+  accessCount.value = ''
+  if (another) begin(true)
+  else void nextTick(() => setupButton.value?.focus())
+}
 
 /** 按账号编号选择或移除一个收件人，避免姓名相同的账号相互覆盖。 */
 function toggle(member: User) {
@@ -77,6 +106,11 @@ function create() {
       ...(password.value ? { password: password.value } : {}) })
     url.value = result.url
     recipients.value = recipientNames
+    clearMembers()
+    clearPolicy()
+    selected.value = []
+    query.value = ''
+    editing.value = false
     password.value = ''
     status.value = '指定收件人分享已创建。'
   })
@@ -96,12 +130,19 @@ async function copyLink() {
 
 <template>
   <section id="share-create" class="panel workflow-panel" aria-labelledby="share-create-title" tabindex="-1">
-    <h2 id="share-create-title">创建指定收件人分享</h2>
-    <RouterLink v-if="showShares" :to="{ name: 'shares' }">管理我的分享</RouterLink>
-    <p v-if="!file.previewAvailable && !canDownload">此文件需要下载权限才能发起分享。</p>
-    <template v-else-if="!url">
+    <div class="share-header">
+      <h2 id="share-create-title">创建指定收件人分享</h2>
+      <RouterLink v-if="showShares" :to="{ name: 'shares' }">管理我的分享</RouterLink>
+      <button v-if="allowed && !url" ref="setupButton" type="button" class="secondary-button"
+        :disabled="busy" :aria-expanded="editing" aria-controls="share-settings" @click="editing ? reset() : begin(true)">
+        {{ editing ? '取消设置' : '设置限时邀请' }}
+      </button>
+    </div>
+    <p v-if="!allowed">此文件需要下载权限才能发起分享。</p>
+    <p v-else-if="!editing && !url">收件人登录后凭邀请领取。可单独设置期限、领取次数和口令。</p>
+    <div v-show="editing" id="share-settings" class="share-settings">
       <form class="inline-form" @submit.prevent="searchMembers">
-        <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名、成员号或邮箱" /></label>
+        <label>搜索收件人<input ref="searchInput" v-model="query" maxlength="180" placeholder="姓名、成员号或邮箱" /></label>
         <button class="secondary-button" :disabled="busy">搜索成员</button>
       </form>
       <div v-if="policyError" role="alert" class="notice">分享规则暂时无法读取。
@@ -134,19 +175,22 @@ async function copyLink() {
         <p v-if="selected.length" class="muted">将向 {{ selected.length }} 位成员开放{{ permission === 'DOWNLOAD' ? '原件下载' : '在线预览' }}。请核对成员号，邀请与文件授权分别管理。</p>
         <button class="primary-button" :disabled="busy || !limits || searching || !!lookupError || !selected.length">创建分享</button>
       </form>
-    </template>
+    </div>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-if="status" class="success-notice" role="status">{{ status }}</p>
     <div v-if="url" class="share-delivery">
       <p>请自行将链接发给{{ recipients }}。离开此页后无法再查看链接。</p>
       <label>一次性显示的分享链接<input ref="linkField" :value="url" readonly /></label>
       <button type="button" class="secondary-button" @click="copyLink">复制分享链接</button>
-      <button type="button" class="secondary-button" @click="url = ''; status = ''">创建另一条分享</button>
+      <button type="button" class="secondary-button" @click="reset(true)">创建另一条分享</button>
     </div>
   </section>
 </template>
 
 <style scoped>
+.share-header { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.share-header h2 { margin-right: auto; }
+.share-settings { display: grid; gap: 14px; min-width: 0; }
 .share-delivery { display: grid; gap: 10px; overflow-wrap: anywhere; }
 .share-delivery button { justify-self: start; }
 </style>

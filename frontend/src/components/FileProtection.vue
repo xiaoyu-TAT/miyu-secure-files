@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage } from '../api/workflow'
 import type { FileView, IntegrityCheck } from '../api/workflow'
+import CopyField from './CopyField.vue'
 import { displayTime } from './workflowLabels'
 import { useWorkspaceRead } from './workspaceRead'
 
@@ -88,7 +89,7 @@ onMounted(() => { if (canCheck.value && taskId.value) void query() })
         <small v-if="file.lastCheckedAt"> · {{ displayTime(file.lastCheckedAt) }}</small>
       </summary>
       <div class="protection-data">
-        <p>文件编号 <code>{{ file.id }}</code></p>
+        <CopyField label="文件编号" action="复制文件编号" :value="file.id" done="文件编号已复制，可用于核对审计记录。" />
         <p>版本编号 <code>{{ file.currentVersionId }}</code></p>
         <p v-if="file.sha256">登记的 SHA-256 摘要 <code>{{ file.sha256 }}</code></p>
         <p v-if="taskId">最近校验任务 <code>{{ taskId }}</code></p>

@@ -101,8 +101,34 @@ async function exerciseFile(owner, reader, approver) {
   await owner.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
   await button(owner,'上传').click()
   await title(owner, filename).waitFor()
-  const address = owner.url()
+  stage = 'confirm_applicant'
+  await owner.locator('.designated').getByText(/^协作成员 · M/).waitFor()
+  const address = await owner.getByLabel('申请入口链接').inputValue()
+  assert(address === owner.url())
+  assert.equal(await button(owner,'创建分享').count(),0)
+  // 模拟未允许读取系统剪贴板的环境，只核对本页选区，绝不写入真实剪贴板。
+  await owner.evaluate(() => Object.defineProperty(navigator,'clipboard',{
+    configurable:true, value:{writeText:async () => { throw new Error('合成复制限制') }}
+  }))
+  await button(owner,'复制申请入口').click()
+  await owner.getByText('请手动复制已选中的内容。').waitFor()
+  for (const width of [320,390,1440]) {
+    await owner.setViewportSize({width,height:width===1440?960:844})
+    assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+  }
   stage = 'verify_check'
+  // 从用户可见的编号字段获取审计检索值，也验证展开后超长编号在窄屏中不会撑开页面。
+  await owner.locator('.protection summary').click()
+  const fileId = await owner.getByLabel('文件编号', {exact:true}).inputValue()
+  assert(fileId && fileId === new URL(address).pathname.split('/').at(-1))
+  await button(owner,'复制文件编号').click()
+  const selected = await owner.getByLabel('文件编号', {exact:true}).evaluate(field =>
+    field.selectionStart === 0 && field.selectionEnd === field.value.length && field === document.activeElement)
+  assert(selected)
+  await owner.setViewportSize({width:320,height:640})
+  assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+  await owner.setViewportSize({width:1440,height:960})
+  await owner.locator('.protection summary').click()
   await button(owner,'校验当前版本').click()
   await owner.locator('.protection summary small').waitFor()
   stage = 'submit_request'
@@ -228,7 +254,7 @@ async function exerciseFile(owner, reader, approver) {
   await title(reader,'我的收藏').waitFor()
   await reader.waitForLoadState('networkidle')
   assert.equal(await link(reader, filename).count(),0)
-  return new URL(address).pathname.split('/').at(-1)
+  return fileId
 }
 
 /** 在真实业务轨迹上核对列表、导出的附件和导出本身的事件。仅在内存核对合成数据。 */
@@ -302,6 +328,7 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await grantView()
   stage = 'share_create'
   const form = owner.getByRole('region',{name:'创建指定收件人分享'})
+  await button(form,'设置限时邀请').click()
   for (const who of ['协作成员','授权主管']) {
     await form.getByRole('checkbox',{name:new RegExp('^' + who + ' · M')}).check()
   }

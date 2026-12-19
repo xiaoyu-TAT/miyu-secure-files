@@ -34,5 +34,6 @@ public record FileView(
         String sha256,            // 当前版本的 SHA-256 摘要，使用十六进制表示
         String integrityStatus,   // 完整性检查状态，没有媒体类型时返回 NOT_APPLICABLE
         boolean previewAvailable, // 媒体格式是否支持预览，不能据此判断当前用户是否有查看权
-        UUID requestApplicantId   // 所有者指定的申请人 ID，仅所有者可见，未指定时为空
+        UUID requestApplicantId,  // 所有者指定的申请人 ID，仅所有者可见，未指定时为空
+        User requestApplicant     // 详情中的核对信息，非所有者、未指定或成员已失去申请资格时为空
 ) {}
