@@ -18,7 +18,7 @@ A sales rep sends a quote to finance for review. A colleague can read it today a
 
 | Task | How Miyu handles it |
 |---|---|
-| Organize files | Upload and classify files, use private folders, move items, mark favorites and reopen recent files. Retained versions and trashed files still count toward quota. |
+| Organize files | Use private folders and upload several files with individual classifications. Retry failed items separately, move files and return to favorites or recent work. Retained versions and trashed files still count toward quota. |
 | Grant access | Designate an applicant or grant time-limited access directly. Reviewers can filter by member, action and waiting time. The sidebar shows decisions and access ending in the next 72 hours. Downloading requires both view and download rights. |
 | Share with recipients | Invite specific accounts to preview or download. Set an expiry, a claim limit and an optional passphrase. Revoke a single invitation independently. |
 | Recover a revision | Inspect history, download an authorized version or restore old content as a new revision. Updating a file ends existing shares. File-level grants keep their original expiry. |

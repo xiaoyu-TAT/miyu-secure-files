@@ -352,6 +352,36 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await request(path, init)).json() as Promise<T>
 }
 
+/**
+ * 正常上传和队列共享同一份回执检查。服务端可能已完成入库，缺少回执时必须转为人工核对，
+ * 不能把 2xx 的错误页面、空响应或另一份文件的编号当成成功，也不能自动重新上传。
+ */
+export async function uploadFile(input: {
+  file: File, name: string, securityLevel: SecurityLevel, parentId?: string | null,
+  applicantId?: string, suggestionId?: string, signal?: AbortSignal
+}) {
+  const body = new FormData()
+  body.set('file', input.file, input.name)
+  body.set('securityLevel', input.securityLevel)
+  if (input.parentId) body.set('parentId', input.parentId)
+  if (input.applicantId) body.set('requestApplicantId', input.applicantId)
+  if (input.suggestionId) body.set('classificationRequestId', input.suggestionId)
+  const response = await request('/files', { method: 'POST', body, signal: input.signal })
+  const result: FileView = await response.json()
+  if (response.status !== 201 || !result || typeof result.id !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(result.id) ||
+      result.name !== input.name || (result.parentId ?? null) !== (input.parentId ?? null) ||
+      result.securityLevel !== input.securityLevel || (result.requestApplicantId ?? '') !== (input.applicantId ?? '')) {
+    throw new Error('无法确认上传结果。')
+  }
+  return result
+}
+
+/** 无明确业务拒绝时，可能是入库后响应丢失。不重放写请求。 */
+export function uploadUnconfirmed(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408
+}
+
 /** 提交新增或执行业务动作的表单，返回服务端的 JSON 回执。 */
 export async function submitJson<T>(path: string, data: unknown): Promise<T> {
   return api<T>(path, json('POST', data))

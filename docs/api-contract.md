@@ -1,6 +1,6 @@
 # 密屿 · 接口文档
 
-版本 0.2.21。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.22。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
@@ -54,7 +54,7 @@
 | 空值 | 如文件夹的 `sizeBytes`、`mediaType`，明确标注可空。文件 PATCH 操作将缺省字段视为保留原值，`parentId: null` 表示根目录。 |
 | 成功响应 | 读取为 200，文件、申请和分享创建为 201，无响应体为 204。预览和下载返回二进制内容及 `Content-Disposition`，失败返回 JSON 错误。 |
 | 错误响应 | `{code,message,requestId,details}`。前端按 `code` 展示对应状态。响应头 `X-Request-Id` 与错误体 `requestId` 对应同一次调用，可与[精简请求记录](privacy-operations.md)和相关业务审计核对。 |
-| 上传结果 | 工作台一次上传一个文件。收到 201 后确认入库，若未能确认结果，先按文件名核对列表再决定是否重传。规划中的批量操作按文件独立请求、反馈和重试。 |
+| 上传结果 | 每次请求只上传一件。多选时工作台逐件提交，收到 201 和对应文件编号后确认入库。确定失败项才可单独重试。断线、超时、服务异常或无效回执应核对本人文件，不重放整组。 |
 
 ## 关键业务示例
 
@@ -63,6 +63,8 @@
 `GET /files?scope=ALL&q=方案&page=1&size=20` 仅返回当前调用者可查看的文件。`q` 匹配文件名或所有者显示名，`parentId` 限定直接子项。`MINE` 限本人所有，`SHARED` 限他人通过直接授权提供的可读文件，不含仅凭邀请领取的文件。`DEPARTMENT` 在可读范围内进一步限制部门。`FAVORITES` 取本人仍可查看的收藏项，`RECENT` 取成功预览或下载的记录，`ACCESSED_DESC` 按最近一次成功读取的时间降序排列。
 
 `POST /files` 使用 `multipart/form-data`，必填 `file`、`securityLevel`，可选 `requestApplicantId` 和 `classificationRequestId`。省略 `parentId` 上传至个人根目录，也可指定本人有效目录。无权目录与不存在的目录均返回 `404 NOT_FOUND`。允许内容与后缀均匹配的 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP。默认单文件 20,000,000 字节，每账号 200,000,000 字节，按未永久清理文件的全部保留版本的原文长度计量。超出单件大小返回 `413 FILE_TOO_LARGE`，类型不符合返回 `415 FILE_TYPE_BLOCKED`，账号超配额返回 `422 QUOTA_EXCEEDED`。前端通过 `GET /file-capabilities` 读取 `maxUploadBytes`、`quotaBytes`、`allowedExtensions` 和仅能附件下载的 `attachmentOnlyExtensions`。
+
+多选使用相同的 `POST /files`，每次只传一份原件，独立记录密级和可选申请人，不复用 `classificationRequestId`。单件 `409 NAME_CONFLICT` 可改名后重新提交，禁止自动覆盖。`408`、5xx、连接中断及无效回执视为结果待核对。工作台通过 `GET /files?scope=PERSONAL&kind=FILE&q=…` 在本人原目录核对，子目录带原 `parentId`。同名文件只作为候选项。批量操作没有新的服务器端任务、状态存储或额外权限。
 
 文件列表与详情均返回当前账号的 `viewUntil` 和 `downloadUntil`。授权截止为 UTC 时间点，不含截止瞬间。先按文件和账号排除已撤销及已到期记录，对两项动作各取最长有效期。`viewUntil` 为当前查看截止，`downloadUntil` 取查看与下载两值中较早者，缺一项即为空。目录、所有者的固有权限和没有对应授权时返回 `null`。以 `permissions` 判断可用操作，不能从空截止推断无限期。该快照不包含邀请、其他账号的授权记录或口令。客户端按上海时间展示。
 

@@ -160,6 +160,21 @@ async function prepare(context) {
       suggestedSecurityLevel:'CONFIDENTIAL', reason:'合成场景', modelVersion:null, expiresAt:null})
     if (path === '/files' && req.method() === 'POST') {
       ++state.uploadPosts
+      if (state.queue) {
+        const { names, first, complete } = state.queue
+        const n = state.uploadPosts - 1
+        if (n === 0) {
+          first.release()
+          await complete.wait
+        }
+        const receipt = { ...makeFile(800 + n, names[n]), updatedAt:'2030-01-02T08:00:30Z', parentId:null }
+        if (n === 1) {
+          state.queue.candidate = receipt
+          return route.abort('connectionreset')
+        }
+        if (n === 2) return json({ ...receipt, name:'另一份文件.txt' },201)
+        return json(receipt,201)
+      }
       if (state.uploadMode === 'needsAuth') return json({code:'UNAUTHENTICATED',message:'凭据过期'}, 401)
       if (state.uploadMode === 'fail') return json({message:'合成拒绝提交'}, 503)
       const file = makeFile(500 + state.uploadPosts, state.unknownName)
@@ -169,6 +184,10 @@ async function prepare(context) {
     }
     if (path === '/files') {
       const term = url.searchParams.get('q') ?? ''
+      if (state.queue && url.searchParams.get('scope') === 'PERSONAL' && term) {
+        const row = state.queue.candidate
+        return json(paginate(url, row?.name === term ? [row] : []))
+      }
       if (term === '过期') return json({code:'UNAUTHENTICATED',message:'会话失效'}, 401)
       if (state.fileFailure) return json({message:'合成查询故障'}, 503)
       const level = url.searchParams.get('securityLevel')
@@ -213,6 +232,70 @@ async function prepare(context) {
   await page.goto(origin + '/employee')
   await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   return { state, page, routes }
+}
+
+/** 多文件选择遇到慢请求、断线及错配的 201。核对目录只 GET，暂停后不得发送下一件。 */
+async function exerciseUploadQueue(browser) {
+  const context = await browser.newContext({viewport:{width:390,height:844},locale:'zh-CN'})
+  try {
+    const { page, state } = await prepare(context)
+    const button = name => page.getByRole('button',{name,exact:true})
+    const names = ['交付清单.txt','待核对的交付材料.txt','错配回执.txt','待处理的较长文件名'.repeat(6) + '.txt']
+    const first = deferred(), complete = deferred()
+    state.queue = {names,first,complete}
+    await button('上传文件').click()
+    const input = page.getByLabel('选择文件',{exact:true})
+    await page.locator('#designated-applicant option').filter({hasText:other.name}).waitFor({state:'attached'})
+    await page.locator('#designated-applicant').selectOption(other.id)
+    await input.setInputFiles([...names.map(name => ({ name, mimeType:'text/plain', buffer:Buffer.from('合成资料') })),
+      {name:'空文件.txt',mimeType:'text/plain',buffer:Buffer.alloc(0)}])
+    const queue = page.getByRole('region',{name:'上传清单'})
+    assert.equal(await page.getByLabel('指定申请人',{exact:true}).count(),0)
+    assert.equal(await page.locator('.suggestion-tools').count(),0)
+    await queue.getByText('空文件，请移除后重新选择。').waitFor()
+    await button('移除，空文件.txt').click()
+    await queue.getByLabel('统一填入密级').selectOption('INTERNAL')
+    const confirm = queue.getByRole('checkbox',{name:/我已核对待上传文件/})
+    await confirm.check()
+    await button('上传 4 份文件').click()
+    await first.wait
+    await button('当前文件完成后暂停').click()
+    complete.release()
+    await queue.getByText(/已暂停/).waitFor()
+    assert.equal(state.uploadPosts,1)
+    assert(!(await confirm.isChecked()))
+    await confirm.check()
+    await button('上传 3 份文件').click()
+    await queue.getByText(/未收到可靠回执/).waitFor()
+    assert.equal(state.uploadPosts,2)
+    await button('核对原目录，' + names[1]).click()
+    await queue.getByText(/原目录有同名文件/).waitFor()
+    assert.equal(await queue.locator('li[data-state=unknown]').count(),1)
+    assert.equal(await queue.locator('li[data-state=saved]').count(),1)
+    assert.equal(state.uploadPosts,2)
+    assert.equal(await queue.getByRole('button',{name:/重试/}).count(),0)
+    await confirm.check()
+    await button('上传 2 份文件').click()
+    await queue.getByText(/待核对 2 份/).waitFor()
+    await button('核对原目录，' + names[2]).click()
+    await queue.getByText(/尚未找到同名文件/).waitFor()
+    assert.equal(state.uploadPosts,3)
+    await page.setViewportSize({width:320,height:640})
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+    await confirm.check()
+    await button('上传 1 份文件').click()
+    await queue.getByText(/已入库 2 份.*待核对 2 份/).waitFor()
+    assert.equal(state.uploadPosts,4)
+    await button('清空选择').click()
+    await button('取消').click()
+    assert.equal(await queue.locator('li').count(),4)
+    await button('清空选择').click()
+    await button('确认清空选择').click()
+    await input.waitFor()
+    assert.equal(await input.evaluate(el=>el.files.length),0)
+    assert.equal(state.uploadPosts,4)
+    console.log('通过多选预检、主动暂停、失联和错配回执、同名核对、长文件名以及只发送剩余项。')
+  } finally { await context.close() }
 }
 
 /** 后台刷新不夺走键盘焦点。失去范围或故障时清除旧提醒，恢复后可抵达本人进度。 */
@@ -719,6 +802,7 @@ async function taskPositions(page) {
 const browser = await firefox.launch()
 try {
   await exerciseReminders(browser)
+  await exerciseUploadQueue(browser)
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)
   await exerciseGrantAndShare(page, state)

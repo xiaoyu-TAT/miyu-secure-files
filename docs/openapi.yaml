@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.21
+  version: 0.2.22
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -480,7 +480,7 @@ paths:
       - 文件与目录
       operationId: uploadFile
       summary: 上传单文件
-      description: 访问范围为目标目录具有 UPLOAD 权限的用户。允许 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP，按服务端识别结果校验。默认单文件 20 MB、每账号 200 MB，1 MB = 1,000,000 字节。超配额返回 QUOTA_EXCEEDED。同目录重名返回 NAME_CONFLICT。 可选 requestApplicantId
+      description: 工作台多选时按顺序逐件调用，每件独立授权、校验和返回。结果不确定时在原目录核对，不能自动重放。目标须为本人根目录或有效个人目录。允许 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP，按服务端识别结果校验。默认单文件 20 MB、每账号 200 MB，1 MB = 1,000,000 字节。超配额返回 QUOTA_EXCEEDED。同目录重名返回 NAME_CONFLICT。 可选 requestApplicantId
         用于指定一名内部申请人，发布范围限制为所有者及有效授权主体。securityLevel 是提交者确认的最终密级。classificationRequestId 仅关联审计，已使用或不属于当前账号的编号返回 422 CLASSIFICATION_REFERENCE_INVALID。
       responses:
         '201':

@@ -344,6 +344,12 @@ function closeUpload() {
   })
 }
 
+/** 不跳离队列，也不将焦点移到列表。同步最新统计，避免回到文件列表时仍看到旧页。 */
+function syncUploads() {
+  summaryRevision.value++
+  if (tab.value === 'files') void findFiles()
+}
+
 /** 接收上传组件发出的待核对文件名。先查本人文件，再由用户决定是否重试，避免重复上传。 */
 async function checkUpload(name: string) {
   // 目录中的文件只在原位置核对，保留未完成草稿及其目标。其余入口从本人上传范围查找。
@@ -452,7 +458,8 @@ onBeforeUnmount(() => { active = false })
       <h2 id="upload-title" ref="uploadTitle" tabindex="-1">上传文件</h2>
       <button class="secondary-button" @click="closeUpload">关闭上传</button>
     </div>
-    <UploadFilePanel :parent-id="parent" :folder-name="path?.at(-1)?.name" :checked-name="checkedName" @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" />
+    <UploadFilePanel :visible="uploadOpen" :parent-id="parent" :folder-name="path?.at(-1)?.name" :checked-name="checkedName"
+      @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" @batch-settled="syncUploads" />
   </section>
 
   <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"

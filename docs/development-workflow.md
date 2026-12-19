@@ -16,6 +16,7 @@
 |---|---|
 | [同源路由与会话](../backend/src/main/java/com/miyu/backend/config/LocalWebConfiguration.java) | 一次浏览器请求怎样进入 HTTPS 工作台，如何绑定当前用户和请求编号 |
 | [文件读写](../backend/src/main/java/com/miyu/backend/service/impl/FileServiceImpl.java) | 上传校验、配额、加密存储和查看权核对 |
+| [多选上传](../frontend/src/components/UploadQueue.vue) | 按文件独立核对回执、暂停发送、处理重名和待核对状态 |
 | [审批](../backend/src/main/java/com/miyu/backend/service/impl/ApprovalServiceImpl.java) | 按文件锁复读待审单，授予缺失的动作，写入批复与审计 |
 | [版本与回收](../backend/src/main/java/com/miyu/backend/service/impl/LifecycleServiceImpl.java) | 改版时旧邀请为什么失效，恢复如何保留版本而避免旧授权复活 |
 | [分享](../backend/src/main/java/com/miyu/backend/service/impl/ShareServiceImpl.java) | 检查收件人、领取额度及单独撤销 |

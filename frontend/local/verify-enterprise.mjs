@@ -492,6 +492,95 @@ async function exerciseKnowledge(owner, reader) {
   await reader.getByText('合成修订版，仅文件窗口可读').waitFor()
 }
 
+/** 多文件选择共用同一个子目录。同名拒绝后只重试改名项，另外两份文件保留各自的密级与内容。 */
+async function exerciseUploadQueue(owner, reader) {
+  stage = 'queue_setup'
+  await link(owner,'我的空间').click()
+  await link(owner,'项目交付').click()
+  await owner.locator('.folder-path').getByText('项目交付').waitFor()
+  await button(owner,'上传文件').click()
+  const names = ['采购附件清单.txt','采购报价复核.txt','供应商合同附件.txt']
+  const renamed = '采购报价补充说明.txt'
+  const replies = []
+  const track = response => {
+    if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/files') replies.push(response.status())
+  }
+  owner.on('response',track)
+  await owner.locator('#upload-panel input[type=file]').setInputFiles(names.map((name,index) => ({
+    name, mimeType:'text/plain', buffer:Buffer.from('合成批量资料 ' + index),
+  })))
+  const queue = owner.getByRole('region',{name:'上传清单'})
+  const confirm = queue.getByRole('checkbox',{name:/我已核对待上传文件/})
+  await queue.getByLabel('统一填入密级').selectOption('INTERNAL')
+  await confirm.check()
+  // 草稿不会随个人目录切换而改变落点。离开后撤去确认，回到原目录可继续，无需重新选文件。
+  stage = 'queue_folder'
+  await button(owner,'关闭上传').click()
+  await owner.locator('.folder-path').getByRole('link',{name:'我的空间'}).click()
+  await link(owner,'项目交付').waitFor()
+  await button(owner,'上传文件').click()
+  await queue.getByText(/已切换目录/).waitFor()
+  assert(await confirm.isDisabled())
+  assert(!(await confirm.isChecked()))
+  await button(owner,'关闭上传').click()
+  await link(owner,'项目交付').click()
+  await owner.locator('.folder-path').getByText('项目交付').waitFor()
+  await button(owner,'上传文件').click()
+  assert.equal(await queue.getByLabel('密级，' + names[0]).inputValue(),'INTERNAL')
+  await confirm.check()
+  await queue.getByLabel('密级，' + names[2]).selectOption('CONFIDENTIAL')
+  assert(!(await confirm.isChecked()))
+  await owner.getByRole('checkbox',{name:/为本次待上传文件指定/}).check()
+  assert(await confirm.isDisabled())
+  const candidate = owner.locator('#designated-applicant option').filter({hasText:'协作成员'})
+  await candidate.waitFor({state:'attached'})
+  await owner.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
+  await confirm.check()
+  stage = 'queue_send'
+  await button(queue,'上传 3 份文件').click()
+  await queue.getByText(/已入库 2 份.*失败 1 份/).waitFor()
+  assert.deepEqual(replies,[201,409,201])
+  await queue.getByText('目录中已有同名文件').waitFor()
+  await confirm.check()
+  assert(await button(queue,'重试，' + names[1]).isDisabled())
+  await queue.getByLabel('更改文件名').fill('报价.pdf')
+  await queue.getByText('请保留原文件扩展名。').waitFor()
+  await queue.getByLabel('更改文件名').fill(renamed)
+  assert(!(await confirm.isChecked()))
+  await queue.getByText(/原名称.*已被占用/).waitFor()
+  await confirm.check()
+  for (const width of [320,390,1440]) {
+    await owner.setViewportSize({width,height:width===1440?960:844})
+    assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+    if (folder && width!==320) {
+      await queue.screenshot({ path:resolve(folder,'upload-queue-' + width + '.png'), animations:'disabled' })
+    }
+  }
+  stage = 'queue_retry'
+  await button(queue,'重试，' + renamed).click()
+  await queue.getByText(/已入库 3 份/).waitFor()
+  assert.deepEqual(replies,[201,409,201,201])
+  owner.off('response',track)
+  const result = link(queue,'新窗口核对，' + renamed)
+  const entry = new URL(await result.getAttribute('href'), origin)
+  assert(entry.origin === origin && entry.pathname.startsWith('/files/'))
+  await button(queue,'继续选择文件').click()
+  await button(owner,'关闭上传').click()
+  stage = 'queue_verify'
+  const list = owner.locator('.file-list')
+  await list.getByText(names[0],{exact:true}).waitFor()
+  await list.getByText(names[1],{exact:true}).waitFor()
+  await list.locator('li').filter({hasText:names[2]}).getByText('机密',{exact:true}).waitFor()
+  await link(list,renamed).click()
+  await button(owner,'查看正文').click()
+  await owner.getByText('合成批量资料 1').waitFor()
+  await owner.locator('.designated').getByText(/^协作成员 · M/).waitFor()
+  await reader.goto(entry.href)
+  await reader.getByRole('heading',{name:'申请文件权限'}).waitFor()
+  assert.equal(await button(reader,'查看正文').count(),0)
+  assert.equal(await button(reader,'下载文件').count(),0)
+}
+
 async function run() {
   const owner = await workspace('owner','文件工作台')
   stage = 'seed'
@@ -521,6 +610,7 @@ async function run() {
   await button(owner,'查看正文').click()
   await owner.getByText('合成报价 第1版').waitFor()
   await exerciseKnowledge(owner, pages.applicant)
+  await exerciseUploadQueue(owner, pages.applicant)
   stage = 'uncaught'
   assert.deepEqual(failures, [])
 }
