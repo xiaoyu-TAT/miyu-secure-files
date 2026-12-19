@@ -142,6 +142,17 @@ h1, h2, p { margin: 0; }
   color: var(--text); background: var(--field); border: 1px solid var(--control-border); border-radius: 7px;
   font-size: .875rem; line-height: 1.35; transition: border-color 130ms ease;
 }
+/* WebKit 的默认弹出菜单会忽略最小高度。保留原生 select 的键盘与弹出行为，
+ * 只在普通配色下绘制箭头，确保窄屏仍有完整的 44 像素触控区域。 */
+@media (forced-colors: none) {
+  .workflow-panel select:not([multiple]):not([size]) {
+    appearance: none; -webkit-appearance: none; padding-right: 30px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-size: 5px 5px; background-repeat: no-repeat;
+    background-position: right 16px top 52%, right 11px top 52%;
+  }
+}
 .workflow-panel input::placeholder, .workflow-panel textarea::placeholder { color: var(--quiet); }
 .workflow-panel :is(input, select, textarea):focus-visible { border-color: var(--focus); }
 .workflow-panel fieldset { min-width: 0; margin: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; }

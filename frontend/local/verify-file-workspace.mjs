@@ -196,7 +196,7 @@ async function prepare(context) {
   })
   page.setDefaultTimeout(5000)
   await page.goto(origin + '/employee')
-  await page.getByRole('link', { name: files[0].name }).waitFor()
+  await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   return { state, page, routes }
 }
 
@@ -270,7 +270,7 @@ async function exerciseFileDetails(page, state) {
   assert.equal(await panel.count(), 0)
   state.bodyTest = undefined
   await page.goto(origin + '/employee')
-  await page.getByRole('link', {name:files[0].name}).waitFor()
+  await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   console.log('通过文件详情的原件缺失、完整性校验、断线、恢复预览、版本变更、收回权限及错误请求号校验。')
 }
 
@@ -288,6 +288,23 @@ async function exercise(page, state, routes) {
     console.log(width + '×' + height, positions)
   }
   await page.setViewportSize({width:1280,height:800})
+  // 粘贴的外站入口和重复的版本参数不可降级为有效的本站编号。
+  const lookup = page.getByLabel('文件入口', {exact:true})
+  await filesRegion.locator('summary').filter({hasText:'通过编号'}).click()
+  for (const value of ['https://other.test/files/' + files[0].id,
+    '/files/' + files[0].id + '?version=' + uuid(799) + '&version=' + uuid(801)]) {
+    await lookup.fill(value)
+    await lookup.press('Enter')
+    await page.getByRole('alert').filter({hasText:'当前工作台的文件入口'}).waitFor()
+  }
+  await lookup.fill(origin + '/files/' + files[0].id + '?version=' + uuid(799))
+  await button('管理授权').click()
+  await page.getByRole('alert').filter({hasText:'知识库引用只能用于核对原版本'}).waitFor()
+  await lookup.press('Enter')
+  await page.waitForURL(origin + '/files/' + files[0].id + '?version=' + uuid(799))
+  await page.goBack()
+  await page.waitForFunction(() => document.activeElement.id === 'file-lookup')
+  await filesRegion.locator('summary').filter({hasText:'通过编号'}).click()
   // 统计有 21 项，但列表只返回 20。图表下钻和侧栏快捷入口复用服务端筛选。
   const nav = page.getByRole('navigation', { name: '可用工作台' })
   // 任意密级读取失败时，隐藏不完整的占比并允许单独重试，正常列表继续可用。
@@ -327,7 +344,7 @@ async function exercise(page, state, routes) {
   await nav.getByRole('link', { name: '文件工作台' }).click()
   await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
   // 长列表底部进入详情，再返回原行。验证实际滚动距离与键盘焦点。
-  const bottom = page.getByRole('link',{name:files[19].name})
+  const bottom = page.getByRole('link', {name: files[19].name, exact:true})
   await bottom.scrollIntoViewIfNeeded()
   const beforeScroll = await page.evaluate(() => window.scrollY)
   assert(beforeScroll > 0)
@@ -340,7 +357,7 @@ async function exercise(page, state, routes) {
   await search.press('Enter')
   await filesRegion.getByText('第 1–20 条，共 21 条').waitFor()
   await filesRegion.getByRole('button', {name:'下一页'}).click()
-  const last = page.getByRole('link', {name:files[20].name})
+  const last = page.getByRole('link', {name: files[20].name, exact:true})
   await last.click()
   await page.getByRole('heading', {name:files[20].name}).waitFor()
   await page.goBack()
@@ -360,7 +377,12 @@ async function exercise(page, state, routes) {
   state.requestFailure = false
   await button('重试申请列表').click()
   await requestRegion.getByRole('button',{name:'下一页'}).click()
-  await button('查看进度').click()
+  const progress = button('查看进度，' + files[20].name + '，申请 ' + requests[20].id.slice(-8))
+  await progress.click()
+  await text('请补充合成项目编号').waitFor()
+  await button('收起进度').click()
+  await page.waitForFunction(() => document.activeElement.id.startsWith('progress-'))
+  await progress.click()
   await text('请补充合成项目编号').waitFor()
   await text('决定时间').waitFor()
   assert(routes.some(r => r.path === '/directory/users' && new URLSearchParams(r.query).get('purpose') === 'REQUEST_APPLICANT'))
@@ -398,7 +420,7 @@ async function exercise(page, state, routes) {
   // 分别控制四组依赖；策略故障时不能提交，目录故障不妨碍阅读与不指定成员的上传。
   state.directoryDown = state.policyDown = true
   await page.reload()
-  await page.getByRole('link', {name:files[0].name}).waitFor()
+  await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   await button('我的申请').click()
   await requestRegion.getByText('第 1–20 条，共 21 条').waitFor()
   await button('上传文件').click()
@@ -450,7 +472,7 @@ async function exercise(page, state, routes) {
     assert(await button('核对后重新上传').isDisabled())
     await button('查看我的文件').click()
     // 等待读回完成再断言，避免把前一查询误作已核对。
-    if (mode === 'lost') await page.getByRole('link',{name}).waitFor()
+    if (mode === 'lost') await page.getByRole('link',{name, exact:true}).waitFor()
     else await text('没有匹配的文件。').waitFor()
     assert(routes.some(r => r.path === '/files' && r.query.includes('scope=MINE') && new URLSearchParams(r.query).get('q') === name))
     assert.equal(state.uploadPosts, before + 1)
@@ -494,10 +516,10 @@ async function exercise(page, state, routes) {
   assert.equal(state.captchaCount, priorImages + 1)
   assert.equal(await page.getByLabel('密码',{exact:true}).inputValue(),'synthetic-only')
   await button('登录').click()
-  await page.getByRole('link',{name:memberFile.name}).waitFor()
+  await page.getByRole('link', {name: memberFile.name, exact:true}).waitFor()
   late.done.release()
   assert.equal(await search.inputValue(),'')
-  assert.equal(await page.getByRole('link',{name:files[0].name}).count(), 0)
+  assert.equal(await page.getByRole('link', {name: files[0].name, exact:true}).count(), 0)
   await button('我的申请').click()
   await text('暂无申请。').waitFor()
   await page.goto(origin + '/employee?tab=requests&request=' + requests[20].id)
@@ -522,13 +544,13 @@ async function exercise(page, state, routes) {
   await captcha.fill('A2B6')
   await button('登录').click()
   await button('可访问的文件').click()
-  await page.getByRole('link',{name:files[0].name}).waitFor()
+  await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   const resumed = page.waitForEvent('requestfinished', { predicate:req=>new URL(req.url()).pathname === '/api/v1/auth/refresh' })
   refresh.done.release()
   await resumed
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.equal(state.uploadPosts, beforeRefresh+1)
-  assert(await page.getByRole('link',{name:files[0].name}).isVisible())
+  assert(await page.getByRole('link', {name: files[0].name, exact:true}).isVisible())
   state.lateRefresh = undefined
   state.refreshExpired = true
   await search.fill('过期')
@@ -563,7 +585,7 @@ async function exercise(page, state, routes) {
   await page.getByLabel('账号或邮箱').fill('owner@example.test')
   await page.getByLabel('密码',{exact:true}).fill('synthetic-only')
   await button('登录').click()
-  await page.getByRole('link',{name:files[0].name}).waitFor()
+  await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
 }
 
 /** 测量任务按钮组底部、页面宽度与可视区大小，用于判断缩放后能否直接看到全部三个入口。 */

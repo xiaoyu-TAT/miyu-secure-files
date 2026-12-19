@@ -26,6 +26,7 @@ const filter = computed(() => {
   if (status === 'PENDING' || status === 'APPROVED' || status === 'REJECTED' || status === 'WITHDRAWN' || status === 'CLOSED') return status
 })
 const status = computed(() => filter.value ?? 'PENDING')
+const expanded = ref(false)
 const pending = computed(() => status.value === 'PENDING')
 const size = 20
 const page = ref(1)
@@ -40,6 +41,25 @@ const days = ref<number>()
 const receipt = ref<AccessRequest>()
 // 区分本次成功提交与他人已先处理的结果，后者只能展示回读到的结论。
 const previouslyDecided = ref(false)
+
+/** 同名申请可由已披露的成员号和申请号区分。读屏以可见动作开头，避免连读整段用途。 */
+function reviewAction(action: string, item: AccessRequest) {
+  return action + '，' + (item.fileName ?? '文件') + '，' + memberLabel(item.applicant) + '，申请 ' + item.id.slice(-8)
+}
+
+/** 取消不改变队列，回到该行的原操作。已处理的行消失后先读相邻标题，避免回车误批下一笔。 */
+async function cancelDecision(id: string) {
+  const target = (approving.value ? 'term-' : 'reject-') + id
+  startReject('')
+  await nextTick()
+  document.getElementById(target)?.focus()
+}
+async function focusAfterDecision(index: number) {
+  await nextTick()
+  const items = queue.value?.items ?? []
+  const adjacent = items[Math.min(index, items.length - 1)]
+  document.getElementById(adjacent ? 'request-heading-' + adjacent.id : 'review-title')?.focus()
+}
 const expire = () => emit('sessionExpired')
 const { data: queue, busy: loading, error: loadError, read: readQueue } = useWorkspaceRead<Page<AccessRequest>>(expire)
 const { data: history, error: chartError, read: readHistory, clear: clearHistory } =
@@ -134,6 +154,9 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
       catch (error) { message.value = error instanceof Error ? error.message : '请检查截止时间。'; return }
     }
   }
+  const scopeAtSubmit = route.fullPath
+  const index = queue.value?.items.findIndex(row => row.id === item.id) ?? -1
+  if (index < 0) return
   busy.value = true
   message.value = ''
   receipt.value = undefined
@@ -150,7 +173,7 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
       already = true
       final = await api<AccessRequest>(path)
     }
-    if (!active) return
+    if (!active || route.fullPath !== scopeAtSubmit) return
     // 决定已提交时可能从侧栏进入历史。刷新当前列表，不把待审提示插入另一个状态的记录中。
     if (pending.value) {
       receipt.value = final
@@ -158,11 +181,16 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     }
     startReject('')
     await refresh()
+    if (active && route.fullPath === scopeAtSubmit) await focusAfterDecision(index)
   } catch (error) {
-    if (!active) return
+    if (!active || route.fullPath !== scopeAtSubmit) return
     if (error instanceof ApiError && error.status === 401) expire()
     else {
-      if (error instanceof ApiError && error.status === 409) { startReject(''); await refresh() }
+      if (error instanceof ApiError && error.status === 409) {
+        startReject('')
+        await refresh()
+        if (active && route.fullPath === scopeAtSubmit) await focusAfterDecision(index)
+      }
       message.value = errorMessage(error)
     }
   } finally { if (active) busy.value = false }
@@ -181,8 +209,13 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     <p v-else>核对申请用途、操作范围和授权期限后，逐笔处理文件访问申请。</p>
   </header>
 
-  <section v-if="!filter" class="panel workflow-panel distribution" aria-labelledby="distribution-title">
-    <div class="review-head">
+  <section v-if="!filter" class="panel workflow-panel distribution" :class="{ expanded }" aria-label="申请状态分布">
+    <button v-if="distribution" class="compact-summary" type="button" :aria-expanded="expanded"
+      aria-controls="review-breakdown" @click="expanded = !expanded">
+      <WorkspaceGlyph name="chevron-right" />申请分布
+      <span>{{ number.format(distribution.rows[0].count) }} 份待审 · 共 {{ number.format(distribution.total) }} 份</span>
+    </button>
+    <div class="review-head" :class="{ 'full-heading': !!distribution }">
       <h2 id="distribution-title">申请状态分布</h2>
       <span v-if="distribution">共 {{ number.format(distribution.total) }} 份申请</span>
     </div>
@@ -194,7 +227,7 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
       <div v-if="distribution.total" class="distribution-bar" aria-hidden="true">
         <span v-for="row in distribution.rows" :key="row.key" :class="row.key" :style="{ flexGrow: row.count }"></span>
       </div>
-      <div class="distribution-links">
+      <div id="review-breakdown" class="distribution-links">
         <RouterLink v-for="row in distribution.rows" :key="row.key" :to="{ name: 'admin', query: { status: row.key } }"
           :class="row.key" :aria-label="'查看' + row.name + '，' + row.count + ' 份'">
           <span class="legend"><i aria-hidden="true"></i>{{ row.name }}</span>
@@ -209,7 +242,7 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
 
   <section class="panel workflow-panel review-panel" aria-labelledby="review-title">
     <div class="review-head">
-      <h2 id="review-title">{{ !filter ? '待审申请' : pending ? '待处理队列' : '审批记录' }}</h2>
+      <h2 id="review-title" tabindex="-1">{{ !filter ? '待审申请' : pending ? '待处理队列' : '审批记录' }}</h2>
       <span v-if="queue && queue.total">{{ number.format(queue.total) }} 份 · 按申请时间从新到旧</span>
     </div>
     <div v-if="receipt" class="success-notice" role="status">
@@ -232,11 +265,16 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
       <ul v-if="queue.items.length" class="review-list">
         <li v-for="item in queue.items" :key="item.id">
           <div class="application" :id="'review-' + item.id">
-            <h3>{{ item.fileName ?? '文件' }}</h3>
+            <h3 :id="'request-heading-' + item.id" tabindex="-1">{{ item.fileName ?? '文件' }}</h3>
             <p>{{ memberLabel(item.applicant) }}申请<strong>{{ permissionText(item.permissions) }}</strong>
               <time v-if="item.createdAt" :datetime="item.createdAt">{{ displayTime(item.createdAt) }}</time>
             </p>
-            <p>申请理由 · {{ item.reason }}</p>
+            <details v-if="!pending && item.reason && item.reason.length > 100">
+              <summary>申请理由 · {{ item.reason.slice(0, 50) }}…</summary>
+              <p>{{ item.reason }}</p>
+            </details>
+            <!-- 批复前完整展示理由。仅历史记录允许折叠，无需展开即可看到整笔批复。 -->
+            <p v-else>申请理由 · {{ item.reason }}</p>
             <small v-if="item.previewAvailable === false">仅可下载附件，仅查看时只能打开详情。</small>
             <p v-if="item.downloadRestoresUntil" class="notice">批准后可恢复下载，原下载授权至 {{ displayTime(item.downloadRestoresUntil) }}。须同时具备查看权。</p>
             <small v-if="item.coveredPermissions?.length">已有{{ permissionText(item.coveredPermissions) }}权限，只补未获得的动作。</small>
@@ -262,21 +300,21 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
                 <button class="primary-button" :disabled="busy || loading" @click="decide(item, 'APPROVE')">
                   {{ item.downloadRestoresUntil ? '确认批准并恢复下载' : '确认批准' }}
                 </button>
-                <button class="secondary-button" :disabled="busy" @click="startReject('')">取消</button>
+                <button class="secondary-button" :disabled="busy" @click="cancelDecision(item.id)">取消</button>
               </div>
             </div>
             <template v-else-if="rejecting === item.id">
               <label>驳回理由<input id="review-reason" v-model="reason" maxlength="500" :disabled="busy" /></label>
               <button class="secondary-button" :disabled="busy || loading || !reason.trim()" @click="decide(item, 'REJECT')">确认驳回</button>
-              <button class="secondary-button" :disabled="busy" @click="startReject('')">取消</button>
+              <button class="secondary-button" :disabled="busy" @click="cancelDecision(item.id)">取消</button>
             </template>
             <template v-else>
               <span v-if="!days">按服务端默认期限授权</span>
               <button v-if="!item.downloadRestoresUntil" class="primary-button" :disabled="busy || loading"
-                :aria-describedby="'review-' + item.id" @click="decide(item, 'APPROVE')">{{ days ? '批准 ' + days + ' 天' : '批准' }}</button>
+                :aria-label="reviewAction(days ? '批准 ' + days + ' 天' : '批准', item)" @click="decide(item, 'APPROVE')">{{ days ? '批准 ' + days + ' 天' : '批准' }}</button>
               <button :class="item.downloadRestoresUntil ? 'primary-button' : 'secondary-button'" :disabled="busy || loading"
-                :aria-describedby="'review-' + item.id" @click="startApproval(item.id)">{{ item.downloadRestoresUntil ? '核对批准影响' : '其他期限' }}</button>
-              <button class="secondary-button" :disabled="busy || loading" @click="startReject(item.id)">驳回</button>
+                :id="'term-' + item.id" :aria-label="reviewAction(item.downloadRestoresUntil ? '核对批准影响' : '其他期限', item)" @click="startApproval(item.id)">{{ item.downloadRestoresUntil ? '核对批准影响' : '其他期限' }}</button>
+              <button class="secondary-button" :disabled="busy || loading" :id="'reject-' + item.id" :aria-label="reviewAction('驳回', item)" @click="startReject(item.id)">驳回</button>
             </template>
           </div>
         </li>
@@ -334,11 +372,21 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
 .empty-review { display: grid; justify-items: center; gap: 8px; padding-block: 24px; text-align: center; font-size: .88rem; }
 .empty-review > .workspace-glyph { color: var(--accent); width: 30px; height: 30px; margin-bottom: 4px; }
 .empty-review .workflow-actions { justify-content: center; margin-top: 8px; }
+button.compact-summary { display: none; }
 @media (max-width: 1070px) {
-  .distribution-links { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .distribution-links { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0; }
   .distribution-links small { min-width: 4rem; text-align: end; }
 }
+@media (max-width: 1030px) {
+  .live-content .panel.distribution { gap: 8px; padding: 6px 16px; }
+  .compact-summary span { color: var(--muted); font-size: .84rem; margin-left: auto; }
+  button.compact-summary { display: flex; gap: 8px; align-items: center; min-height: 44px; border: 0; padding: 0; background: none;
+    text-align: start; color: var(--text); cursor: pointer; font-weight: 570; }
+  .compact-summary[aria-expanded=true] .workspace-glyph { transform: rotate(90deg); }
+  .full-heading, .distribution:not(.expanded) :is(.distribution-bar,.distribution-links) { display: none; }
+}
 @media (max-width: 650px) {
+  .distribution-links { grid-template-columns: minmax(0,1fr); }
   .page-intro.review-head button { grid-row: 1; }
   .page-intro.review-head p { grid-column: 1 / -1; }
   .review-list li { flex-direction: column; align-items: stretch; }

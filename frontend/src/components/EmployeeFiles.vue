@@ -115,6 +115,12 @@ function focusList() {
 // 只在未筛选的第一页摘取近期记录。其他页中的前几行不能代表最近提交的申请。
 const recent = computed(() => requests.value?.page === 1 && !status.value ? requests.value.items.slice(0, 3) : [])
 const search = ref(position.search)
+// 没有最近申请时，把空白区用于直接打开文件。仅保留一个输入框，返回列表时能恢复原焦点。
+const quickEntry = computed(() => scope.value === 'ALL' && !requestId.value &&
+  (tab.value === 'requests' || (!requestsBusy.value && !requestsError.value && !recent.value.length)))
+// 有历史申请时，窄屏优先让人看到已提交的记录。首次申请仍直接显示入口。
+const compactLookup = computed(() => tab.value === 'files' || !!requests.value?.total || !!status.value)
+const entryExpanded = ref(position.focusId === 'file-lookup')
 const lookup = ref('')
 const lookupError = ref('')
 // 初次打开才请求上传策略和成员目录。关闭面板时保留草稿，撤去权限后立即卸载。
@@ -172,7 +178,7 @@ async function findRequests(page = position.requestPage) {
       const current = record.value
       requests.value = { ...result, items: result.items.map(row => row.id === current.id ? current : row) }
     }
-    if (tab.value === 'requests') await restorePosition()
+    if (tab.value === 'requests' || position.focusId === 'file-lookup') await restorePosition()
   }
 }
 
@@ -275,7 +281,7 @@ function syncView() {
   if (position.scope !== scope.value || position.parent !== parent.value) {
     position.parent = parent.value
     note.value = actionError.value = ''
-    position.order = order.value = scope.value === 'RECENT' ? 'ACCESSED_DESC' : 'UPDATED_DESC' 
+    position.order = order.value = scope.value === 'RECENT' ? 'ACCESSED_DESC' : 'UPDATED_DESC'
     position.scope = scope.value
     position.filePage = 1
     position.search = search.value = ''
@@ -309,6 +315,8 @@ function rememberLink(event: MouseEvent) {
 
 /** 等列表和需要的回执渲染完毕后仅恢复一次位置，普通刷新不打断用户当前阅读。 */
 async function restorePosition() {
+  // 入口位置由最近申请决定。两个列表的响应顺序不固定，待入口稳定后再恢复焦点。
+  if (position.focusId === 'file-lookup' && requestsBusy.value) return
   if (!restoreOnReturn || (position.focusId.startsWith('record-file-') && recordBusy.value)) return
   restoreOnReturn = false
   await nextTick()
@@ -353,14 +361,53 @@ async function checkUpload(name: string) {
   void nextTick(focusList)
 }
 
-/** 从输入中提取格式合法的文件编号，仅导航到本站详情页。文件能否查看交给详情接口判断。 */
+/** 无障碍名称以可见动作开头。同名文件追加申请编号末段，完整编号仍在详情中可核对。 */
+function requestLabel(action: string, item: AccessRequest) {
+  return action + '，' + (item.fileName ?? '文件申请') + '，申请 ' + item.id.slice(-8)
+}
+
+async function closeProgress() {
+  const id = requestId.value
+  await showTab('requests')
+  await nextTick()
+  const button = document.getElementById('progress-' + id)
+  if (button) button.focus()
+  else focusList()
+}
+
+/** 只识别当前实例的文件入口或纯编号，绝不探测用户粘贴的远程网址。
+ * 版本引用必须保留原版本和知识库校验，不能把旧引用悄悄转换成可读最新版本的普通入口。
+ */
 function openFile(manage = false) {
-  const id = lookup.value.trim().match(/(?:^|\/files\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i)?.[1]
-  if (id) {
-    position.scrollY = window.scrollY
-    position.focusId = 'file-lookup'
-    void router.push({ name: 'file', params: { fileId: id }, query: manage ? { manage: '1' } : undefined })
-  } else lookupError.value = '请填写文件编号或密屿文件入口。'
+  const raw = lookup.value.trim()
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  lookupError.value = ''
+  let id = raw
+  const query: { version?: string, manage?: string } = {}
+  if (!uuid.test(raw)) {
+    try {
+      const url = new URL(raw, window.location.origin)
+      id = url.pathname.match(/^\/files\/([^/]+)\/?$/)?.[1] ?? ''
+      if (url.origin !== location.origin || url.username || url.password || !uuid.test(id) ||
+          [...url.searchParams.keys()].some(key => key !== 'version' && key !== 'manage')) throw new Error()
+      const versions = url.searchParams.getAll('version')
+      if (versions.length) {
+        if (versions.length !== 1 || !uuid.test(versions[0])) throw new Error()
+        if (manage) {
+          lookupError.value = '知识库引用只能用于核对原版本。管理授权请使用文件编号。'
+          return
+        }
+        query.version = versions[0]
+      }
+    } catch {
+      lookupError.value = '请填写文件编号或当前工作台的文件入口。限时邀请请直接在浏览器中打开。'
+      return
+    }
+  }
+  if (manage) query.manage = '1'
+  position.scrollY = window.scrollY
+  position.focusId = 'file-lookup'
+  void router.push({ name: 'file', params: { fileId: id }, query })
 }
 
 /** 按扩展名选择列表图标。能否预览和上传仍由服务端检查格式及内容。 */
@@ -377,6 +424,7 @@ onBeforeUnmount(() => { active = false })
 </script>
 
 <template>
+  <div class="files-headline">
   <header class="page-intro files-heading">
     <h1>{{ heading }}</h1>
     <p v-if="tab === 'requests'">查看审批结果、驳回理由和每笔授权的有效期。</p>
@@ -395,6 +443,7 @@ onBeforeUnmount(() => { active = false })
     <button v-if="canUpload" ref="uploadTrigger" class="primary-button" aria-controls="upload-panel" :aria-expanded="uploadOpen"
       @click="uploadOpen ? closeUpload() : openUpload()"><WorkspaceGlyph name="upload" />上传文件</button>
   </nav>
+  </div>
 
   <section v-if="canUpload && uploadMounted" v-show="uploadOpen" id="upload-panel" class="panel workflow-panel" aria-labelledby="upload-title">
     <div class="panel-heading">
@@ -406,9 +455,9 @@ onBeforeUnmount(() => { active = false })
 
   <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"
     @saved="saved" @session-expired="sessionExpired" />
-  <div v-if="scope === 'ALL' && !requestId" v-show="!uploadOpen" class="panel file-overview">
+  <div v-if="scope === 'ALL' && !requestId" v-show="!uploadOpen" class="panel file-overview" :class="{ 'compact-lookup': compactLookup }">
     <WorkspaceDistribution :key="summaryRevision" :mode="tab" :selected="tab === 'files' ? level : status" @select="selectGroup" @session-expired="sessionExpired" />
-    <section v-if="tab === 'files'" class="recent-requests" aria-label="最近提交的申请">
+    <section v-if="!quickEntry" class="recent-requests" aria-label="最近提交的申请">
       <div class="panel-heading">
         <h2>最近提交的申请</h2>
         <button type="button" @click="showTab('requests')">查看全部<WorkspaceGlyph name="chevron-right" /></button>
@@ -422,16 +471,22 @@ onBeforeUnmount(() => { active = false })
           <small :data-status="item.status">{{ requestStateText(item.status) }}</small>
         </button>
       </template>
-      <p v-else>还没有提交过申请。收到文件编号或链接后，可在下方打开文件入口。</p>
     </section>
-    <section v-else class="workflow-panel request-lookup">
-      <h2>通过编号或链接打开文件</h2>
-      <p>{{ canRequestAccess ? '打开后可查看已有权限，或向审批员提交申请。' : '查看已获授权的文件。当前账号不能提交新申请。' }}</p>
-      <form class="inline-form" @submit.prevent="openFile()">
-        <label><input id="file-lookup" aria-label="文件入口" v-model="lookup" placeholder="文件编号或链接" required /></label>
-        <button class="secondary-button">打开文件</button>
-      </form>
-      <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
+    <section v-else class="workflow-panel request-lookup" :class="{ 'entry-expanded': entryExpanded }">
+      <button v-if="compactLookup" type="button" class="lookup-toggle" aria-controls="lookup-body"
+        :aria-expanded="entryExpanded" @click="entryExpanded = !entryExpanded">
+        <WorkspaceGlyph name="link" />通过编号或链接打开文件
+      </button>
+      <div id="lookup-body">
+        <h2><WorkspaceGlyph name="link" />通过编号或链接打开文件</h2>
+        <p>{{ canRequestAccess ? '收到同事发来的文件入口后，在这里核对权限或申请访问。' : '查看已获授权的文件。当前账号不能提交新申请。' }}</p>
+        <form class="inline-form" @submit.prevent="openFile()">
+          <label><input id="file-lookup" aria-label="文件入口" v-model="lookup" @focus="entryExpanded = true" placeholder="文件编号或链接" required /></label>
+          <button class="secondary-button">打开文件</button>
+          <button v-if="tab === 'files'" type="button" class="secondary-button" @click="openFile(true)">管理授权</button>
+        </form>
+        <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
+      </div>
     </section>
   </div>
 
@@ -474,7 +529,7 @@ onBeforeUnmount(() => { active = false })
         <option value="SIZE_DESC">大小降序</option>
       </select>
     </form>
-    <details v-if="tab === 'files'" :open="position.focusId === 'file-lookup' || undefined">
+    <details v-if="tab === 'files' && !quickEntry" :open="position.focusId === 'file-lookup' || undefined">
       <summary>通过编号或链接打开文件</summary>
       <form class="inline-form lookup-form" @submit.prevent="openFile()">
         <label>文件入口<input id="file-lookup" v-model="lookup" placeholder="文件编号或链接" required /></label>
@@ -490,7 +545,7 @@ onBeforeUnmount(() => { active = false })
     </div>
     <template v-else-if="files">
       <div v-if="files.items.length" class="file-row column-labels" aria-hidden="true">
-        <span>文件名称</span><span>所有者</span><span>密级</span><span>大小</span><span>操作</span>
+        <span>文件名称</span><span>所有者</span><span>密级</span><span class="changed-at">更新时间</span><span>大小</span><span>操作</span>
       </div>
       <ul v-if="files.items.length" class="workflow-list file-list">
         <li v-for="file in files.items" :key="file.id" class="file-row">
@@ -505,13 +560,14 @@ onBeforeUnmount(() => { active = false })
           </RouterLink>
           <small class="owner">{{ file.owner.name }}</small>
           <small class="level" :data-level="file.securityLevel">{{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }}</small>
+          <small class="changed-at"><time v-if="file.updatedAt" :datetime="file.updatedAt">{{ displayTime(file.updatedAt) }}</time></small>
           <small class="bytes">{{ file.kind === 'FOLDER' ? '文件夹' : byteCount(file.sizeBytes) }}</small>
           <div class="row-actions">
           <button class="icon-action" :disabled="!!changing" :aria-label="'收藏 ' + file.name" :aria-pressed="!!file.favorite"
             :title="file.favorite ? '取消收藏' : '收藏'" @click="favorite(file)"><WorkspaceGlyph name="star" /></button>
-          <RouterLink class="file-share-link" v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" :id="'share-' + file.id"
+          <RouterLink class="file-share-link" v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" :id="'share-' + file.id" :aria-label="'分享此文件，' + file.name"
             :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">分享此文件</RouterLink>
-          <RouterLink v-else-if="file.kind !== 'FOLDER'" class="file-share-link" :id="'details-' + file.id"
+          <RouterLink v-else-if="file.kind !== 'FOLDER'" class="file-share-link" :id="'details-' + file.id" :aria-label="'查看详情，' + file.name"
             :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">查看详情</RouterLink>
           <button v-if="file.permissions.includes('EDIT') || file.permissions.includes('DELETE')" class="icon-action" :aria-label="'重命名、移动或回收 ' + file.name"
             title="重命名、移动或回收" @click="editor = { item: file }"><WorkspaceGlyph name="more" /></button>
@@ -544,7 +600,7 @@ onBeforeUnmount(() => { active = false })
         <h3 id="request-progress" tabindex="-1">申请进度</h3>
         <div class="workflow-actions">
           <button class="secondary-button" :disabled="recordBusy" @click="findRecord">刷新进度</button>
-          <button class="secondary-button" @click="showTab('requests')">收起进度</button>
+          <button class="secondary-button" @click="closeProgress">收起进度</button>
         </div>
       </div>
       <p v-if="recordBusy" role="status">正在读取申请进度…</p>
@@ -593,10 +649,10 @@ onBeforeUnmount(() => { active = false })
           </div>
           <div class="workflow-actions">
             <RouterLink v-if="item.status === 'APPROVED' && item.grantStatus === 'ACTIVE'" class="primary-button"
-              :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">打开文件</RouterLink>
+              :aria-label="requestLabel('打开文件', item)" :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">打开文件</RouterLink>
             <RouterLink v-else-if="item.grantStatus === 'EXPIRED' || item.grantStatus === 'REVOKED'" class="secondary-button"
-              :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">核对当前权限</RouterLink>
-            <button class="secondary-button" :aria-describedby="'progress-label-' + item.id" @click="openProgress(item.id)">查看进度</button>
+              :aria-label="requestLabel('核对当前权限', item)" :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">核对当前权限</RouterLink>
+            <button class="secondary-button" :id="'progress-' + item.id" :aria-label="requestLabel('查看进度', item)" @click="openProgress(item.id)">查看进度</button>
           </div>
         </li>
       </ul>
@@ -608,6 +664,8 @@ onBeforeUnmount(() => { active = false })
 </template>
 
 <style scoped>
+.files-headline { display: flex; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; align-items: center; }
+.files-headline .files-heading { margin-bottom: 0; }
 .workspace-tasks, .panel-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workspace-tasks .primary-button { margin-inline-start: auto; }
 .task-switcher { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 10px; }
@@ -626,8 +684,19 @@ onBeforeUnmount(() => { active = false })
 .recent-item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent-item small { flex: none; font-size: .81rem; }
 .recent-requests button:hover { color: var(--accent); }
-.request-lookup { align-content: center; }
-.request-lookup p { font-size: .85rem; }
+/* 空申请区承接实际入口，键盘提交仍经过同一编号校验。 */
+.file-overview .request-lookup { align-content: center; gap: 0; }
+.request-lookup #lookup-body { display: grid; gap: 10px; }
+.request-lookup h2 { display: flex; align-items: center; gap: 8px; }
+.request-lookup h2 svg { color: var(--accent); }
+.request-lookup p { font-size: .85rem; color: var(--muted); }
+.request-lookup .notice { color: var(--danger); }
+.lookup-toggle { display: none; }
+.file-row .changed-at { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (min-width: 1200px) {
+  .file-row.column-labels, .file-list .file-row { grid-template-columns: minmax(0, 1fr) 12% 5rem 9.5rem 5rem 9.75rem; }
+}
+@media (max-width: 1199px) { .changed-at { display: none; } }
 [data-status="APPROVED"], .file-row [data-level="INTERNAL"] { color: var(--accent); }
 [data-status="PENDING"], .file-row [data-level="CONFIDENTIAL"] { color: var(--amber); }
 [data-status="REJECTED"], .file-row [data-level="RESTRICTED"] { color: var(--danger); }
@@ -664,14 +733,26 @@ onBeforeUnmount(() => { active = false })
 .file-list .file-name:hover span { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
 .file-list .file-share-link { justify-self: end; font-size: .82rem; text-decoration: none; }
 .file-list .file-share-link:hover { text-decoration: underline; }
-.file-list li { min-height: 52px; }
+.file-list li { min-height: 52px; padding-block: 8px; }
+.file-list li:is(:hover,:focus-within) { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+.file-row .level { display: flex; gap: 6px; align-items: center; }
+.file-row .level::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.file-name .workspace-glyph { width: 19px; height: 19px; }
 .file-row .bytes { font-variant-numeric: tabular-nums; }
 .request-list li { display: grid; grid-template-columns: minmax(0,1fr) minmax(110px, 30%) auto; gap: 12px; }
 .request-list strong { font-weight: 550; }
 .request-list small { margin-top: 4px; }
 @media (max-width: 1030px) {
-  .file-overview { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .file-overview > section + section { padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); }
+  .files-headline .workspace-tasks { flex: 1 1 22rem; }
+  .file-overview { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 16px; }
+  .file-overview > section + section { padding: 14px 0; border: 0; border-top: 1px solid var(--border); }
+  .file-overview .recent-requests { display: none; }
+  .file-overview.compact-lookup .request-lookup { padding: 0; }
+  .compact-lookup .lookup-toggle { display: flex; align-items: center; gap: 8px; padding: 0; text-align: start; min-height: 44px;
+    font-size: .875rem; color: var(--link); background: transparent; border: 0; cursor: pointer; }
+  .compact-lookup .request-lookup h2, .compact-lookup .request-lookup:not(.entry-expanded) #lookup-body { display: none; }
+  .compact-lookup #lookup-body { padding-bottom: 12px; }
+  .files-headline .files-heading p { margin-top: 4px; }
   .file-row, .file-list li { grid-template-columns: minmax(0, 1fr) 14% 4.5rem 4.5rem 9rem; gap: 8px; }
 }
 @media (max-width: 930px) {
@@ -688,12 +769,14 @@ onBeforeUnmount(() => { active = false })
   .request-list li > div:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 730px) {
-  .file-overview { padding: 12px 16px 16px; }
+  .file-overview { padding: 4px 16px; }
+  .files-headline .files-heading p { display: none; }
+  .file-list .icon-action, .file-tools-buttons .icon-action { min-width: 44px; min-height: 44px; }
   .task-switcher .secondary-button { padding-inline: 10px; }
   .workspace-tasks .primary-button { padding-inline: 10px; }
   .file-overview .recent-requests { display: none; }
   .file-row .owner { padding-left: 0; }
-  .file-list .file-share-link { min-height: 40px; display: inline-flex; align-items: center; }
+  .file-list .file-share-link { min-height: 44px; display: inline-flex; align-items: center; }
   .file-list .file-row { padding-block: 12px 4px; }
 }
 @media (max-width: 430px) {
@@ -701,6 +784,7 @@ onBeforeUnmount(() => { active = false })
   .file-list .row-actions { grid-column: 3; gap: 3px; }
   .file-list .row-actions a { font-size: .8rem; }
   .file-list .file-name { align-items: start; }
+  .file-row .level::before { display: none; }
   .file-list .file-name svg { margin-top: 2px; }
   .file-list .file-row { column-gap: 7px; }
   .file-row .bytes { display: none; }

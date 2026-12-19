@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 
-const { firefox } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
+const { firefox, chromium, webkit } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
 const { port, roles } = JSON.parse(readFileSync(0, 'utf8'))
 assert(Number.isSafeInteger(port) && port > 1024 && port <= 65535)
 const origin = 'https://127.0.0.1:' + port
@@ -50,6 +50,15 @@ async function workspace(key, heading) {
     await page.setViewportSize({ width, height: width > 800 ? 960 : 844 })
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+    if (width === 390 && key === 'owner') {
+      const filters = await page.locator('.files-tools select').evaluateAll(fields => fields.map(el => el.getBoundingClientRect().height))
+      assert.equal(filters.length, 2)
+      assert(filters.every(height => height >= 44))
+      assert(await page.locator('.file-list li').evaluateAll(rows => rows.filter(row => {
+        const rect = row.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.height > 0
+      }).length >= 3))
+    }
     if (width !== 320) await capture(page, key + '-' + width)
   }
   await page.setViewportSize({ width: 1440, height: 960 })
@@ -106,7 +115,7 @@ async function exerciseFile(owner, reader, approver) {
   assert.equal(await button(reader,'下载文件').count(),0)
   stage = 'approve_remainder'
   await approver.reload()
-  await button(approver,'其他期限').click()
+  await approver.getByRole('button', {name:/^其他期限，采购报价复核\.txt，协作成员/}).click()
   await approver.locator('#approval-options select').selectOption('3')
   await button(approver,'确认批准').click()
   await approver.locator('.success-notice').waitFor()
@@ -277,7 +286,9 @@ async function run() {
   assert.deepEqual(failures, [])
 }
 try {
-  browser = await firefox.launch()
+  const engine = process.env.MIYU_BROWSER_ENGINE ?? 'firefox'
+  assert(['firefox', 'chromium', 'webkit'].includes(engine))
+  browser = await ({firefox, chromium, webkit})[engine].launch()
   await run()
   process.stdout.write('passed')
 } catch (error) {

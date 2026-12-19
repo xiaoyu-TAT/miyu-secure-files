@@ -143,7 +143,7 @@ try {
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
   const row = page.getByRole('listitem').filter({ hasText: syntheticName })
-  await row.getByRole('button', { name: '驳回', exact: true }).click()
+  await row.getByRole('button', { name: /^驳回，/ }).click()
   await row.getByLabel('驳回理由').fill('请补充合成文件的使用期限')
   await row.getByRole('button', { name: '确认驳回' }).click()
   await page.getByRole('status').filter({ hasText: '已驳回' }).waitFor()
@@ -165,7 +165,7 @@ try {
   await logout()
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
-  await row.getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await row.getByRole('button', { name: /^批准(?: \d+ 天)?，/ }).click()
   await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
 
@@ -184,7 +184,7 @@ try {
 
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
-  await page.getByRole('listitem').filter({ hasText: syntheticName }).getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await page.getByRole('listitem').filter({ hasText: syntheticName }).getByRole('button', { name: /^批准(?: \d+ 天)?，/ }).click()
   await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
 
@@ -409,7 +409,7 @@ async function verifyKnowledgeIfEnabled() {
 
   await login('ADMIN')
   await page.getByRole('link', { name: '审批工作台' }).click()
-  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: /^批准(?: \d+ 天)?$/ }).click()
+  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: /^批准(?: \d+ 天)?，/ }).click()
   await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
   await logout()
   await login('APPLICANT')

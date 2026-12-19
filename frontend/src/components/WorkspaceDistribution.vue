@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { workspaceSummary, requestStates, securityLevelNames, type SecurityLevel } from '../api/workflow'
 import { useWorkspaceRead } from './workspaceRead'
 import { displayRatio, requestStateText } from './workflowLabels'
@@ -19,6 +19,8 @@ const emit = defineEmits<{
   sessionExpired: []      // 登录失效时请上层退出当前工作台
 }>()
 const { data, busy, error, read } = useWorkspaceRead<number[]>(() => emit('sessionExpired'))
+// 窄屏初始只保留总量。展开由用户控制，桌面样式始终提供完整的分组按钮。
+const expanded = ref(false)
 const levels = Object.keys(securityLevelNames) as SecurityLevel[]
 const colors = ['blue', 'accent', 'amber', 'danger']
 const options = computed(() => props.mode === 'files'
@@ -49,20 +51,27 @@ function load() {
     return columns.map(option => result.counts[option.key])
   })
 }
-watch(() => props.mode, load, { immediate: true })
+watch(() => props.mode, () => { expanded.value = false; void load() }, { immediate: true })
 </script>
 
 <template>
-  <section class="distribution" :aria-label="heading">
+  <section class="distribution" :aria-label="heading" :class="{ expanded }">
     <div class="distribution-heading">
       <h2>{{ heading }}</h2>
+      <button v-if="data && total" type="button" class="compact-summary"
+        :aria-expanded="expanded" aria-controls="distribution-chart" @click="expanded = !expanded">
+        <WorkspaceGlyph name="chevron-right" />
+        {{ mode === 'files' ? '密级分布' : '申请分布' }}
+        <span>{{ number.format(total) }} 份</span>
+      </button>
+      <span v-else class="compact-title">{{ mode === 'files' ? '密级分布' : '申请分布' }}</span>
       <button class="refresh" :disabled="busy" :aria-label="'刷新' + heading" :title="'刷新' + heading" @click="load">
         <WorkspaceGlyph name="refresh" />
       </button>
     </div>
     <p v-if="busy" role="status">正在读取统计…</p>
-    <p v-else-if="error" role="alert">暂时无法汇总。<button class="retry" @click="load">重试统计</button></p>
-    <div v-else-if="data && total" class="breakdown">
+    <p v-else-if="error" role="alert">暂时无法汇总。<button class="retry" @click="expanded = true; load()">重试统计</button></p>
+    <div v-else-if="data && total" id="distribution-chart" class="breakdown">
       <div class="ring" role="img" :aria-label="(mode === 'files' ? '可访问文件' : '我的申请') + '共 ' + number.format(total) + ' 份'">
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle v-for="part in groups" :key="part.key" cx="60" cy="60" r="52" fill="none" pathLength="100"
@@ -83,22 +92,23 @@ watch(() => props.mode, load, { immediate: true })
         </button>
       </div>
     </div>
-    <p v-else>{{ mode === 'files' ? '暂无可统计的文件。' : '提交申请后，可在这里按状态查看进度。' }}</p>
+    <p v-else class="empty-chart">{{ mode === 'files' ? '上传或获权后，这里会显示文件密级。' : '提交申请后，这里会显示各状态的数量。' }}</p>
   </section>
 </template>
 
 <style scoped>
-.distribution { display: grid; min-width: 0; align-content: start; gap: 8px; min-height: 184px; font-variant-numeric: tabular-nums; }
+.distribution { display: grid; min-width: 0; align-content: start; gap: 6px; font-variant-numeric: tabular-nums; }
 .distribution-heading { display: flex; align-items: center; justify-content: space-between; }
 .distribution-heading h2 { font-size: .98rem; font-weight: 590; }
 .distribution button { border: 0; padding: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer; }
+.compact-summary, .compact-title { display: none; }
 .distribution .refresh { width: 32px; height: 32px; display: grid; place-items: center; color: var(--quiet); }
 .distribution button:disabled { opacity: .6; cursor: default; }
 .distribution button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
 .distribution p { color: var(--muted); align-self: center; font-size: .88rem; margin-block: 12px; }
 .distribution .retry { color: var(--link); text-decoration: underline; }
-.breakdown { display: grid; grid-template-columns: minmax(92px, 32%) minmax(0, 1fr); align-items: center; gap: 6%; min-height: 144px; }
-.ring { display: grid; width: 100%; max-width: 144px; justify-self: center; container-type: inline-size; }
+.breakdown { display: grid; grid-template-columns: minmax(92px, 32%) minmax(0, 1fr); align-items: center; gap: 5%; min-height: 132px; }
+.ring { display: grid; width: 100%; max-width: 124px; justify-self: center; container-type: inline-size; }
 .ring svg, .ring div { grid-area: 1/1; align-self: center; }
 .ring svg { width: 100%; transform: rotate(-90deg); }
 .ring circle { transition: opacity 140ms ease, stroke-width 140ms ease; }
@@ -107,7 +117,7 @@ watch(() => props.mode, load, { immediate: true })
 .ring strong { font-size: 1.75rem; line-height: 1.15; color: var(--text); font-weight: 590; }
 .ring strong.large { font-size: clamp(.875rem, 14cqi, 1.2rem); }
 .legend { display: grid; }
-.legend button { display: grid; grid-template-columns: 9px 1fr auto 3.6rem 16px; gap: 9px; align-items: center; text-align: start; min-height: 36px; padding-inline: 8px; font-size: .86rem; }
+.legend button { display: grid; grid-template-columns: 9px 1fr auto 3.6rem 16px; gap: 9px; align-items: center; text-align: start; min-height: 34px; padding-inline: 8px; font-size: .86rem; }
 .legend button[aria-pressed=true] { background: var(--raised); }
 .legend i { width: 9px; height: 9px; border-radius: 3px; }
 .legend span { text-align: end; font-size: .8rem; color: var(--muted); }
@@ -119,7 +129,16 @@ watch(() => props.mode, load, { immediate: true })
   .breakdown { gap: 12px; }
   .ring strong { font-size: 1.36rem; }
 }
-@media (max-width: 730px) {
+@media (max-width: 1030px) {
+  .distribution { gap: 0; }
+  .distribution-heading h2, .distribution:not(.expanded) .breakdown { display: none; }
+  .distribution .compact-summary, .compact-title { min-height: 44px; display: flex; gap: 8px; align-items: center;
+    font-size: .91rem; flex: 1; font-weight: 570; }
+  .compact-summary span, .compact-title { font-size: .84rem; font-weight: 450; color: var(--muted); }
+  .compact-summary[aria-expanded=true] .workspace-glyph { transform: rotate(90deg); }
+  .distribution .refresh { min-width: 44px; min-height: 44px; }
+  .distribution p { margin: 0 0 10px; }
+  .breakdown { padding-block: 4px 10px; grid-template-columns: minmax(82px, 30%) minmax(0, 1fr); }
   .legend button { min-height: 44px; }
   .ring div { font-size: .69rem; }
 }

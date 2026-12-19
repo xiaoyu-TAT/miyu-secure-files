@@ -138,6 +138,24 @@ class RolePage {
       .map(a => a.finished.catch(() => {}))))
     const size = await page.evaluate(() => document.documentElement.scrollWidth)
     assert(size <= width, label + ' 页面宽度 ' + size + ' > ' + width)
+    if (width === 390 && label === 'EMPLOYEE') {
+      const rows = page.locator('.file-list li')
+      await rows.first().waitFor()
+      assert(await rows.evaluateAll(all => all.filter(row => {
+        const box = row.getBoundingClientRect()
+        return box.top >= 0 && box.bottom <= innerHeight && box.height > 0
+      }).length >= 3), '首屏至少完整显示三行')
+      const toggle = page.locator('button.compact-summary')
+      const graph = page.locator('#distribution-chart')
+      await toggle.focus()
+      assert.equal(await graph.isVisible(), false)
+      await page.keyboard.press('Enter')
+      await graph.waitFor()
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+      await page.keyboard.press('Space')
+      await graph.waitFor({state:'hidden'})
+      await toggle.blur()
+    }
     if (output && [1440,390].includes(width)) {
       await page.screenshot({ path:resolve(output, label + '-' + width + '.png') })
     }

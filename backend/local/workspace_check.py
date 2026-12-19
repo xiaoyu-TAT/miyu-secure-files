@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from security_check import BASE, BACKEND, isolated_mysql, load_selected, run
 
 
-def verify(root, measure=False):
+def verify(root, measure=False, browser="firefox"):
     """两个独立 JVM 依次运行。只检查脱敏结果，不保存含会话或原始请求的测试报告。"""
     build = root / "backend"
     state, certs = root / "db", root / "https"
@@ -19,7 +19,7 @@ def verify(root, measure=False):
     distribution = Path(os.getenv("MIYU_UI_DIST", frontend / "dist")).resolve()
     playwright = Path(os.environ["MIYU_PLAYWRIGHT_DIR"]).resolve()
     if not (distribution / "index.html").is_file() or not (playwright / "node_modules/playwright").is_dir():
-        raise ValueError("请先构建前端并准备本机 Playwright 和 Firefox")
+        raise ValueError("请先构建前端并准备本机 Playwright 和所选浏览器")
     build.mkdir()
     shutil.copy(BACKEND / "pom.xml", build)
     shutil.copytree(BACKEND / "src", build / "src")
@@ -28,7 +28,7 @@ def verify(root, measure=False):
                    MIYU_FILE_STORAGE_DIRECTORY=str(state / "files"), MIYU_MULTIPART_DIRECTORY=str(root / "parts"),
                    MIYU_HTTPS_EVENTS=str(root / "api-events"), MIYU_HTTPS_DIRECTORY=str(certs),
                    MIYU_FRONTEND_DIRECTORY=str(distribution), MIYU_PLAYWRIGHT_DIR=str(playwright),
-                   MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-enterprise.mjs"),
+                   MIYU_BROWSER_ENGINE=browser, MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-enterprise.mjs"),
                    MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"), MIYU_CAMPUS_ACCOUNTS="false")
         if os.environ.get("MIYU_BROWSER_EVIDENCE_DIRECTORY"):
             evidence = Path(os.environ["MIYU_BROWSER_EVIDENCE_DIRECTORY"]).resolve()
@@ -69,5 +69,10 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--measure", action="store_true", help="只测合成分享列表查询数及响应时间")
+    parser.add_argument("--browser", choices=("firefox", "chromium", "webkit"), default="firefox",
+                        help="工作台浏览器引擎，每次均使用独立的临时实例")
+    options = parser.parse_args()
+    if options.measure and options.browser != "firefox":
+        parser.error("计时基线固定为 Firefox，请移除 --browser 参数")
     with tempfile.TemporaryDirectory(prefix="miyu-workspace-") as directory:
-        verify(Path(directory), parser.parse_args().measure)
+        verify(Path(directory), options.measure, options.browser)

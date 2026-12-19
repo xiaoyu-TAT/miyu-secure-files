@@ -87,6 +87,14 @@ for check in file-workspace sharing-knowledge workspace-boundaries role-workspac
 done
 ```
 
+如需复核其他浏览器引擎，可在同一个临时 Playwright 目录安装后分开运行。每次使用全新的数据目录，WebKit 的结果只代表测试引擎，不能替代 Safari 或手机实机。
+
+```sh
+"$MIYU_PLAYWRIGHT_DIR/node_modules/.bin/playwright" install chromium webkit
+python3 -B backend/local/workspace_check.py --browser chromium
+python3 -B backend/local/workspace_check.py --browser webkit
+```
+
 工作台脚本先留下一条排队任务，重启服务再验证调度及企业岗位操作。测试进程直接建立合成会话，前端走正常 Cookie 轮换和同源 HTTPS 接口。浏览器上下文仅对本次临时服务接受测试证书，证书链由独立传输测试核对。后面的五组脚本使用受控响应，覆盖回退、窄屏、键盘和异常状态。
 
 同一环境运行 `python3 -B backend/local/workspace_check.py --measure` 可单独复测分享列表，依次生成 100、1,000、10,000 条临时记录。只输出数量与毫秒数，不使用工作台的日常数据。标准测试不执行这个可选分支。

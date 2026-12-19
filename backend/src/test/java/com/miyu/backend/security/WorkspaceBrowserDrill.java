@@ -96,7 +96,8 @@ class WorkspaceBrowserDrill {
         }
         var driver = new ProcessBuilder("node", env.getRequiredProperty("MIYU_WORKSPACE_SCRIPT"));
         driver.environment().clear();
-        for (String key : List.of("PATH", "HOME", "LANG", "MIYU_PLAYWRIGHT_DIR","MIYU_BROWSER_EVIDENCE_DIRECTORY")) {
+        for (String key : List.of("PATH", "HOME", "LANG", "MIYU_PLAYWRIGHT_DIR",
+                "MIYU_BROWSER_ENGINE", "MIYU_BROWSER_EVIDENCE_DIRECTORY")) {
             if (System.getenv(key) != null) driver.environment().put(key, System.getenv(key));
         }
         driver.redirectError(ProcessBuilder.Redirect.DISCARD);
