@@ -420,6 +420,8 @@ function fileType(name: string) {
   return 'other'
 }
 onMounted(syncView)
+// 从提醒打开相同入口时同步申请进度或个人授权列表，不重新挂载上传表单。
+defineExpose({ refreshReminder: () => { syncView(); if (requestId.value) void findRecord() } })
 onBeforeUnmount(() => { active = false })
 </script>
 

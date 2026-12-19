@@ -64,6 +64,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
       const url = new URL(route.request().url())
       const path = url.pathname.slice('/api/v1'.length), params = url.searchParams
       if (path === '/auth/refresh') return json(route, { accessToken: 'fixture', mustChangePassword: false })
+      if (path === '/dashboard') return json(route, { asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') return json(route, { ...actor, email: 'fixture@miyu.example', roleCodes: ['AUDITOR'], roleNames: ['审计分析员'],
         permissions: ['APPROVE_ACCESS','VIEW_AUDIT','MANAGE_FILES','UPLOAD_FILES', ...(canRequestAccess ? ['REQUEST_ACCESS'] : [])],
         menus: onlyOverview ? ['AUDIT_OVERVIEW'] : ['FILES','APPROVALS','AUDIT_OVERVIEW','AUDIT_EVENTS','AUDIT_DENIED'] })

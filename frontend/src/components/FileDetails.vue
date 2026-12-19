@@ -207,6 +207,8 @@ async function load(cause?: Problem) {
   }
 }
 onMounted(() => load())
+// 重开相同文件也必须重新读取详情，收回后不能继续保留旧正文。
+defineExpose({ refreshReminder: () => load() })
 
 /** 变更后丢弃旧预览、版本与分享上下文。回收后的详情不能继续暴露文件名或旧链接。 */
 async function changed(message: string, trashed = false) {

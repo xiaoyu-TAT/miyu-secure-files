@@ -20,6 +20,14 @@ public final class RolePermissions {
                 .param(account.toString()).query(String.class).list();
     }
 
+    /** 侧栏和提醒取同一组已配置菜单。调用方还要单独核对功能权限。 */
+    public static List<String> menus(JdbcClient db, UUID account) {
+        return db.sql("""
+                SELECT DISTINCT rm.menu_code FROM account_roles ar JOIN role_menus rm ON rm.role_id = ar.role_id
+                WHERE ar.account_id = ? ORDER BY rm.menu_code
+                """).param(account.toString()).query(String.class).list();
+    }
+
     /** 本方法只回答能否使用一项功能，调用方仍负责对象、成员、会话及期限检查。 */
     public static boolean has(JdbcClient db, UUID account, String permission) {
         return db.sql("SELECT EXISTS(SELECT 1 " + GRANTS + " AND rp.permission_code = ?)")

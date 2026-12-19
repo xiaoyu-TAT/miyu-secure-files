@@ -75,6 +75,7 @@ await context.route('**/*', async route => {
   if (req.isNavigationRequest()) return route.fulfill({ contentType: 'text/html', body: await readFile(resolve(dist, 'index.html')) })
   const send = (json, status = 200) => route.fulfill({ status, json })
   if (path === '/api/v1/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
+  if (path === '/api/v1/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
   if (path === '/api/v1/me') return send({ ...(canReadTeamSource ? creator : employee), email: 'demo@example.invalid',
     permissions: ['MANAGE_FILES','UPLOAD_FILES','REQUEST_ACCESS','USE_KNOWLEDGE'], roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES','TEAM_KNOWLEDGE','CAMPUS_KNOWLEDGE'] })
   if (path === '/api/v1/knowledge-bases') return send([

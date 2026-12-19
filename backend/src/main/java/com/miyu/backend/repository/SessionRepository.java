@@ -147,10 +147,7 @@ public class SessionRepository {
         var roles = memberships.stream().map(Membership::code).toList();
         var names = memberships.stream().map(Membership::name).toList();
         var permissions = RolePermissions.permissions(db, account);
-        var menus = db.sql("""
-                SELECT DISTINCT rm.menu_code FROM account_roles ar JOIN role_menus rm ON rm.role_id = ar.role_id
-                WHERE ar.account_id = ? ORDER BY rm.menu_code
-                """).param(account.toString()).query(String.class).list();
+        var menus = RolePermissions.menus(db, account);
         return db.sql("""
                 SELECT a.display_name, a.member_number, a.email, d.id, d.name FROM accounts a JOIN departments d ON d.id = a.department_id
                 WHERE a.id = ?

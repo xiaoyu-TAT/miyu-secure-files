@@ -1,6 +1,7 @@
 package com.miyu.backend.service;
 
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.vo.Dashboard;
 import com.miyu.backend.pojo.vo.FileView;
 import com.miyu.backend.pojo.vo.FolderSegment;
 import java.time.Instant;
@@ -11,6 +12,9 @@ import java.util.UUID;
 public interface WorkspaceService {
     /** 角色有多种功能时仍只返回指定的分布，避免侧栏各页不必要地交换其他岗位的统计。 */
     record Summary(String scope, long total, java.util.Map<String,Long> counts) {}
+
+    /** 每次按会话及当前权限重算，SUMMARY 只查数量，DETAIL 再投影可见项。 */
+    Dashboard dashboard(RequestContext call, String view);
 
     /** FILES 为当前可查看文件，MINE 为本人申请，REVIEW 为有权审批的队列。 */
     Summary summary(RequestContext call, String scope);

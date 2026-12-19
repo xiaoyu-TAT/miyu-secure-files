@@ -16,7 +16,7 @@ import { deadlineFor, memberLabel, displayRatio, displayTime, grantStateText, pe
  */
 type Status = keyof typeof labels
 const labels = { PENDING: '待审申请', APPROVED: '已批准', REJECTED: '已驳回', WITHDRAWN: '已撤回', CLOSED: '已关闭' }
-const emit = defineEmits<{ sessionExpired: [] }>()
+const emit = defineEmits<{ sessionExpired: [], decided: [] }>()
 const props = defineProps<{
   accountId: string  // 当前审批人的账号编号，用于在页面阻止自审，服务端仍会复核
 }>()
@@ -148,7 +148,7 @@ function refresh(at = page.value) {
 }
 
 // Vue Router 会复用同一路由组件。切换视图时清掉旧草稿和回执，读取器会取消上一轮请求。
-watch(filter, () => {
+function refreshReminder() {
   if (route.name !== 'admin') return
   message.value = ''
   receipt.value = undefined
@@ -157,7 +157,9 @@ watch(filter, () => {
   draft.value = emptyFilter()
   openFilters.value = false
   void refresh(1)
-}, { immediate: true })
+}
+watch(filter, refreshReminder, { immediate: true })
+defineExpose({ refreshReminder })
 
 onMounted(() => {
   // 旧实例可缺少此能力，只展示服务器默认期限。分享期限属于另一项业务。
@@ -216,6 +218,8 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
       final = await api<AccessRequest>(path)
     }
     if (!active || route.fullPath !== scopeAtSubmit) return
+    // 包括已被其他人处理的冲突，重新获取实际可审数，不在前端自行减一。
+    emit('decided')
     // 决定已提交时可能从侧栏进入历史。刷新当前列表，不把待审提示插入另一个状态的记录中。
     if (pending.value) {
       receipt.value = final

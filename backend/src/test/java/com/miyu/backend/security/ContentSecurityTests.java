@@ -168,6 +168,90 @@ class ContentSecurityTests {
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
     }
 
+    /** 从同一账号查看待办、结果和撤权影响，菜单隐藏后摘要和标题必须同时清空。 */
+    @Test
+    void remindersFollowCurrentScopeAndKeepDetailOutOfTheSummary() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        String path = "/api/v1/dashboard";
+        var member = login(reader);
+        var supervisor = login(approver);
+        send(login(auditor), get(path),403);
+        send(member,get(path).param("view","EVERYONE"),400);
+        long before = send(supervisor,get(path),200).path("pendingReviews").asLong();
+        file = files.upload(call(owner), "七日内的授权结果.txt", BODY, "INTERNAL", reader);
+        var first = accessRequests.request(call(reader),file.id(),true,false,"合成申请");
+        assertThat(send(supervisor,get(path),200).path("pendingReviews").asLong()).isEqualTo(before + 1);
+        assertThat(send(member,get(path),200).path("pendingReviews").asLong()).isZero();
+        approvalService.decide(call(approver),first,false,null,"材料不全");
+        var rejected = send(member,get(path).param("view","DETAIL"),200).path("updates").get(0);
+        assertThat(rejected.path("kind").asString()).isEqualTo("REJECTED");
+        assertThat(rejected.path("requestId").asString()).isEqualTo(first.toString());
+        when(clock.instant()).thenReturn(START.plusSeconds(1));
+        var second = accessRequests.request(call(reader),file.id(),true,true,"补齐材料");
+        var grant = approvalService.decide(call(approver),second,true,EXPIRY,null);
+        var summary = send(member,get(path),200);
+        assertThat(summary.path("expiringFiles").asLong()).isOne();
+        assertThat(summary.path("recentUpdates").asLong()).isOne();
+        assertThat(summary.toString()).doesNotContain(file.name(), file.id().toString(), second.toString());
+        assertThat(send(supervisor,get(path),200).path("pendingReviews").asLong()).isEqualTo(before);
+        var detail = send(member,get(path).param("view","DETAIL"),200);
+        assertThat(detail.path("updates").get(0).path("kind").asString()).isEqualTo("APPROVED");
+        assertThat(detail.path("expiring").get(0).path("kind").asString()).isEqualTo("BOTH_ENDING");
+        assertThat(detail.path("expiring").get(0).path("at").asString()).isEqualTo(EXPIRY.toString());
+        approvalService.revoke(call(owner),file.id(),grant.grantId());
+        var revoked = send(member,get(path).param("view","DETAIL"),200);
+        assertThat(revoked.path("expiringFiles").asLong()).isZero();
+        assertThat(revoked.path("recentUpdates").asLong()).isZero();
+        assertThat(revoked.toString()).doesNotContain(second.toString(), "APPROVED", "REJECTED");
+        when(clock.instant()).thenReturn(START.plusSeconds(2));
+        approvalService.grant(call(owner),file.id(),reader,false,EXPIRY,null);
+        assertThat(send(member,get(path).param("view","DETAIL"),200).path("recentUpdates").asLong()).isOne();
+        db.sql("DELETE FROM role_menus WHERE role_id='EMPLOYEE' AND menu_code='FILES'").update();
+        var hidden = send(member,get(path).param("view","DETAIL"),200);
+        assertThat(hidden.path("recentUpdates").asLong()).isZero();
+        assertThat(hidden.toString()).doesNotContain(file.name(), first.toString());
+    }
+
+    /** 下载先于查看失效时只提示下载。截止微秒、72 小时和七天按同一业务时钟判断。 */
+    @Test
+    void noticesUseEffectiveDeadlinesAndLimitOnlyTheRows() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var member = login(reader);
+        String path = "/api/v1/dashboard?view=DETAIL";
+        file = files.upload(call(owner), "权限组合.txt", BODY, "INTERNAL", reader);
+        var end = START.plusSeconds(72 * 3600);
+        var view = approvalService.grant(call(owner),file.id(),reader,false,end,null);
+        var download = approvalService.grant(call(owner),file.id(),reader,true,EXPIRY,null);
+        var preview = send(member,get(path),200);
+        assertThat(preview.path("expiringFiles").asLong()).isOne();
+        assertThat(preview.path("expiring").get(0).path("kind").asString()).isEqualTo("DOWNLOAD_ENDING");
+        assertThat(preview.path("updates").get(0).path("kind").asString()).isEqualTo("GRANTED");
+        approvalService.revoke(call(owner),file.id(),view.id());
+        var orphan = send(member,get(path),200);
+        assertThat(orphan.path("recentUpdates").asLong()).isZero();
+        assertThat(orphan.path("expiringFiles").asLong()).isZero();
+        approvalService.revoke(call(owner),file.id(),download.id());
+        approvalService.grant(call(owner),file.id(),reader,false,end,null);
+        assertThat(send(member,get(path),200).path("expiring").get(0).path("kind").asString()).isEqualTo("VIEW_ENDING");
+        for (int i=0; i<7; i++) {
+            var next = files.upload(call(owner), "较晚到期" + i + ".txt", BODY, "INTERNAL", reader);
+            approvalService.grant(call(owner),next.id(),reader,false,START.plusSeconds(9 * 86400),null);
+        }
+        var many = send(member,get(path),200);
+        assertThat(many.path("recentUpdates").asLong()).isEqualTo(8);
+        assertThat(many.path("updates").size()).isEqualTo(5);
+        assertThat(many.path("expiringFiles").asLong()).isOne();
+        when(clock.instant()).thenReturn(end);
+        assertThat(send(member,get(path),200).path("expiringFiles").asLong()).isZero();
+        when(clock.instant()).thenReturn(START.plusSeconds(7 * 86400));
+        assertThat(send(member,get(path),200).path("recentUpdates").asLong()).isEqualTo(7);
+        when(clock.instant()).thenReturn(START.plusSeconds(7 * 86400).plusNanos(1000));
+        var late = send(member,get(path),200);
+        assertThat(late.path("recentUpdates").asLong()).isZero();
+        assertThat(late.path("expiringFiles").asLong()).isEqualTo(7);
+        assertThat(late.path("expiring").size()).isEqualTo(5);
+    }
+
     /** 分布不能通过切换范围查看他人数据。目录、独立邀请及到期授权均不计入当前可读文件。 */
     @Test
     void groupsOnlyAccessibleFilesAndAllRequestStates() throws Exception {

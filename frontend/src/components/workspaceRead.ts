@@ -22,8 +22,11 @@ export function useWorkspaceRead<T>(sessionExpired: () => void) {
   }
 
   /** 把取消信号交给查询函数。只返回最新的成功结果，过时或失败时不返回数据。401 通知上层退出，其他错误留给当前区域显示。 */
-  async function read(fetchData: (signal: AbortSignal) => Promise<T>) {
-    clear()
+  async function read(fetchData: (signal: AbortSignal) => Promise<T>, retainDuringRefresh = false) {
+    // 仅同一账号、同一范围的后台刷新可保留节点，防止正在使用的键盘焦点消失。
+    // 切换范围时仍立即清空。刷新失败也清除上次内容，以免把失效数据当作当前结果。
+    if (retainDuringRefresh) { current?.abort(); error.value = '' }
+    else clear()
     const controller = new AbortController()
     current = controller
     busy.value = true
@@ -35,6 +38,7 @@ export function useWorkspaceRead<T>(sessionExpired: () => void) {
       }
     } catch (failure) {
       if (current === controller) {
+        data.value = undefined
         if (failure instanceof ApiError && failure.status === 401) sessionExpired()
         else error.value = errorMessage(failure)
       }

@@ -1,14 +1,15 @@
 # 密屿 · 接口文档
 
-版本 0.2.17。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.18。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 65 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
+下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
 | 登录、个人资料与改密 | 取验证码、登录、读取身份、续期、退出、修改密码 | `createLoginCaptcha`、`login`、`getProfile`、`refreshSession`、`logout`、`changePassword` |
+| 协作提醒 | 查询待审、近期授权变化和将到期的文件 | `getDashboard` |
 | 文件工作台 `/employee` | 获取上传限制、选择人员、上传至本人目录、检索与汇总可查看的文件 | `getFileCapabilities`、`listDirectoryUsers`、`uploadFile`、`listFiles`、`getWorkspaceSummary` |
 | 个人空间与快捷入口 | 创建目录、查询路径、重命名与移动、收藏 | `createFolder`、`folderPath`、`updateFile`、`setFavorite` |
 | 版本与回收站 | 添加、下载与恢复版本，回收、查询与恢复文件 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`trashFile`、`listTrash`、`restoreTrash` |
@@ -24,13 +25,19 @@
 | 校园公开问答 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
 | 校园资料管理 | 查看状态、同步资料、管理发布版本及阅读成员 | `listHutbManagement`、`syncHutbCorpus`、`publishHutbSourceVersion`、`changeHutbReadMembership` |
 
+### 协作提醒
+
+`GET /dashboard?view=SUMMARY|DETAIL` 按当前会话和同一业务时刻 `asOf` 查询。默认 `SUMMARY`，两组数组为空，只返回待我审批 `pendingReviews`、72 小时内到期的文件数 `expiringFiles` 和最近七天有更新的文件数 `recentUpdates`。`DETAIL` 另按最早失效、最近更新各返回至多五个文件，`at` 分别表示实际失效时刻和结果发生时刻。`requestId` 仅审批结果非空。计数采用完整范围，按文件去重。前端不得将链接视作访问凭证。
+
+`MANAGE_FILES` 与 `FILES` 菜单共同决定个人提醒，`APPROVE_ACCESS` 与 `APPROVALS` 控制待我审批。隐藏一组时其数量置零、明细为空。两项功能均无返回 403，未登录 401，未知视图 400。无外部推送、已读标志或历史消息表。
+
 ### 规划中的操作
 
-其余 23 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
+其余 22 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
 
 | 设计范围 | 规划中的 operationId |
 | --- | --- |
-| 登录、工作台与个人设置 | `requestPasswordReset`、`confirmPasswordReset`、`getDashboard`、`updateProfile`、`listMyActivity` |
+| 登录与个人设置 | `requestPasswordReset`、`confirmPasswordReset`、`updateProfile`、`listMyActivity` |
 | 文件复制、永久清理 | `copyFile`、`purgeTrash` |
 | 组织账号、部门与角色管理 | `listUsers`、`createUser`、`getUser`、`updateUser`、`resetUserPassword`、`listDepartments`、`createDepartment`、`updateDepartment`、`deleteDepartment`、`listRoles`、`createRole`、`updateRole`、`listPermissionCatalog` |
 | 安全策略、审计详情接口 | `getSecurityPolicy`、`saveSecurityPolicy`、`getAuditEvent` |

@@ -26,8 +26,15 @@ async function capture(page, name) {
   assert(['/employee','/admin','/audit/overview','/settings/roles'].includes(new URL(page.url()).pathname))
   const { width, height } = page.viewportSize()
   const account = await page.locator('#account-menu').boundingBox()
+  let end = account?.y > 240 ? Math.floor(account.y - 8) : height
+  // 介绍页使用完整的业务行。截取到最后一条完全可见的行底，不在文件名中间截断。
+  if (name === 'owner-1440') {
+    const last = await page.locator('.file-list li').evaluateAll((rows, edge) => Math.max(0,
+      ...rows.map(row => row.getBoundingClientRect().bottom).filter(bottom => bottom <= edge)), end)
+    if (last > height / 2) end = Math.floor(last)
+  }
   await page.screenshot({path: resolve(folder, name + '.png'), animations: 'disabled',
-    clip: { x: 0, y: 0, width, height: account?.y > 240 ? Math.floor(account.y - 8) : height }})
+    clip: { x: 0, y: 0, width, height: end }})
 }
 async function workspace(key, heading) {
   stage = 'open_' + key
@@ -109,12 +116,20 @@ async function exerciseFile(owner, reader, approver) {
   await owner.getByRole('button',{ name:/^协作成员 · M/ }).click()
   await button(owner,'确认授权').click()
   await owner.getByText(/已授予 协作成员/).waitFor()
-  await reader.reload()
+  stage = 'manual_reminder'
+  await button(reader, '协作提醒').click()
+  const panel = reader.getByRole('dialog', {name: '协作提醒'})
+  await panel.getByRole('button', {name: /采购报价复核.*已获限时授权/}).click()
   await button(reader,'查看正文').click()
   await reader.getByText('合成报价 第1版').waitFor()
   assert.equal(await button(reader,'下载文件').count(),0)
+  stage = 'pending_reminder'
+  await button(approver,'协作提醒').click()
+  await approver.getByRole('button', {name: /待我审批.*1 份/}).click()
+  // 确认提醒确实打开待处理队列，不能误点仍在切换中的旧概览。
+  await approver.getByRole('heading', { name: '待处理队列', exact:true }).waitFor()
+  await approver.getByText(filename, {exact:true}).waitFor()
   stage = 'approve_remainder'
-  await approver.reload()
   await button(approver,'筛选与排序').click()
   await approver.getByLabel('查找申请').fill('采购报价')
   await approver.getByLabel('申请动作').selectOption('VIEW_DOWNLOAD')
@@ -137,8 +152,26 @@ async function exerciseFile(owner, reader, approver) {
   await button(approver,'应用筛选').click()
   await approver.getByText('匹配 1 份').waitFor()
   await approver.getByText(filename,{exact:true}).waitFor()
-  await reader.reload()
+  stage = 'result_reminder'
+  // 不刷新页面。在详情原地重开，验证 3 天下载和更长的查看权按真实截止显示。
+  await reader.setViewportSize({ width: 320, height: 640 })
+  const bell = button(reader, '协作提醒')
+  await bell.focus()
+  await reader.keyboard.press('Enter')
+  await panel.getByRole('button',{name:/采购报价复核.*下载权限到期/}).waitFor()
+  await panel.getByRole('button',{name:/采购报价复核.*申请已批准/}).waitFor()
+  assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
+  if (folder) await panel.screenshot({ path: resolve(folder,'reminder-320.png'), animations:'disabled' })
+  await reader.keyboard.press('Escape')
+  await panel.waitFor({state:'hidden'})
+  assert(await bell.evaluate(el => document.activeElement === el))
+  await panel.locator('.notice-link').first().waitFor({state:'detached'})
+  await reader.setViewportSize({ width: 1440, height: 960 })
+  await bell.click()
+  await button(panel,'刷新提醒').click()
+  await panel.getByRole('button',{name:/采购报价复核.*申请已批准/}).click()
   await button(reader,'下载文件').waitFor()
+  assert.equal(await reader.locator('.preview-text').count(),0)
   stage = 'favorite'
   await link(reader,'最近使用').click()
   await title(reader,'最近使用').waitFor()

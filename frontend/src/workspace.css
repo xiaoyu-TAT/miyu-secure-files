@@ -29,6 +29,11 @@
 .workspace-shell :is(time, .workflow-actions, table) { font-variant-numeric: tabular-nums; }
 .workspace-shell .sidebar { padding: 22px 14px 16px; min-width: 0; }
 .workspace-shell .brand { margin: 0 10px 26px; }
+.live-shell .rail-heading { position: relative; }
+/* 紧凑侧栏、320 像素设备给中文品牌和两颗 44 像素的操作按钮保留完整宽度。 */
+@media (min-width: 731px) and (max-width: 1000px), (max-width: 359px) {
+  .live-shell .rail-heading:has(.reminder-toggle) .brand p { display: none; }
+}
 .workspace-shell .brand-title { font-size: 1.22rem; gap: 10px; }
 .workspace-shell .brand-mark { width: 34px; height: 34px; border: 0; background: #295349; border-radius: 10px; }
 .workspace-shell .brand-mark img { width: 24px; height: 24px; }

@@ -19,7 +19,7 @@ A sales rep sends a quote to finance for review. A colleague can read it today a
 | Task | How Miyu handles it |
 |---|---|
 | Organize files | Upload and classify files, use private folders, move items, mark favorites and reopen recent files. Retained versions and trashed files still count toward quota. |
-| Grant access | Designate an applicant or grant time-limited access directly. Reviewers can filter by member, action and waiting time. Downloading requires both view and download rights. |
+| Grant access | Designate an applicant or grant time-limited access directly. Reviewers can filter by member, action and waiting time. The sidebar shows decisions and access ending in the next 72 hours. Downloading requires both view and download rights. |
 | Share with recipients | Invite specific accounts to preview or download. Set an expiry, a claim limit and an optional passphrase. Revoke a single invitation independently. |
 | Recover a revision | Inspect history, download an authorized version or restore old content as a new revision. Updating a file ends existing shares. File-level grants keep their original expiry. |
 | Investigate incidents | Look up successful and denied requests. Authorized reviewers can export a CSV of event IDs and outcomes. Confirmed damage blocks delivery of that version. Administrators can investigate alerts and run a fresh check. |
@@ -45,7 +45,7 @@ Use separate browser profiles or sign out between roles. The interface is in Sim
 
 1. **File owner `owner`** opens `销售与合同 · 客户报价版本确认.txt` in `文件工作台` and copies the request URL from `申请入口链接`.
 2. **Collaborator `applicant`** follows the URL, selects `查看及下载` (view and download), explains the purpose and submits. File content stays unavailable until access is granted.
-3. **Approver `admin`** opens `待审申请`, chooses `其他期限` and approves three days of access. The collaborator refreshes the request and downloads the file.
+3. **Approver `admin`** clicks the sidebar bell, opens `待我审批`, chooses `其他期限` and grants access for three days. The collaborator opens `协作提醒`, selects the quote under recent results, previews it and downloads a copy.
 4. **File owner** revokes the grant under `文件授权`. The collaborator retries the download and checks the denial.
 5. **Auditor `auditor`** looks up the file ID under `事件检索` to review the request, approval, download and revocation. Select `导出 CSV` to export the matching records. **Platform administrator `superadmin`** can inspect role capabilities under `角色与权限`.
 

@@ -91,6 +91,7 @@ class RolePage {
       const can = code => this.menuCodes.includes(code)
       if (path === '/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
       if (request.method() !== 'GET') return reject()
+      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') return send({ id: role.code === 'COLLABORATOR' ? 'teacher' : 'owner', name: role.name,
         email: 'sample@example.test', roleCodes: [role.code], roleNames: [role.name], menus: this.menuCodes, permissions: role.permissions })
       if (path === '/knowledge-bases') return send([{ id:'hutb-public', name:'湖南工商大学知识库', canRead:true,

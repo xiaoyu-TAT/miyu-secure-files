@@ -36,6 +36,7 @@ export async function verifyKnowledgePolicy(context, origin) {
       const path = new URL(route.request().url()).pathname.slice('/api/v1'.length)
       const send = (data, status = 200) => route.fulfill({ status, json: data })
       if (path === '/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
+      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') {
         const role = managerPage ? platform : employee
         return send({ id: managerPage ? 'gl' : currentMember, name: managerPage ? platform.name : currentMember,

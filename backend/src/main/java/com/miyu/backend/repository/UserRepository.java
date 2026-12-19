@@ -31,6 +31,11 @@ public class UserRepository {
         return RolePermissions.permissions(db, account);
     }
 
+    /** 菜单只决定工作台展示范围。 */
+    public List<String> menus(UUID account) {
+        return RolePermissions.menus(db, account);
+    }
+
     /** 按会话账号取得部门和当前权限。账号不存在、未启用或须先改密时返回 401。 */
     public Account actor(UUID account) {
         UUID department = db.sql("SELECT department_id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password")

@@ -2,6 +2,7 @@ package com.miyu.backend.service.impl;
 
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.vo.Dashboard;
 import com.miyu.backend.pojo.vo.FileView;
 import com.miyu.backend.pojo.vo.FolderSegment;
 import com.miyu.backend.repository.FileRepository;
@@ -42,6 +43,32 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         this.users = users;
         this.access = access;
         this.time = time;
+    }
+
+    /**
+     * 提醒的权限、菜单、数量和文件名须来自同一快照。审批不代表文件可读，个人提醒也不能泄露审批队列规模。
+     * 隐藏某个菜单后跳过该组查询，保留的直接业务入口仍由各自服务独立鉴权。
+     */
+    @Override
+    @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true)
+    public Dashboard dashboard(RequestContext call, String view) {
+        boolean detail = "DETAIL".equals(view);
+        if (!detail && !"SUMMARY".equals(view)) throw new FileWorkflowException(400, "INVALID_INPUT");
+        UUID actor = call.actorId();
+        var permissions = users.permissions(actor);
+        boolean personal = permissions.contains("MANAGE_FILES");
+        boolean review = permissions.contains("APPROVE_ACCESS");
+        if (!personal && !review) throw new FileWorkflowException(403, "FORBIDDEN");
+        var menus = users.menus(actor);
+        var now = time.now();
+        var asOf = now.toInstant(java.time.ZoneOffset.UTC);
+        long pending = review && menus.contains("APPROVALS") ? workspace.pendingReviews(actor) : 0L;
+        if (!personal || !menus.contains("FILES")) {
+            return new Dashboard(asOf, pending, 0L, 0L, List.of(), List.of());
+        }
+        var expiring = workspace.expiring(actor, now, detail);
+        var updates = workspace.updates(actor, now, detail);
+        return new Dashboard(asOf, pending, expiring.total(), updates.total(), expiring.items(), updates.items());
     }
 
     /** 鉴权与列表一致。每张图只查一次，用固定键补齐零值，避免失败数据被误算成 0%。 */

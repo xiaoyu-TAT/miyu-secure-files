@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.17
+  version: 0.2.18
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -360,16 +360,24 @@ paths:
       tags:
       - 工作台
       operationId: getDashboard
-      x-implementation-status: planned
-      summary: 读取角色范围内的概览
-      description: 访问范围为已登录。按权限计算范围。对于不可见的模块，对应计数为 0。
+      summary: 读取本人站内协作提醒
+      description: 需要文件或审批功能。不可见的模块计数为 0，明细为空。摘要只取数量，打开明细重新校验范围。
+      parameters:
+      - in: query
+        name: view
+        schema:
+          type: string
+          enum: [SUMMARY, DETAIL]
+          default: SUMMARY
       responses:
         '200':
-          description: 操作成功
+          description: 同一次观察的待审总数、到期文件和近期结果
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dashboard'
+        '400':
+          $ref: '#/components/responses/Error400'
         '401':
           $ref: '#/components/responses/Error401'
         '403':
@@ -3878,44 +3886,55 @@ components:
         newPassword: *id016
     Dashboard:
       type: object
-      required:
-      - fileCount
-      - usedBytes
-      - quotaBytes
-      - todayOperations
-      - pendingAccessRequests
-      - openAlerts
-      - recentFiles
-      - activity
+      required: [asOf, pendingReviews, expiringFiles, recentUpdates, expiring, updates]
       properties:
-        fileCount:
-          type: integer
-          minimum: 0
-        usedBytes:
-          type: integer
-          format: int64
-          minimum: 0
-        quotaBytes:
+        asOf:
+          type: string
+          format: date-time
+        pendingReviews:
           type: integer
           format: int64
           minimum: 0
-        todayOperations:
+        expiringFiles:
           type: integer
+          format: int64
           minimum: 0
-        pendingAccessRequests:
+        recentUpdates:
           type: integer
+          format: int64
           minimum: 0
-        openAlerts:
-          type: integer
-          minimum: 0
-        recentFiles:
+        expiring:
+          description: 未来 72 小时内最先失效的直接授权，按文件去重，最早在前
           type: array
+          maxItems: 5
           items:
-            $ref: '#/components/schemas/FileEntry'
-        activity:
+            $ref: '#/components/schemas/WorkspaceNotice'
+        updates:
+          description: 过去七天内每份文件最新的可见结果，最近在前
           type: array
+          maxItems: 5
           items:
-            $ref: '#/components/schemas/AuditEvent'
+            $ref: '#/components/schemas/WorkspaceNotice'
+    WorkspaceNotice:
+      type: object
+      required: [kind, fileId, name, requestId, at]
+      properties:
+        kind:
+          type: string
+          enum: [VIEW_ENDING, DOWNLOAD_ENDING, BOTH_ENDING, GRANTED, APPROVED, REJECTED]
+        fileId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        requestId:
+          type: string
+          format: uuid
+          nullable: true
+        at:
+          type: string
+          format: date-time
+          description: 有效授权到期时刻或最近一次结果的发生时刻
     FileEntry:
       type: object
       required:

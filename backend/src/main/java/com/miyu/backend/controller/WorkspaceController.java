@@ -2,6 +2,7 @@ package com.miyu.backend.controller;
 
 import com.miyu.backend.config.LocalWebConfiguration;
 import com.miyu.backend.exception.FileWorkflowException;
+import com.miyu.backend.pojo.vo.Dashboard;
 import com.miyu.backend.pojo.vo.FileView;
 import com.miyu.backend.pojo.vo.FolderSegment;
 import com.miyu.backend.service.WorkspaceService;
@@ -23,6 +24,12 @@ import tools.jackson.databind.JsonNode;
 public class WorkspaceController {
     private final WorkspaceService service;
     public WorkspaceController(WorkspaceService service) { this.service = service; }
+
+    /** 授权提醒不接收目标账号。客户端打开面板时单独请求明细。 */
+    @GetMapping("/dashboard")
+    Dashboard dashboard(@RequestParam(defaultValue = "SUMMARY") String view, HttpServletRequest request) {
+        return service.dashboard(LocalWebConfiguration.call(request), view);
+    }
 
     /** 仅以会话中的身份做分组计数，禁止从查询参数指定统计对象。 */
     @GetMapping("/workspace/summary")

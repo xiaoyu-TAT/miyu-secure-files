@@ -123,6 +123,14 @@ async function prepare(context) {
       ? json({code: 'UNAUTHENTICATED', message: '会话失效'}, 401)
       : json({ accessToken: 'synthetic-workspace-session', mustChangePassword: false })
     if (path === '/auth/logout') return json({})
+    if (path === '/dashboard') {
+      if (state.reminderDown) return json({ message: '合成提醒服务暂不可用' }, 503)
+      const at = '2026-12-20T02:11:00Z'
+      const updates = state.reminder && state.person === owner
+        ? [{ kind:'REJECTED', fileId:files[20].id, name:state.reminder, requestId:requests[20].id, at }] : []
+      return json({ asOf: at, pendingReviews: 0, expiringFiles: 0, recentUpdates: updates.length,
+        expiring: [], updates: url.searchParams.get('view') === 'DETAIL' ? updates : [] })
+    }
     if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES'] })
     if (path === '/knowledge-bases') return json([{ id: 'hutb-public', name: '校园知识库', manage: false, canRead: true },
       { id: 'team', name: '团队知识库', manage: false, canRead: true }])
@@ -198,6 +206,52 @@ async function prepare(context) {
   await page.goto(origin + '/employee')
   await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
   return { state, page, routes }
+}
+
+/** 后台刷新不夺走键盘焦点。失去范围或故障时清除旧提醒，恢复后可抵达本人进度。 */
+async function exerciseReminders(browser) {
+  const context = await browser.newContext({ viewport:{width: 320, height: 640}, locale:'zh-CN' })
+  try {
+    const active = await context.newPage()
+    await active.clock.install()
+    const { page, state, routes } = await prepare(context)
+    const bell = page.getByRole('button', { name:'协作提醒' })
+    const dialog = page.getByRole('dialog', { name:'协作提醒' })
+    const reminder = dialog.locator('.notice-link')
+    const retry = dialog.getByRole('button', { name:'刷新提醒' })
+    const tick = async () => {
+      const reply = page.waitForResponse('**/dashboard?view=DETAIL')
+      await page.clock.fastForward(61_000)
+      await reply
+    }
+    assert(routes.some(row => row.path === '/dashboard' && row.query === '?view=SUMMARY'))
+    assert(!routes.some(row => row.query === '?view=DETAIL'))
+    state.reminder = '待修订的合成附件.txt'
+    await bell.click()
+    await reminder.focus()
+    state.reminder = '重命名后的合成附件.txt'
+    await tick()
+    await reminder.filter({hasText:state.reminder}).waitFor()
+    assert(await reminder.evaluate(el => document.activeElement === el))
+    state.reminder = ''
+    await tick()
+    await reminder.waitFor({state:'detached'})
+    assert(!(await dialog.innerText()).includes('合成附件'))
+    state.reminder = '临时登记的合成附件.txt'
+    await retry.click()
+    await reminder.waitFor()
+    state.reminderDown = true
+    await tick()
+    await dialog.getByRole('alert').waitFor()
+    assert.equal(await reminder.count(),0)
+    state.reminderDown = false
+    await retry.click()
+    await reminder.click()
+    await page.waitForURL('**/employee?tab=requests&request=' + requests[20].id)
+    await page.getByText(requests[20].decisionReason, {exact:false}).first().waitFor()
+    assert.equal(await page.locator('#workspace-reminders .notice-link').count(),0)
+    console.log('通过提醒摘要、聚焦后台刷新、权限收回、错误恢复和本人申请定位。')
+  } finally { await context.close() }
 }
 
 /** 仅剩下载时最多补查看。目录加载、策略加载先后失败都必须能独立恢复，同名人员按成员号核对。 */
@@ -600,6 +654,7 @@ async function taskPositions(page) {
 
 const browser = await firefox.launch()
 try {
+  await exerciseReminders(browser)
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)
   await exerciseGrantAndShare(page, state)

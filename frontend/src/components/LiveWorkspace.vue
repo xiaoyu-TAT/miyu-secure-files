@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter, type RouteLocationNormalized } from 'v
 import brandIcon from '../assets/brand.svg'
 import { currentLink, workspaceLinks } from './workspaceNavigation'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
+import WorkspaceReminders from './WorkspaceReminders.vue'
 import { api, ApiError, changePassword, errorMessage, login, logout, refreshSession, resetAuthorization } from '../api/workflow'
 import type { KnowledgeScope, Profile } from '../api/workflow'
 import LoginPanel from './LoginPanel.vue'
@@ -24,6 +25,15 @@ import HutbKnowledgeSource from './HutbKnowledgeSource.vue'
 const route = useRoute()
 const router = useRouter()
 const profile = ref<Profile>()
+const reminders = ref<InstanceType<typeof WorkspaceReminders>>()
+const filesPage = ref<InstanceType<typeof EmployeeFiles>>()
+const reviewPage = ref<InstanceType<typeof ReviewRequests>>()
+const detailPage = ref<InstanceType<typeof FileDetails>>()
+const hasReminders = computed(() => {
+  const user = profile.value
+  return user && ((user.permissions.includes('MANAGE_FILES') && user.menus.includes('FILES'))
+    || (user.permissions.includes('APPROVE_ACCESS') && user.menus.includes('APPROVALS')))
+})
 const scopes = ref<KnowledgeScope[]>([])
 // waiting 对应打开页面时的会话恢复，changing 对应强制改密，busy 用来阻止重复提交身份操作。
 const waiting = ref(true)
@@ -95,10 +105,15 @@ watch(() => route.fullPath, () => {
 /** 只接管普通主键点击，保留浏览器新开标签的操作。完成路由切换后聚焦正文。 */
 async function followMenu(event: MouseEvent, navigate: (event: MouseEvent) => Promise<unknown>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  await switchWorkspace(() => navigate(event))
+}
+
+/** 侧栏与提醒共用等待状态。在路由和身份复核完毕前，原页面表单不能接收新点击。 */
+async function switchWorkspace(navigate: () => Promise<unknown>) {
   closeMenu()
   const current = ++navigationNumber
   switching.value = true
-  try { await navigate(event) }
+  try { await navigate() }
   finally {
     if (current === navigationNumber) {
       switching.value = false
@@ -193,6 +208,20 @@ async function refreshPage() {
   await alignPage()
 }
 
+/** 同一地址不会触发路由监听器，因此从提醒重开当前页面时显式重查。无需清空其他区域的未完成表单。 */
+function followReminder(target: string) {
+  return switchWorkspace(async () => {
+    const user = profile.value?.id
+    const next = router.resolve(target)
+    if (route.fullPath !== next.fullPath) return router.push(target)
+    await refreshPage()
+    if (!user || profile.value?.id !== user || route.fullPath !== next.fullPath) return
+    detailPage.value?.refreshReminder()
+    reviewPage.value?.refreshReminder()
+    filesPage.value?.refreshReminder()
+  })
+}
+
 /** 使用登录或刷新的改密标记选择下一步。强制改密完成前不加载工作台数据。 */
 async function openSession(session: { mustChangePassword: boolean }) {
   changing.value = session.mustChangePassword
@@ -268,6 +297,8 @@ function focusContent() { document.getElementById('main-content')?.focus() }
           <div class="brand-title"><span class="brand-mark"><img :src="brandIcon" alt="" /></span><span>密屿</span></div>
           <p lang="en">Miyu</p>
         </div>
+        <WorkspaceReminders v-if="hasReminders" :key="profile.id" ref="reminders" :profile="profile"
+          @session-expired="sessionExpired" @follow="followReminder" />
         <button ref="menuButton" type="button" class="secondary-button menu-toggle" aria-controls="workspace-menu account-menu" :aria-expanded="menuExpanded"
           @click="menuExpanded ? closeMenu() : menuExpanded = true"><WorkspaceGlyph name="menu" />菜单</button>
       </div>
@@ -309,7 +340,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
       <div class="workspace-content live-content" :key="profile.id">
         <p v-if="message" class="notice" role="alert">{{ message }}</p>
         <p v-if="scopeError" class="notice" role="alert">{{ scopeError }} <button class="secondary-button" :disabled="busyAccess" @click="refreshPage">重试</button></p>
-        <FileDetails v-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
+        <FileDetails ref="detailPage" v-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
           :can-upload="profile.permissions.includes('UPLOAD_FILES')" :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @session-expired="sessionExpired" />
         <ShareInbox v-else-if="route.name === 'shared-file'" :key="shareLink" :link-token="shareLink" @session-expired="sessionExpired" />
         <HutbKnowledgeSource v-else-if="route.name === 'hutb-source' && profile.permissions.includes('USE_KNOWLEDGE')" :key="profile.id + sourceVersion"
@@ -322,7 +353,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
             <h1>{{ route.params.scopeId === 'hutb-public' ? '湖南工商大学知识库' : '团队知识库' }}</h1>
             <p>此菜单已启用，当前账号暂无可用的知识库范围。请联系平台管理员核对开放状态和成员资格。</p>
           </section>
-          <ReviewRequests v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />
+          <ReviewRequests ref="reviewPage" @decided="reminders?.refresh()" v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />
           <FileAlerts v-else-if="route.name === 'audit-overview' && route.query.view === 'alerts'" :profile="profile"
             @session-expired="sessionExpired" />
           <AuditOverview v-else-if="route.name === 'audit-overview'" :can-open-events="profile.menus.includes('AUDIT_EVENTS')"
@@ -331,7 +362,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
             :can-export="profile.permissions.includes('VIEW_AUDIT') && profile.permissions.includes('EXPORT_AUDIT')"
             :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
           <TrashWorkspace v-else-if="route.name === 'employee' && route.query.tab === 'trash'" :key="profile.id" @session-expired="sessionExpired" />
-          <EmployeeFiles v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
+          <EmployeeFiles ref="filesPage" v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
         </template>
         <p v-else-if="busyAccess" role="status">正在检查工作区权限…</p>
         <section v-else-if="!navigation.length" class="panel workflow-panel"><h1>暂无可用菜单</h1><p>请联系平台管理员配置工作区入口。</p></section>
