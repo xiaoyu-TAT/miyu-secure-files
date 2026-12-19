@@ -252,6 +252,9 @@ async function run(kind: 'preview' | 'download' | 'apply', action: (ticket: numb
   try { await action(ticket) }
   catch (error) {
     if (ticket !== generation || expired(error)) return
+    // 即便是下载而非翻页暴露的原件故障，也不能把上次预览继续当作已验证的当前内容。
+    if (error instanceof ApiError && ['FILE_CONTENT_MISSING', 'FILE_CONTENT_UNREADABLE',
+      'FILE_INTEGRITY_FAILED', 'PREVIEW_UNAVAILABLE'].includes(error.code)) clearPreview()
     if (error instanceof ApiError && ([403, 404].includes(error.status) || error.code === 'ALREADY_AUTHORIZED' || error.code === 'VERSION_CHANGED')) {
       // 正文、下载或授权操作已被拒绝。立即清理旧内容，并用本次详情的权限集合重建操作。
       await load(describe(kind, error))

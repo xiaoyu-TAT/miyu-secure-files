@@ -92,10 +92,7 @@ public class LifecycleServiceImpl implements LifecycleService {
             access.auditRead(call, file, version, null, rights, "FILE_VERSION_DOWNLOAD");
             return new FilePayload(current.info().name(), content.mediaType(), bytes, null, null);
         } catch (PrivateFileStorage.ReadFailure failure) {
-            var source = rights.source();
-            events.append(call, "FILE_VERSION_DOWNLOAD", "FAILURE", file, actor.id(),
-                    source == null ? null : source.request(), source == null ? null : source.id(),
-                    failure.code(), null, time.now(), version, null, rights.view());
+            access.auditReadProblem(call, file, version, rights, "FILE_VERSION_DOWNLOAD", failure);
             throw failure;
         }
     }

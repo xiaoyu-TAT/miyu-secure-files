@@ -95,6 +95,7 @@ export const reasonLabels: Readonly<Record<string, string>> = {
   GRANT_COVERED: '已另行授权',
   NOT_FOUND: '找不到涉及对象',
   PREVIEW_UNSUPPORTED: '文件格式不支持预览',
+  PREVIEW_UNAVAILABLE: '本次预览生成失败',
   FILE_CONTENT_MISSING: '找不到文件原件',
   FILE_CONTENT_UNREADABLE: '读取文件原件失败',
   FILE_INTEGRITY_FAILED: '原件未通过完整性校验',

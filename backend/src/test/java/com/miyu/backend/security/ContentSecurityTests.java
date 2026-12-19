@@ -8,6 +8,11 @@ import com.miyu.backend.service.ApprovalService;
 import com.miyu.backend.service.FileService;
 import com.miyu.backend.service.ShareService;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import com.miyu.backend.storage.PdfPreview;
+import org.mockito.Mockito;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -689,6 +694,116 @@ class ContentSecurityTests {
                 .header("Authorization", login(owner).authorization())).andExpect(status().is(204));
         assertThat(send(inspector, get(review).param("q","合成报价09A"), 200).path("total").asInt()).isZero();
         assertThat(send(inspector, get(review).param("q",second.toString()), 200).path("total").asInt()).isOne();
+    }
+
+    /** 只替换当前线程的渲染器，权限、数据库、加密存储和审计仍走原路径。故障解除后可主动重试。 */
+    @Test
+    void reportsRendererFailureSeparatelyFromAnAccessDenial() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var output = new ByteArrayOutputStream();
+        try (var document = new PDDocument()) {
+            document.addPage(new PDPage());
+            document.save(output);
+        }
+        file = files.upload(call(owner),"合成预览重试.pdf",output.toByteArray(),"INTERNAL",reader);
+        var member = login(reader);
+        var observer = login(auditor);
+        approvalService.grant(call(owner),file.id(),reader,false,EXPIRY,null);
+        var invitation = invite("PREVIEW");
+        invitation.redeem(member);
+        var direct = "/api/v1/files/" + file.id() + "/preview";
+        var shared = "/api/v1/public/shares/" + invitation.link + "/preview";
+        try (var renderer = Mockito.mockStatic(PdfPreview.class)) {
+            renderer.when(() -> PdfPreview.render(Mockito.any(byte[].class),Mockito.eq(1)))
+                    .thenThrow(new java.io.UncheckedIOException(new java.io.IOException("合成内部诊断")));
+            for (boolean throughShare : List.of(false,true)) {
+                var request = throughShare ? get(shared).header("X-Share-Ticket",invitation.ticket) : get(direct);
+                var failure = send(member,request,503);
+                assertThat(failure.path("code").asString()).isEqualTo("PREVIEW_UNAVAILABLE");
+                assertThat(failure.path("message").asString()).doesNotContain("合成内部诊断");
+                var events = send(observer,get("/api/v1/audit-events").param("q",failure.path("requestId").asString()),200).path("items");
+                assertThat(events.size()).isOne();
+                var event = events.get(0);
+                assertThat(event.path("action").asString()).isEqualTo(throughShare ? "SHARE_PREVIEW" : "FILE_PREVIEW");
+                assertThat(event.path("outcome").asString()).isEqualTo("FAILURE");
+                assertThat(event.path("reasonCode").asString()).isEqualTo("PREVIEW_UNAVAILABLE");
+                assertThat(event.path("versionId").asString()).isEqualTo(file.versionId().toString());
+                assertThat(event.path("previewPage").isNull()).isTrue();
+            }
+        }
+        http.perform(get(direct).secure(true).header("Authorization",member.authorization())).andExpect(status().is(200));
+        http.perform(get(shared).secure(true).header("Authorization",member.authorization())
+                .header("X-Share-Ticket",invitation.ticket)).andExpect(status().is(200));
+    }
+
+    /**
+     * 两页合成 PDF 通过普通入口与邀请分别交付。每个 HTTP 请求只能对应一条主要事件。
+     * 比对真实预览头与 PNG、原始附件和数据库关联，不用前端按钮的可见性推断结果。
+     */
+    @Test
+    void tracksExactPagesAndVersionForBothReadPaths() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var output = new ByteArrayOutputStream();
+        try (var document = new PDDocument()) {
+            document.addPage(new PDPage());
+            document.addPage(new PDPage());
+            document.save(output);
+        }
+        byte[] original = output.toByteArray();
+        file = files.upload(call(owner), "分页复核.pdf", original, "INTERNAL", reader);
+        var member = login(reader);
+        var observer = login(auditor);
+        var grant = approvalService.grant(call(owner),file.id(),reader,true,EXPIRY,null);
+        var invitation = invite("DOWNLOAD");
+        invitation.redeem(member);
+        String direct = "/api/v1/files/" + file.id();
+        for (boolean shared : List.of(false,true)) {
+            String path = shared ? "/api/v1/public/shares/" + invitation.link : direct;
+            for (int page = shared ? 1 : 0; page <= 4; page++) {
+                boolean download = page == 4;
+                boolean invalid = page == 3;
+                var request = get(path + (download ? "/download" : page == 0 ? "" : "/preview"))
+                        .secure(true).header("Authorization",member.authorization());
+                if (shared) request.header("X-Share-Ticket",invitation.ticket);
+                if (page > 0 && !download) request.param("page",Integer.toString(page));
+                var response = http.perform(request).andExpect(status().is(invalid ? 400 : 200)).andReturn().getResponse();
+                String trace = response.getHeader("X-Request-Id");
+                assertThat(trace).isNotBlank();
+                var events = send(observer,get("/api/v1/audit-events").param("q",trace),200).path("items");
+                assertThat(events.size()).isOne();
+                var event = events.get(0);
+                assertThat(event.path("action").asString()).isEqualTo((shared ? "SHARE_" : "FILE_")
+                        + (download ? "DOWNLOAD" : page == 0 ? "DETAIL" : "PREVIEW"));
+                assertThat(event.path("versionId").asString()).isEqualTo(file.versionId().toString());
+                assertThat(event.path("outcome").asString()).isEqualTo(invalid ? "DENIED" : "SUCCESS");
+                if (shared) {
+                    assertThat(event.path("shareId").asString()).isEqualTo(invitation.id.toString());
+                    assertThat(event.path("aclId").isNull()).isTrue();
+                } else assertThat(event.path("viewAclId").asString()).isEqualTo(grant.id().toString());
+                if (page == 1 || page == 2) {
+                    assertThat(response.getContentType()).isEqualTo("image/png");
+                    assertThat(response.getHeader("X-Preview-Page")).isEqualTo(Integer.toString(page));
+                    assertThat(response.getHeader("X-Preview-Pages")).isEqualTo("2");
+                    assertThat(ImageIO.read(new ByteArrayInputStream(response.getContentAsByteArray()))).isNotNull();
+                    assertThat(event.path("previewPage").asInt()).isEqualTo(page);
+                } else {
+                    assertThat(event.path("previewPage").isNull()).isTrue();
+                    assertThat(response.getHeader("X-Preview-Page")).isNull();
+                    if (download) assertThat(response.getContentAsByteArray()).containsExactly(original);
+                    if (invalid) {
+                        assertThat(response.getContentType()).startsWith("application/json");
+                        assertThat(event.path("reasonCode").asString()).isEqualTo("INVALID_INPUT");
+                    }
+                }
+            }
+        }
+        approvalService.revoke(call(owner),file.id(),grant.id());
+        var denial = send(member,get(direct + "/preview").param("page","2"),403);
+        var events = send(observer,get("/api/v1/audit-events").param("q",denial.path("requestId").asString()),200).path("items");
+        assertThat(events.size()).isOne();
+        assertThat(events.get(0).path("outcome").asString()).isEqualTo("DENIED");
+        assertThat(events.get(0).path("versionId").asString()).isEqualTo(file.versionId().toString());
+        assertThat(events.get(0).path("previewPage").isNull()).isTrue();
     }
 
     /** 分次获得查看和下载后，单撤查看。组合选项、补批提示与审计必须基于同一批有效授权。 */

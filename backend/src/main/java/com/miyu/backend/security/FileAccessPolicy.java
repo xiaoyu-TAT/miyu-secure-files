@@ -143,6 +143,15 @@ public class FileAccessPolicy {
                 null, time.now(), version, page, rights.view());
     }
 
+    /** 访问已获准，后续格式、页码或生成失败时仍能从事件追到当时的版本与授权。 */
+    public void auditReadProblem(RequestContext call, UUID file, UUID version, ReadAccess rights,
+                                 String action, FileWorkflowException problem) {
+        Grant grant = rights.source();
+        events.append(call, action, problem.status() >= 500 ? "FAILURE" : "DENIED", file, call.actorId(),
+                grant == null ? null : grant.request(), grant == null ? null : grant.id(), problem.code(),
+                null, time.now(), version, null, rights.view());
+    }
+
     /** 已知业务拒绝在抛出前写审计。外层事务保留这条记录，404 响应不附加内部原因。 */
     public FileWorkflowException deny(RequestContext call, String action, UUID file, UUID subject, UUID request, UUID grant,
                                        int status, String code, String reason) {

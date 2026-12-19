@@ -1,6 +1,7 @@
 package com.miyu.backend.security;
 
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.entity.Share;
 import com.miyu.backend.pojo.entity.ShareInterval;
 import com.miyu.backend.repository.ShareAuthorityRepository;
 
@@ -87,6 +88,16 @@ public final class ShareAuthority {
             audit(call, "SHARE_AUTHORITY_LOST", "SUCCESS", file, share, creator, acl,
                     "CREATOR_PERMISSION_LOST", download, null, now);
         }
+    }
+
+    /**
+     * 已核对邀请、凭证、动作后才能关联锁内版本。下载和未成功交付的预览不填页码。
+     * 身份取自当前会话，原始链接和分享票据不会传给持久层。
+     */
+    public void auditDelivery(RequestContext call, Share share, UUID version, Integer page,
+                              String action, String outcome, String reason, LocalDateTime now) {
+        grants.audit(call, action, outcome, share.file(), share.id(), call.actorId(), null, reason,
+                share.download(), share.expiry(), now, version, page);
     }
 
     /** 写审计只传业务编号与结构化判定。URL、口令、摘要和访问凭证都不进入此入口。 */

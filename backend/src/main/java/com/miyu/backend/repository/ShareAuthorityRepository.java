@@ -89,14 +89,21 @@ public class ShareAuthorityRepository {
     /** 写审计只传业务编号与结构化判定。URL、口令、摘要和访问凭证都不进入此入口。 */
     public void audit(RequestContext call, String action, String outcome, UUID file, UUID share, UUID subject,
                       UUID acl, String reason, Boolean download, LocalDateTime expiry, LocalDateTime now) {
+        audit(call, action, outcome, file, share, subject, acl, reason, download, expiry, now, null, null);
+    }
+
+    /** 仅在权限通过、已确定处理版本的交付中使用后两列。其他事件及旧记录保留空值。 */
+    public void audit(RequestContext call, String action, String outcome, UUID file, UUID share, UUID subject,
+                      UUID acl, String reason, Boolean download, LocalDateTime expiry, LocalDateTime now,
+                      UUID version, Integer deliveredPage) {
         db.sql("""
                 INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, target_id, subject_id,
-                    acl_id, share_id, reason_code, source_ip, permissions, expires_at, occurred_at)
-                VALUES (?, ?, 'SHARE', ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?)
+                    acl_id, share_id, reason_code, source_ip, permissions, expires_at, occurred_at, version_id, preview_page)
+                VALUES (?, ?, 'SHARE', ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?)
                 """).params(UUID.randomUUID().toString(), call.requestId().toString(), action, outcome, text(call.actorId()),
                         text(file), text(subject), text(acl), text(share), reason, call.sourceIp(),
                         download == null ? "[]" : download ? "[\"VIEW\",\"DOWNLOAD\"]" : "[\"VIEW\"]",
-                        expiry, now).update();
+                        expiry, now, text(version), deliveredPage).update();
     }
 
     private static String text(UUID id) { return id == null ? null : id.toString(); }

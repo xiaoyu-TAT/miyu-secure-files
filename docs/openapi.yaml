@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.18
+  version: 0.2.19
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -3370,12 +3370,18 @@ components:
             requestId: req-01H7JX
             details: {}
     FileContent503:
-      description: 已确认此次文件访问权限，但原件缺失、存储读取失败或完整性校验失败（包括登记字节数不符、认证或摘要失败）。可用请求编号核对服务日志和失败审计。
+      description: 已确认此次文件访问权限，但无法生成预览、原件缺失、存储读取失败或完整性校验失败（包括登记字节数不符、认证或摘要失败）。可用请求编号核对服务日志和失败审计。
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           examples:
+            render:
+              value:
+                code: PREVIEW_UNAVAILABLE
+                message: 暂时无法生成预览，请稍后重试。
+                requestId: 00000000-0000-4000-8000-000000000004
+                details: {}
             missing:
               value:
                 code: FILE_CONTENT_MISSING
@@ -5011,6 +5017,8 @@ components:
         previewPage:
           type: integer
           nullable: true
+          minimum: 1
+          description: 实际交付的直接或分享预览页码。无分页、拒绝、失败和下载为空。
         sourceVersionId: { type: string, nullable: true }
         checkId: { type: string, nullable: true }
         alertId: { type: string, nullable: true }
@@ -5062,6 +5070,11 @@ components:
           - SHARE_PASSWORD_INVALID
           - INVALID_SHARE_TICKET
           - PREVIEW_UNSUPPORTED
+          - PREVIEW_UNAVAILABLE
+          - INVALID_INPUT
+          - FILE_CONTENT_MISSING
+          - FILE_CONTENT_UNREADABLE
+          - FILE_INTEGRITY_FAILED
           - SELF_APPROVAL_FORBIDDEN
           - ACL_EXPIRY_INVALID
           - QUOTA_EXCEEDED

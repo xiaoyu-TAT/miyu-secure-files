@@ -41,7 +41,7 @@ public final class PdfPreview {
             renderer.setSubsamplingAllowed(true);
             try (var output = new ByteArrayOutputStream()) {
                 var image = renderer.renderImage(page - 1, scale, ImageType.RGB);
-                if (!ImageIO.write(image, "png", output)) throw new IllegalStateException("PNG 预览编码不可用");
+                if (!ImageIO.write(image, "png", output)) throw new IOException("PNG 预览编码不可用");
                 return new Page(output.toByteArray(), page, total);
             }
         } catch (IOException exception) {

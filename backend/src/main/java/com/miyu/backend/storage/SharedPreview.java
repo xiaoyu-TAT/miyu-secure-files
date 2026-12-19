@@ -67,7 +67,7 @@ public final class SharedPreview {
             }
             graphics.dispose();
             var output = new ByteArrayOutputStream();
-            if (!ImageIO.write(stamped, "png", output)) throw new IllegalStateException("PNG 预览编码不可用");
+            if (!ImageIO.write(stamped, "png", output)) throw new IOException("PNG 预览编码不可用");
             return new Page(output.toByteArray(), canvas.total());
         } catch (IOException error) {
             throw new UncheckedIOException("无法生成分享预览", error);

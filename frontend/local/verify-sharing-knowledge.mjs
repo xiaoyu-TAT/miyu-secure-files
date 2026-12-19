@@ -33,6 +33,7 @@ const members = [
 const states = ['EXHAUSTED', 'ACTIVE', 'EXPIRED', 'REVOKED']
 // 受控收件请求仅按路径类型分流，不打印、截取或存档浏览器中的登录信息。
 let issued = 0
+let unavailable = false
 let remaining = 1
 const shares = states.map((status, n) => ({
   id: randomUUID(), fileId: source.id, fileName: source.name, status, permission: n === 1 ? 'DOWNLOAD' : 'PREVIEW',
@@ -94,6 +95,7 @@ await context.route('**/*', async route => {
       return send({ accessTicket:randomUUID(), expiresIn:300, validUntil:new Date(Date.now()+300_000).toISOString(),
         fileName:source.name, permission:'PREVIEW', remainingClaims:remaining, watermark:true })
     }
+    if (path.endsWith('/preview') && unavailable) return send({code:'PREVIEW_UNAVAILABLE',message:'暂时无法生成预览，请稍后重试。'},503)
     if (path.endsWith('/preview')) return route.fulfill({contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="30" height="30" fill="green"/></svg>'})
     return send({status:'ACTIVE',audience:'INVITED', passwordRequired:false,
@@ -229,6 +231,15 @@ try {
     const before = issued
     await open('/s#' + randomUUID())
     await btn('领取访问权限').click()
+    await btn('预览分享文件').click()
+    await page.getByRole('img',{name:'分享文件预览'}).waitFor()
+    assert.equal(issued,before+1)
+    // 服务暂时无法生成预览时失效的是图片，原凭证仍可在有效期内重试，不能额外扣减领取次数。
+    unavailable = true
+    await btn('预览分享文件').click()
+    await page.getByRole('alert').filter({hasText:'暂时无法生成预览'}).waitFor()
+    assert.equal(await page.locator('.preview-image').count(),0)
+    unavailable = false
     await btn('预览分享文件').click()
     await page.getByRole('img',{name:'分享文件预览'}).waitFor()
     assert.equal(issued,before+1)

@@ -48,6 +48,7 @@ class LocalResponses {
             Map.entry("DOWNLOAD_CONFIRMATION_REQUIRED", "查看权恢复后原下载授权将再次可用。请核对最新期限并确认。"),
             Map.entry("REQUEST_DECIDED", "此申请已处理"), Map.entry("STATE_CONFLICT", "申请条件已变化"),
             Map.entry("NAME_CONFLICT", "目录中已有同名文件"),
+            Map.entry("PREVIEW_UNAVAILABLE", "暂时无法生成预览，请稍后重试。"),
             Map.entry("PREVIEW_UNSUPPORTED", "这份文件不支持在线预览。有下载权限时，可下载原件打开。"),
             Map.entry("FILE_CONTENT_MISSING", "工作台找不到这份文件的原件。请联系平台管理员恢复原件。"),
             Map.entry("FILE_CONTENT_UNREADABLE", "工作台读取文件原件失败。请联系平台管理员检查文件存储。"),

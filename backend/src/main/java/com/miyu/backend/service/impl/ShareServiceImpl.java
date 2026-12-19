@@ -248,18 +248,24 @@ public class ShareServiceImpl implements ShareService {
                 && shares.validTicket(share.id(), call.actorId(), loginSession, digest(ticket), now);
         if (!ticketValid) throw deny(call, share, action, 401, "INVALID_SHARE_TICKET", null, now);
         if (download && !share.download()) throw deny(call, share, action, 403, "DOWNLOAD_NOT_GRANTED", null, now);
+        var version = locked.file().info().versionId();
         FilePayload payload;
         try {
             String watermark = share.watermark() ? "Miyu  |  " + call.actorId() : null;
             payload = readSharedContent(locked.file().info(), download, page, watermark);
         } catch (PrivateFileStorage.ReadFailure failure) {
             // 邀请和领取凭证均已通过；磁盘交付失败不会伪装成拒绝访问，也不改变已授予的分享权限。
-            audit(call, share, action, "FAILURE", call.actorId(), failure.code(), now);
+            authority.auditDelivery(call, share, version, null, action, "FAILURE", failure.code(), now);
             throw failure;
-        } catch (FileWorkflowException error) {
-            throw deny(call, share, action, error.status(), error.code(), null, now);
+        } catch (FileWorkflowException invalid) {
+            // 页码超界或不支持预览都没有返回页面。不能再次走 deny 追加第二条审计。
+            authority.auditDelivery(call, share, version, null, action, "DENIED", invalid.code(), now);
+            throw error(invalid.status(), invalid.code());
+        } catch (java.io.UncheckedIOException renderFailure) {
+            authority.auditDelivery(call, share, version, null, action, "FAILURE", "PREVIEW_UNAVAILABLE", now);
+            throw error(503, "PREVIEW_UNAVAILABLE");
         }
-        audit(call, share, action, "SUCCESS", call.actorId(), null, now);
+        authority.auditDelivery(call, share, version, payload.previewPage(), action, "SUCCESS", null, now);
         return payload;
     }
 

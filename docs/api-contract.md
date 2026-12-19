@@ -1,6 +1,6 @@
 # 密屿 · 接口文档
 
-版本 0.2.18。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.19。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
@@ -69,6 +69,8 @@
 DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。有查看权时请求预览返回 `415 PREVIEW_UNSUPPORTED`。普通下载获准后返回原始字节及 `Content-Disposition: attachment`，并记录 `FILE_DOWNLOAD`。服务端对 ZIP 仅检查有界目录，对 Office 额外匹配包声明、内部主文档关系和根元素。
 
 文件及邀请分享的预览、下载在授权通过后读取原件。找不到原件返回 `503 FILE_CONTENT_MISSING`，存储读取出错返回 `503 FILE_CONTENT_UNREADABLE`，原件与登记长度不一致、未通过认证或摘要校验返回 `503 FILE_INTEGRITY_FAILED`。用户可将响应中的 `requestId` 提供给平台管理员，管理员可据此核对日志和本次操作的 `FAILURE` 审计。授权未通过的请求沿用原访问拒绝规则。
+
+`FILE_PREVIEW` 和 `SHARE_PREVIEW` 成功时，`previewPage` 与返回的 `X-Preview-Page` 一致。无分页预览、下载、拒绝、生成失败均不填页码。通过授权后发现超出文档页数返回 400 `INVALID_INPUT` 并记录拒绝，预览编码读写失败返回 503 `PREVIEW_UNAVAILABLE` 并记录失败。两种入口均在文件锁内取实际版本，分享成功和授权后的生成失败可通过 `versionId`、`shareId` 联查。历史缺失字段保留为空。
 
 ### 上传分级建议
 
@@ -224,6 +226,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | 422 | `POLICY_BLOCKED`、`ACL_EXPIRY_INVALID`、`SHARE_EXPIRY_INVALID`、`CLASSIFICATION_REFERENCE_INVALID` | 按业务码提示策略限制、修正期限或重新确认上传 |
 | 423 / 429 | `ACCOUNT_LOCKED`、`RATE_LIMITED` | 显示锁定状态或按 `Retry-After` 提示 |
 | 500 | `INTERNAL_ERROR` | 说明出错的操作，给出管理员可查的请求编号 |
+| 503 | `PREVIEW_UNAVAILABLE` | 清除残余预览，允许重新尝试，不能自动改为下载 |
 | 503 | `FILE_CONTENT_MISSING`、`FILE_CONTENT_UNREADABLE`、`FILE_INTEGRITY_FAILED` | 按原因提示联系平台管理员恢复原件、检查存储或核对完整性 |
 
 联调只使用合成数据。先由所有者上传并指定另一名员工。该员工在普通列表中查不到该文件，通过文件入口得到 403 后提交查看及下载申请。换用有审批权的账号批准，再由申请人下载并核对原件。分别验证授权到期、撤销后的拒绝，并以审计权限按业务编号回查。另建仅预览的邀请，验证非受邀拒绝、下载拒绝、单人撤销及整条撤销。对照[本地验收](./security-acceptance.md)分别记录真实 HTTPS、服务层和浏览器结果。

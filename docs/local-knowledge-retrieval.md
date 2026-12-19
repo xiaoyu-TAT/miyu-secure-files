@@ -18,6 +18,8 @@ python3 -B backend/local/knowledge/enterprise/generate.py "$(mktemp -d)/corpus"
 
 ## 校园扩展
 
+校园模式的资料开关默认关闭。已按清单登记资料的实例可在私有运行配置中设置 `MIYU_KNOWLEDGE_DEMO=true` 和 `MIYU_HUTB_KNOWLEDGE=true`，分别启用团队检索与校园公开资料。配置只控制入口和服务能力，不会自动下载、导入或发布资料。企业示例关闭校园范围。
+
 - [校园合成资料生成器](../backend/local/campus/generate_materials.py)与[场景清单](../backend/local/campus/scenarios.tsv)用于准备校园文件。按脚本说明准备 Python 依赖，使用新的输出目录。首次导入须选择已初始化校园账号、尚无用户文件的专用实例。
 - 公开资料按核准清单单独登记。校园资料目录、筛选和示例排除教师个人档案。成员主动提问时的匹配范围见[业务规格](business-analysis.md)。阅读成员资格、知识库功能和入口显示独立判定。团队资料不会混入校园联网查询。
 - 校园提问时，工作台会说明联网检索的范围。可选密钥只允许放在项目目录之外的私有文件中，配置仅保存路径。不要向仓库、前端或验收记录写入密钥，企业示例无需启用此项。

@@ -189,7 +189,8 @@ async function prepare(context) {
         assert.equal(url.searchParams.get('fromKnowledge'), state.bodyTest.citation ? 'true' : null)
         const mode = path.endsWith('/preview') ? state.bodyTest.preview : state.bodyTest.download
         if (mode === 'missing') return json({code:'FILE_CONTENT_MISSING', message:'工作台找不到这份文件的原件。请联系平台管理员恢复原件。', requestId:uuid(700)}, 503)
-        if (mode === 'integrity') return route.fulfill({status:500, headers:{'X-Request-Id':uuid(701)}, json:{code:'FILE_INTEGRITY_FAILED', message:'文件原件未通过完整性校验。请联系平台管理员核对原件。'}})
+        if (mode === 'render') return json({code:'PREVIEW_UNAVAILABLE', message:'暂时无法生成预览，请稍后重试。', requestId:uuid(702)}, 503)
+        if (mode === 'integrity') return route.fulfill({status:503, headers:{'X-Request-Id':uuid(701)}, json:{code:'FILE_INTEGRITY_FAILED', message:'文件原件未通过完整性校验。请联系平台管理员核对原件。'}})
         if (mode === 'network') return route.abort('connectionreset')
         if (mode === 'denied') {
           state.bodyTest.denied = true
@@ -303,6 +304,15 @@ async function exerciseFileDetails(page, state) {
   await panel.getByRole('button',{name:'下载文件'}).click()
   await notice.getByText('下载未开始。文件原件未通过完整性校验。请联系平台管理员核对原件。',{exact:true}).waitFor()
   await notice.getByText(uuid(701),{exact:true}).waitFor()
+  assert.equal(await panel.locator('pre').count(), 0)
+  state.bodyTest.preview = 'render'
+  await open.click()
+  await notice.getByText('预览未打开。暂时无法生成预览，请稍后重试。',{exact:true}).waitFor()
+  await notice.getByText(uuid(702),{exact:true}).waitFor()
+  state.bodyTest.preview = 'ok'
+  await open.click()
+  await panel.getByText('合成正文',{exact:true}).waitFor()
+  assert.equal(await notice.count(), 0)
   state.bodyTest.preview = 'network'
   await open.click()
   await notice.getByText('预览未打开。请检查与工作台的连接后再试。',{exact:true}).waitFor()

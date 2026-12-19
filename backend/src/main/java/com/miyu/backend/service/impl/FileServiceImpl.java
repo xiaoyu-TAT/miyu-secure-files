@@ -221,30 +221,33 @@ public class FileServiceImpl implements FileService {
         FileRow file = access.lockedFile(call, fileId, action);
         var rights = access.checkRead(call, caller, file, action, download, time.now());
         requireCurrent(call, caller, file.info(), condition, action, rights);
-        Grant source = rights.source();
-        ContentVersion version = files.contentVersion(fileId, file.info().versionId());
-        if (!download && !UploadPolicy.canPreview(version.mediaType())) {
-            // 文件权限先于格式判定。仅查看者能收到格式提示，原件不解密也不从预览路径返回。
-            throw access.deny(call, action, fileId, caller.id(), source == null ? null : source.request(),
-                    source == null ? null : source.id(), 415, "PREVIEW_UNSUPPORTED", "PREVIEW_UNSUPPORTED");
-        }
-        byte[] content;
-        try {
-            content = integrity.read(fileId, file.info().versionId(), version);
-        } catch (PrivateFileStorage.ReadFailure failure) {
-            // 文件和授权已核对，正文故障单列为失败；保留实际授权和申请关联，便于区分撤权与原件故障。
-            access.audit(call, action, "FAILURE", fileId, caller.id(), source == null ? null : source.request(),
-                    source == null ? null : source.id(), failure.code());
-            throw failure;
-        }
+        UUID versionId = file.info().versionId();
+        ContentVersion version = files.contentVersion(fileId, versionId);
         FilePayload payload;
-        if (!download && "application/pdf".equals(version.mediaType())) {
-            PdfPreview.Page preview = PdfPreview.render(content, page);
-            payload = new FilePayload(file.info().name() + "-" + preview.current() + ".png", "image/png", preview.png(),
-                    preview.current(), preview.total());
-        } else {
-            if (page != 1) throw new FileWorkflowException(400, "INVALID_INPUT");
-            payload = new FilePayload(file.info().name(), version.mediaType(), content, null, null);
+        try {
+            // 先校验文件权限，再判格式。仅有查看权时也不得通过不支持的预览路径取得原件。
+            if (!download && !UploadPolicy.canPreview(version.mediaType())) {
+                throw new FileWorkflowException(415, "PREVIEW_UNSUPPORTED",
+                        java.util.Map.of("reasonCode", "PREVIEW_UNSUPPORTED"));
+            }
+            byte[] content = integrity.read(fileId, versionId, version);
+            if (!download && "application/pdf".equals(version.mediaType())) {
+                PdfPreview.Page preview = PdfPreview.render(content, page);
+                payload = new FilePayload(file.info().name() + "-" + preview.current() + ".png", "image/png",
+                        preview.png(), preview.current(), preview.total());
+            } else {
+                if (page != 1) throw new FileWorkflowException(400, "INVALID_INPUT");
+                payload = new FilePayload(file.info().name(), version.mediaType(), content, null, null);
+            }
+        } catch (FileWorkflowException problem) {
+            // 原件缺失、校验失败等 5xx 不是授权拒绝。页码越界等 4xx 也必须可审计，但没有交付页码。
+            access.auditReadProblem(call, fileId, versionId, rights, action, problem);
+            throw problem;
+        } catch (java.io.UncheckedIOException renderFailure) {
+            // 生成预览失败与存储损坏分别处理。既不暴露渲染器细节，也不自动回退为原件下载。
+            var problem = new FileWorkflowException(503, "PREVIEW_UNAVAILABLE");
+            access.auditReadProblem(call, fileId, versionId, rights, action, problem);
+            throw problem;
         }
         workspace.visited(caller.id(), fileId, time.now());
         access.auditRead(call, fileId, file.info().versionId(), payload.previewPage(), rights, action);
