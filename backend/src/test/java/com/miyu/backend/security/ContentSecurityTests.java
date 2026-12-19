@@ -199,6 +199,45 @@ class ContentSecurityTests {
         assertThat(changed.path("requestApplicant").isNull()).isTrue();
     }
 
+    /** 文件级的有效截止与单张申请的有效期分开。分批给权后，各自校验早到期和精确截止。 */
+    @Test
+    void fileDeadlinesIntersectActionsForTheCurrentMemberOnly() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var issuer = login(owner);
+        var member = login(reader);
+        file = files.upload(call(owner), "合同期限.txt", BODY, "INTERNAL", reader);
+        String path = "/api/v1/files/" + file.id();
+        Instant longer = START.plusSeconds(300);
+        var view = approvalService.grant(call(owner), file.id(), reader, false, EXPIRY, null);
+        var first = send(member, get(path), 200);
+        assertThat(first.path("viewUntil").asString()).isEqualTo(EXPIRY.toString());
+        assertThat(first.path("downloadUntil").isNull()).isTrue();
+        approvalService.grant(call(owner), file.id(), reader, true, longer, null);
+        var shared = send(member, get("/api/v1/files").param("scope", "SHARED"), 200).path("items").get(0);
+        assertThat(shared.path("viewUntil").asString()).isEqualTo(EXPIRY.toString());
+        assertThat(shared.path("downloadUntil").asString()).isEqualTo(EXPIRY.toString());
+        var own = send(issuer, get(path), 200);
+        assertThat(own.path("viewUntil").isNull()).isTrue();
+        assertThat(own.path("downloadUntil").isNull()).isTrue();
+        approvalService.revoke(call(owner), file.id(), view.id());
+        assertThat(send(member, get(path), 403).path("details").path("downloadRestoresUntil").asString())
+                .isEqualTo(longer.toString());
+        assertThat(send(member, get("/api/v1/files").param("scope", "SHARED"), 200).path("total").asLong()).isZero();
+        Instant latest = longer.plusSeconds(100);
+        approvalService.grant(call(owner), file.id(), reader, false, latest, longer);
+        var both = send(member, get(path), 200);
+        assertThat(both.path("viewUntil").asString()).isEqualTo(latest.toString());
+        assertThat(both.path("downloadUntil").asString()).isEqualTo(longer.toString());
+        when(clock.instant()).thenReturn(longer);
+        var later = send(member, get(path), 200);
+        assertThat(later.path("viewUntil").asString()).isEqualTo(latest.toString());
+        assertThat(later.path("downloadUntil").isNull()).isTrue();
+        assertThat(later.path("permissions").toString()).doesNotContain("DOWNLOAD");
+        send(member, get(path + "/download"), 403);
+        when(clock.instant()).thenReturn(latest);
+        send(member, get(path), 403);
+    }
+
     /** 从同一账号查看待办、结果和撤权影响，菜单隐藏后摘要和标题必须同时清空。 */
     @Test
     void remindersFollowCurrentScopeAndKeepDetailOutOfTheSummary() throws Exception {

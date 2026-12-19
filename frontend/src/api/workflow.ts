@@ -34,6 +34,8 @@ export interface FileView {
   name: string;                       // 列表标题，也是下载时建议使用的文件名
   owner: User;                        // 文件所有者的账号摘要
   permissions: string[];              // 当前账号对该文件可执行的操作，如 VIEW、DOWNLOAD
+  viewUntil: string | null;           // 本账号查看截止，所有者、目录及无此项时为空
+  downloadUntil: string | null;       // 当前查看与下载同时有效的截止值，收件人邀请另计
   sizeBytes: number;                  // 文件大小，单位为字节
   securityLevel: string;              // 上传人确认的密级代码，对照 securityLevelNames 显示
   currentVersionId: string;           // 当前文件版本编号，用于核对知识库引用是否仍然有效

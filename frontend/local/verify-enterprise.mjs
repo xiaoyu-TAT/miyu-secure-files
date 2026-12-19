@@ -146,6 +146,7 @@ async function exerciseFile(owner, reader, approver) {
   await button(reader, '协作提醒').click()
   const panel = reader.getByRole('dialog', {name: '协作提醒'})
   await panel.getByRole('button', {name: /采购报价复核.*已获限时授权/}).click()
+  await reader.locator('.access-window').getByText(/^查看至 /).waitFor()
   await button(reader,'查看正文').click()
   await reader.getByText('合成报价 第1版').waitFor()
   assert.equal(await button(reader,'下载文件').count(),0)
@@ -198,6 +199,22 @@ async function exerciseFile(owner, reader, approver) {
   await panel.getByRole('button',{name:/采购报价复核.*申请已批准/}).click()
   await button(reader,'下载文件').waitFor()
   assert.equal(await reader.locator('.preview-text').count(),0)
+  stage = 'deadlines'
+  // 手工查看 7 天、主管补下载 3 天。列表和详情应给出相同的两项有效截止。
+  const access = reader.locator('.access-window')
+  const viewEnd = await access.getByText(/^查看至 /).innerText()
+  const downloadEnd = await access.getByText(/^下载至 /).innerText()
+  assert(viewEnd.slice(3) !== downloadEnd.slice(3))
+  const [current] = await Promise.all([reader.waitForEvent('download'), button(reader,'下载文件').click()])
+  assert.equal(readFileSync(await current.path(), 'utf8'), '合成报价 第1版')
+  await current.delete()
+  await link(reader,'授权给我的').click()
+  const sharedRow = reader.getByRole('listitem').filter({hasText:filename})
+  await sharedRow.getByText(viewEnd, {exact:true}).waitFor()
+  await sharedRow.getByText(downloadEnd, {exact:true}).waitFor()
+  await reader.setViewportSize({width:320,height:640})
+  assert(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+  await reader.setViewportSize({width:1440,height:960})
   stage = 'favorite'
   await link(reader,'最近使用').click()
   await title(reader,'最近使用').waitFor()
@@ -271,6 +288,7 @@ async function exerciseAudit(auditor, manager, fileId) {
   await button(auditor,'检索').click()
   const rows = auditor.locator('.audit-table tbody tr')
   await rows.filter({hasText:'下载指定版本'}).waitFor()
+  await rows.filter({hasText:'下载文件'}).waitFor()
   await rows.filter({hasText:'批准权限申请'}).waitFor()
   await rows.filter({hasText:'移入回收站'}).waitFor()
   const expected = await rows.count()
@@ -292,7 +310,7 @@ async function exerciseAudit(auditor, manager, fileId) {
   const records = content.trimEnd().split('\r\n').slice(1).map(line => line.split(','))
   assert.equal(records.length, expected)
   assert(records.every(fields => fields.length === 27 && fields[9] === fileId))
-  for (const code of ['ACCESS_REQUEST_APPROVED','FILE_VERSION_DOWNLOAD','FILE_TRASHED','FILE_RESTORED']) {
+  for (const code of ['ACCESS_REQUEST_APPROVED','FILE_DOWNLOAD','FILE_VERSION_DOWNLOAD','FILE_TRASHED','FILE_RESTORED']) {
     assert(records.some(fields => fields[3] === code))
   }
   assert(!/采购报价|授权主管|协作成员|127\.0\.0\.1/.test(content))

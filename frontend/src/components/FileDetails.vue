@@ -11,7 +11,7 @@ import FileProtection from './FileProtection.vue'
 import type { IntegrityCheck } from '../api/workflow'
 import FileGrants from './FileGrants.vue'
 import FileNotice from './FileNotice.vue'
-import { displayTime, grantStateText, memberLabel, permissionText, requestStateText } from './workflowLabels'
+import { directDeadlines, displayTime, grantStateText, memberLabel, permissionText, requestStateText } from './workflowLabels'
 
 // 路由按身份和文件编号重新挂载。所有异步结果均检查代次，避免失权后重新显示旧正文。
 const props = defineProps<{
@@ -50,6 +50,7 @@ const previewText = ref<string>()
 const previewImage = ref('')
 const currentPage = ref(1)
 const pageCount = ref(1)
+const deadlines = computed(() => file.value && file.value.owner.id !== props.accountId ? directDeadlines(file.value) : [])
 const canDownload = computed(() => file.value?.permissions.includes('DOWNLOAD'))
 // 文件是否可申请由服务端资源规则决定。角色可以失去新建申请的能力，仍能追踪此前的申请。
 const requestableFile = computed(() => Array.isArray(denial.value?.details.requestOptions) ||
@@ -341,6 +342,10 @@ function download() {
     <p v-if="fromKnowledge" class="muted">此页仅核对引用版本。
       <RouterLink :to="{ name: 'file', params: { fileId: id } }">打开文件工作区</RouterLink>
     </p>
+    <p v-if="deadlines.length" class="access-window">
+      <span class="muted">我的权限（上海时间）</span>
+      <span v-for="line in deadlines" :key="line">{{ line }}</span>
+    </p>
     <FileProtection v-if="file.integrityStatus && !fromKnowledge" :key="file.currentVersionId" :file="file" @changed="onChecked"
       @stale="load()" @session-expired="emit('sessionExpired')" />
     <p v-if="file.integrityStatus === 'FAILED'" class="notice">此版本已暂停交付，请联系所有者复检。</p>
@@ -409,6 +414,8 @@ function download() {
 </template>
 
 <style scoped>
+.access-window { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.access-window span { overflow-wrap: anywhere; }
 .designated { min-width: 0; display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 14px; }
 .designated strong { color: var(--text); overflow-wrap: anywhere; }
 .designated small { font-size: .83rem; }

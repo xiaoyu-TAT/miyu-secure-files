@@ -27,7 +27,7 @@ import WorkspaceGlyph from './WorkspaceGlyph.vue'
 import FileItemDialog from './FileItemDialog.vue'
 import UploadFilePanel from './UploadFilePanel.vue'
 import { useWorkspaceRead } from './workspaceRead'
-import { byteCount, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
+import { byteCount, directDeadlines, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
 /** 文件、本人记录与上传各有独立请求。导航缓存不持有文件正文、申请理由或凭据。 */
 const props = defineProps<{
@@ -430,7 +430,7 @@ onBeforeUnmount(() => { active = false })
   <header class="page-intro files-heading">
     <h1>{{ heading }}</h1>
     <p v-if="tab === 'requests'">查看审批结果、驳回理由和每笔授权的有效期。</p>
-    <p v-else-if="scope === 'SHARED'">这里是其他成员直接授权给你的文件。指定收件人分享请从收到的链接打开。</p>
+    <p v-else-if="scope === 'SHARED'">这里显示直接授权给你的文件，截止时间按上海时间显示。收到的邀请请从分享链接打开。</p>
     <p v-else-if="scope === 'MINE'">查看本人上传的文件，核对密级和管理授权。</p>
     <p v-else-if="scope === 'PERSONAL'">整理个人文件夹。移动文件不会改变现有授权。</p>
     <p v-else-if="scope === 'FAVORITES'">收藏仅自己可见，文件访问权限由所有者管理。</p>
@@ -554,10 +554,16 @@ onBeforeUnmount(() => { active = false })
           <RouterLink v-if="file.kind === 'FOLDER'" class="file-name" :id="'open-' + file.id" :to="folderLink(file.id)">
             <WorkspaceGlyph name="FILES" data-type="folder" /><span>{{ file.name }}</span>
           </RouterLink>
-          <RouterLink v-else class="file-name" :id="'open-' + file.id" :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">
+          <RouterLink v-else class="file-name" :id="'open-' + file.id" :to="{ name: 'file', params: { fileId: file.id } }"
+            :aria-label="file.name" :aria-describedby="'file-note-' + file.id" @click="rememberLink">
             <WorkspaceGlyph name="document" :data-type="fileType(file.name)" /><span>{{ file.name }}
-              <small v-if="file.integrityStatus === 'FAILED'" class="problem-badge">暂停交付</small>
-              <small v-else-if="scope === 'RECENT' && file.lastAccessedAt" class="visited">{{ displayTime(file.lastAccessedAt) }} 使用</small>
+              <span :id="'file-note-' + file.id">
+                <small v-if="file.integrityStatus === 'FAILED'" class="problem-badge">暂停交付</small>
+                <small v-else-if="scope === 'RECENT' && file.lastAccessedAt" class="visited">{{ displayTime(file.lastAccessedAt) }} 使用</small>
+                <template v-else-if="scope === 'SHARED'">
+                  <small v-for="line in directDeadlines(file)" :key="line" class="visited">{{ line }}</small>
+                </template>
+              </span>
             </span>
           </RouterLink>
           <small class="owner">{{ file.owner.name }}</small>

@@ -79,6 +79,9 @@ async function prepare(context) {
       code: 'ACL_REVOKED', message: '这项授权已撤销。', details: { requestablePermissions:['VIEW'],
         requestOptions:[['VIEW']], downloadRestoresUntil:'2030-01-02T08:00:00Z', previewAvailable:false },
     },403)
+    if (state.temporaryAccess && path === '/files/' + memberFile.id) return json({
+      ...memberFile, ...state.temporaryAccess,
+    })
     if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0],
       requestApplicantId:other.id, requestApplicant:state.noApplicant ? null : { ...other, memberCode:'M000032' }, permissions:['VIEW','DOWNLOAD','SHARE'], previewAvailable:true })
     if (state.sharing && path === '/directory/users' && !state.directoryDown) return json([
@@ -268,6 +271,18 @@ async function exerciseGrantAndShare(page, state) {
   await page.getByText(/原下载授权至/).waitFor()
   await page.getByText(/此格式需要下载后阅读/).waitFor()
   state.split = false
+  // 两种授权同时截止只提示一次。即使在同一分钟内，较早截止的下载也要单独列出。
+  const when = '2030-01-02T08:00:30Z'
+  state.temporaryAccess = { viewUntil:when, downloadUntil:when }
+  await page.reload()
+  const windowOfAccess = page.locator('.access-window')
+  await windowOfAccess.getByText(/查看及下载至 .*16:00:30/).waitFor()
+  assert.equal(await windowOfAccess.getByText(/至 /).count(),1)
+  state.temporaryAccess.downloadUntil = '2030-01-02T08:00:10Z'
+  await page.getByRole('button', {name:'刷新权限'}).click()
+  await windowOfAccess.getByText(/下载至 .*16:00:10/).waitFor()
+  await windowOfAccess.getByText(/查看至 .*16:00:30/).waitFor()
+  state.temporaryAccess = undefined
   state.sharing = true
   state.sent = []
   const submit = page.getByRole('button',{name:'创建分享', exact:true})

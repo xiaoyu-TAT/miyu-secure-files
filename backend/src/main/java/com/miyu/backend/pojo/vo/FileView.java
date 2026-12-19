@@ -29,6 +29,8 @@ public record FileView(
         boolean favorite,         // 当前用户收藏标记
         Instant lastAccessedAt,   // 当前用户最后一次成功预览或直接下载，单看详情不更新
         List<String> permissions, // 当前用户在该文件上的可用动作，实际访问时服务端会再次校验
+        Instant viewUntil,        // 当前账号有效查看授权中最晚的截止。所有者和目录没有该期限
+        Instant downloadUntil,    // 仅有下载授权还不够，交付原件必须同时处于查看与下载有效期
         Instant createdAt,        // 文件条目创建时间
         Instant updatedAt,        // 文件条目最近修改时间
         String sha256,            // 当前版本的 SHA-256 摘要，使用十六进制表示

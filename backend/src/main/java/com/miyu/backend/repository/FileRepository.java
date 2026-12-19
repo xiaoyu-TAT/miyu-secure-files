@@ -59,8 +59,8 @@ public class FileRepository {
             LEFT JOIN file_versions v ON v.id = f.current_version_id
             LEFT JOIN personal_file_activity m ON m.account_id = :actor AND m.file_id = f.id
             LEFT JOIN (SELECT file_id,
-                MAX(JSON_CONTAINS(permissions, JSON_QUOTE('VIEW'))) AS may_view,
-                MAX(JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD'))) AS may_download,
+                MAX(CASE WHEN JSON_CONTAINS(permissions, JSON_QUOTE('VIEW')) THEN expires_at END) AS view_until,
+                MAX(CASE WHEN JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD')) THEN expires_at END) AS download_until,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('SHARE'))) AS may_share,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('MANAGE_ACL'))) AS may_manage
                 FROM file_acl WHERE subject_id = :actor AND revoked_at IS NULL AND expires_at > :observedAt
@@ -76,7 +76,7 @@ public class FileRepository {
                 f.owner_id, o.display_name AS owner_name, f.security_level, v.cipher_nonce IS NOT NULL AS encrypted,
                 f.current_version_id, f.created_at, f.updated_at, LOWER(HEX(v.sha256)) AS sha256, v.integrity_status,
                 CASE WHEN f.owner_id = :actor THEN f.request_applicant_id ELSE NULL END AS request_applicant_id,
-                f.owner_id = :actor AS owned, access.may_view, access.may_download, access.may_manage, access.may_share
+                f.owner_id = :actor AS owned, access.view_until, access.download_until, access.may_manage, access.may_share
             """;
 
     // 仅查询单份文件的详情才关联申请人。按目录相同规则检查启用状态、文件和申请权限，
@@ -159,7 +159,7 @@ public class FileRepository {
     public FileView file(UUID actor, UUID file, LocalDateTime observedAt) {
         return db.sql(FILE_COLUMNS + ",candidate.display_name AS applicant_name, candidate.member_number AS applicant_number "
                         + FILE_FROM + DESIGNATED + " WHERE f.id = :file AND f.state = 'ACTIVE' "
-                        + "AND (f.owner_id = :actor OR access.may_view = 1)")
+                        + "AND (f.owner_id = :actor OR access.view_until IS NOT NULL)")
                 .param("observedAt", observedAt).param("actor", actor.toString()).param("file", file.toString()).query(FileRepository::fileRow)
                 .optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
@@ -189,7 +189,7 @@ public class FileRepository {
             default -> throw new FileWorkflowException(400, "INVALID_INPUT");
         };
         String where = """
-                WHERE f.state = 'ACTIVE' AND (f.owner_id = :actor OR access.may_view = 1)
+                WHERE f.state = 'ACTIVE' AND (f.owner_id = :actor OR access.view_until IS NOT NULL)
                   AND (:search = '' OR LOCATE(:search, f.name) > 0 OR LOCATE(:search, o.display_name) > 0)
                   AND (:parent IS NULL OR f.parent_id = :parent) AND (:department IS NULL OR f.department_id = :department)
                   AND (:kind IS NULL OR f.kind = :kind) AND (:media IS NULL OR v.media_type = :media)
@@ -215,12 +215,18 @@ public class FileRepository {
      */
     private static FileView fileRow(ResultSet r, int index) throws SQLException {
         var permissions = new ArrayList<String>();
-        if ("FOLDER".equals(r.getString("kind"))) permissions.addAll(List.of("VIEW", "EDIT", "DELETE"));
-        else if (r.getBoolean("owned")) permissions.addAll(List.of("VIEW", "DOWNLOAD", "EDIT", "SHARE", "DELETE", "MANAGE_ACL"));
+        boolean folder = "FOLDER".equals(r.getString("kind"));
+        boolean owner = r.getBoolean("owned");
+        // 以和列表可见性相同的时点及聚合结果生成按钮与期限。不能用最新一笔授权覆盖更长的早期授权。
+        var viewUntil = owner || folder ? null : instant(r, "view_until");
+        var downloadUntil = viewUntil == null ? null : instant(r, "download_until");
+        if (downloadUntil != null && downloadUntil.isAfter(viewUntil)) downloadUntil = viewUntil;
+        if (folder) permissions.addAll(List.of("VIEW", "EDIT", "DELETE"));
+        else if (owner) permissions.addAll(List.of("VIEW", "DOWNLOAD", "EDIT", "SHARE", "DELETE", "MANAGE_ACL"));
         else {
-            if (r.getBoolean("may_view")) permissions.add("VIEW");
-            if (r.getBoolean("may_view") && r.getBoolean("may_download")) permissions.add("DOWNLOAD");
-            if (r.getBoolean("may_view") && r.getBoolean("may_share")) permissions.add("SHARE");
+            if (viewUntil != null) permissions.add("VIEW");
+            if (downloadUntil != null) permissions.add("DOWNLOAD");
+            if (viewUntil != null && r.getBoolean("may_share")) permissions.add("SHARE");
             if (r.getBoolean("may_manage")) permissions.add("MANAGE_ACL");
         }
         String media = r.getString("media_type");
@@ -232,7 +238,8 @@ public class FileRepository {
                 new User(id(r, "owner_id"), r.getString("owner_name")), r.getString("security_level"),
                 r.getBoolean("encrypted"), id(r, "current_version_id"), r.getObject("version_number", Integer.class),
                 instant(r, "last_checked_at"), permissions.contains("MANAGE_ACL") ? id(r, "latest_check") : null,
-                r.getBoolean("favorite"), instant(r, "accessed_at"), permissions, instant(r, "created_at"),
+                r.getBoolean("favorite"), instant(r, "accessed_at"), permissions, viewUntil, downloadUntil,
+                instant(r, "created_at"),
                 instant(r, "updated_at"), r.getString("sha256"), media == null ? "NOT_APPLICABLE" : r.getString("integrity_status"),
                 UploadPolicy.canPreview(media), applicant, recipient);
     }

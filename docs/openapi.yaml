@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.20
+  version: 0.2.21
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -3958,6 +3958,8 @@ components:
       - currentVersionId
       - favorite
       - permissions
+      - viewUntil
+      - downloadUntil
       - createdAt
       - updatedAt
       properties:
@@ -3994,6 +3996,16 @@ components:
         lastAccessedAt: { type: string, format: date-time, nullable: true }
         favorite:
           type: boolean
+        viewUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: 当前账号有效查看授权中最晚的截止时间，不含该瞬间。所有者及目录为空。
+        downloadUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: 当前查看与下载授权同时有效的截止时间。缺任一动作、所有者或目录为空。邀请凭证另计。
         permissions:
           type: array
           items:

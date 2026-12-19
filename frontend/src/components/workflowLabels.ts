@@ -20,6 +20,22 @@ const shanghaiTime = new Intl.DateTimeFormat('zh-CN', {
 /** 将接口返回的时间点统一显示为上海日期和时间，避免受访问设备所在时区影响。 */
 export const displayTime = (value: string) => shanghaiTime.format(new Date(value))
 
+const timeOfAccess = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium',
+})
+
+/** 仅说明本人当前的直接授权期限，不以客户端时钟决定能否操作，也不显示其他授权人的信息。
+ * 分享按独立凭证计算。保留秒数，避免同一分钟内不同的截止时间看似完全相同。
+ */
+export function directDeadlines(file: { permissions: string[], viewUntil: string | null, downloadUntil: string | null }) {
+  const view = Date.parse(file.viewUntil ?? '')
+  if (!file.permissions.includes('VIEW') || !Number.isFinite(view)) return []
+  const download = Date.parse(file.downloadUntil ?? '')
+  const until = timeOfAccess.format(view)
+  if (!file.permissions.includes('DOWNLOAD') || !Number.isFinite(download)) return ['查看至 ' + until]
+  return download === view ? ['查看及下载至 ' + until] : ['查看至 ' + until, '下载至 ' + timeOfAccess.format(download)]
+}
+
 /** 文件、审批和审计图使用相同精度。极少数事件仍有意义，不能四舍五入成零或全部。 */
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
