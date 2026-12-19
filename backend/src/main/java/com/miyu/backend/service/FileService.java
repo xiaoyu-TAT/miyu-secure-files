@@ -13,6 +13,9 @@ import java.util.UUID;
 
 /** 处理文件上传、预览、下载和知识库来源复核。 */
 public interface FileService {
+    /** 按当前会话计算本人所有保留版本的配额占用。 */
+    long usedBytes(RequestContext call);
+
     /** 按指定申请人上传文件，不使用分级建议。 */
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId);
 

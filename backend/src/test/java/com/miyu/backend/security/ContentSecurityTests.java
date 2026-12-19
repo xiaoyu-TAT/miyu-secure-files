@@ -57,6 +57,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -86,6 +87,8 @@ class ContentSecurityTests {
     @Autowired private AccessRequestService accessRequests;
     @Autowired private ApprovalService approvalService;
     @Autowired ShareService shares;
+    @Autowired com.miyu.backend.service.IntegrityService integrity;
+    @Autowired com.miyu.backend.config.IntegrityDispatcher dispatcher;
     @MockitoBean Clock clock;
 
     private final UUID department = UUID.randomUUID();
@@ -431,6 +434,107 @@ class ContentSecurityTests {
         verify(Route.SHARE_PREVIEW, subject, invitation, null, 200, null, null);
     }
 
+    /** 重复请求复用运行中的任务，确证损坏时直接与邀请两路均停止交付，处置告警不能绕过复检。 */
+    @Test
+    void checksIntegrityQuarantinesAndRequiresExplicitRecheck() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        fixtures.sql("INSERT INTO account_roles(account_id,role_id) VALUES (?,'SUPER_ADMIN')").param(approver.toString()).update();
+        file = files.upload(call(owner), "校验样本.txt", BODY, "INTERNAL", reader);
+        var issuer = login(owner);
+        var subject = login(reader);
+        var observer = login(auditor);
+        var manager = login(approver);
+        var invite = invite("DOWNLOAD");
+        invite.redeem(subject);
+        var path = "/api/v1/files/" + file.id();
+        String start = path + "/integrity-checks";
+        var quota = send(issuer, get("/api/v1/file-capabilities"), 200);
+        assertThat(quota.path("usedBytes").asLong()).isEqualTo(BODY.length);
+        assertThat(quota.path("remainingBytes").asLong()).isEqualTo(quota.path("quotaBytes").asLong() - BODY.length);
+        send(subject, post(start), 403);
+        send(manager, post(start), 403);
+        String first = send(issuer, post(start), 202).path("id").asString();
+        String taskPath = "/api/v1/integrity-checks/" + first;
+        assertThat(send(issuer, post(start), 202).path("id").asString()).isEqualTo(first);
+        assertThat(send(issuer, get(path), 200).path("latestCheckId").asString()).isEqualTo(first);
+        send(subject, get(taskPath), 404);
+        dispatcher.dispatch();
+        var verified = send(observer, get(taskPath), 200);
+        assertThat(verified.path("status").asString()).isEqualTo("VERIFIED");
+        assertThat(verified.path("expectedSha256").asString()).isEqualTo(verified.path("actualSha256").asString());
+        var object = storedObject();
+        byte[] original = Files.readAllBytes(object);
+        byte[] broken = original.clone();
+        broken[0] ^= 1;
+        Files.write(object, broken);
+        String second = send(issuer, post(start), 202).path("id").asString();
+        assertThat(send(issuer, get(path), 200).path("integrityStatus").asString()).isEqualTo("VERIFIED");
+        dispatcher.dispatch();
+        var failed = send(issuer, get("/api/v1/integrity-checks/" + second), 200);
+        assertThat(failed.path("status").asString()).isEqualTo("FAILED");
+        var repeated = integrity.submit(call(owner), file.id());
+        integrity.process(repeated.id());
+        String list = "/api/v1/security-alerts";
+        send(issuer, get(list), 403);
+        var alerts = send(observer, get(list).param("fileId", file.id().toString()), 200);
+        assertThat(alerts.path("total").asInt()).isOne();
+        assertThat(alerts.path("items").get(0).path("occurrences").asInt()).isEqualTo(2);
+        String alert = list + "/" + failed.path("alertId").asString();
+        String body = "{\"revision\":2,\"status\":\"RESOLVED\",\"resolution\":\"已核对合成备份\"}";
+        send(observer, patch(alert).contentType("application/json").content(body), 403);
+        send(manager, patch(alert).contentType("application/json").content(body.replace("2","1")), 409);
+        send(manager, patch(alert).contentType("application/json").content(body), 200);
+        send(manager, patch(alert).contentType("application/json").content(body.replace("2","3")), 409);
+        assertThat(send(observer, get(alert), 200).path("handledBy").asString()).isEqualTo(approver.toString());
+        Files.write(object, original);
+        send(issuer, get(path + "/preview"), 503);
+        verify(Route.SHARE_DOWNLOAD, subject, invite, null, 503, "FILE_INTEGRITY_FAILED", "FILE_INTEGRITY_FAILED");
+        send(issuer, post(start), 202);
+        dispatcher.dispatch();
+        assertThat(files.download(call(owner), file.id())).isEqualTo(BODY);
+        verify(Route.SHARE_DOWNLOAD, subject, invite, null, 200, null, null);
+        var events = send(observer, get("/api/v1/audit-events").param("q", second), 200);
+        assertThat(events.path("total").asInt()).isGreaterThanOrEqualTo(2);
+        assertThat(events.toString()).doesNotContain("已核对合成备份", MARKER);
+    }
+
+    /** 故障测试只定位当前测试生成的私有密文。 */
+    private Path storedObject() {
+        return directory.resolve("objects").resolve(db.sql("SELECT storage_key FROM file_versions WHERE id=?")
+                .param(file.versionId().toString()).query(String.class).single());
+    }
+
+    /** 缺失、暂时不可读和队列超时不能被记成内容损坏。重试使用持久化截止时刻。 */
+    @Test
+    void separatesMissingTemporaryAndTimedOutChecks() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "暂不可读.txt", BODY, "INTERNAL", reader);
+        var object = storedObject();
+        Files.delete(object);
+        var missing = integrity.submit(call(owner), file.id());
+        dispatcher.dispatch();
+        assertThat(integrity.check(call(owner), missing.id()).reasonCode()).isEqualTo("FILE_CONTENT_MISSING");
+        Files.createDirectory(object);
+        var pending = integrity.submit(call(owner), file.id());
+        dispatcher.dispatch();
+        dispatcher.dispatch();
+        assertThat(integrity.check(call(owner), pending.id()).attempts()).isOne();
+        for (int seconds : List.of(2,10)) {
+            when(clock.instant()).thenReturn(START.plusSeconds(seconds));
+            dispatcher.dispatch();
+        }
+        var result = integrity.check(call(owner), pending.id());
+        assertThat(result.attempts()).isEqualTo(3);
+        assertThat(result.status()).isEqualTo("UNAVAILABLE");
+        assertThat(result.reasonCode()).isEqualTo("FILE_CONTENT_UNREADABLE");
+        var timeout = integrity.submit(call(owner), file.id());
+        when(clock.instant()).thenReturn(START.plusSeconds(86412));
+        dispatcher.dispatch();
+        assertThat(integrity.check(call(owner), timeout.id()).reasonCode()).isEqualTo("CHECK_TIMED_OUT");
+        assertThat(files.file(call(owner), file.id()).integrityStatus()).isEqualTo("VERIFIED");
+        Files.delete(object);
+    }
+
     /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */
     private JsonNode send(Client client, AbstractMockHttpServletRequestBuilder<?> request, int expected) throws Exception {
         var response = http.perform(request.secure(true).header("Authorization", client.authorization()))
@@ -524,13 +628,13 @@ class ContentSecurityTests {
             if (client != null) denied.add(route);
         }
         if (client == null) return;
-        verifyAudit(trace, route, client, invitation, grant, expected == 200, reason);
+        verifyAudit(trace, route, client, invitation, grant, expected, reason);
         audited++;
     }
 
     /** 同一追踪号必须恰好有一个可关联的正文事件。成功的分享读取允许原因为空，拒绝原因逐例匹配。 */
     private void verifyAudit(String trace, Route route, Client client, Invitation invitation, Grant grant,
-                             boolean success, String reason) throws Exception {
+                             int expected, String reason) throws Exception {
         var event = db.sql("""
                 SELECT category, action, outcome, actor_id, subject_id, target_id, reason_code, share_id,
                        access_request_id, acl_id, source_ip, occurred_at, expires_at, permissions
@@ -540,7 +644,7 @@ class ContentSecurityTests {
         var permissions = invitation != null ? invitation.permissions : grant == null ? List.of() : List.of(grant.permission());
         assertThat(json.readTree((String) event.get("permissions"))).isEqualTo(json.valueToTree(permissions));
         assertThat(event).containsEntry("category", invitation == null ? "FILE" : "SHARE")
-                .containsEntry("action", route.name()).containsEntry("outcome", success ? "SUCCESS" : "DENIED")
+                .containsEntry("action", route.name()).containsEntry("outcome", expected == 200 ? "SUCCESS" : expected >= 500 ? "FAILURE" : "DENIED")
                 .containsEntry("actor_id", client.account().toString()).containsEntry("subject_id", client.account().toString())
                 .containsEntry("target_id", file.id().toString()).containsEntry("reason_code", reason)
                 .containsEntry("share_id", invitation == null ? null : invitation.id.toString())

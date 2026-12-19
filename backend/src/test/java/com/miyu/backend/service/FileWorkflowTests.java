@@ -65,6 +65,7 @@ class FileWorkflowTests {
 
     @Autowired
     private FileService fileService;
+    @Autowired private com.miyu.backend.service.IntegrityService integrity;
     @Autowired private AccessRequestService accessRequests;
     @Autowired private ApprovalService approvalService;
     @Autowired private AuditService auditService;
@@ -157,6 +158,10 @@ class FileWorkflowTests {
             Files.write(object, corrupt);
             rejected(() -> fileService.download(call(owner), file.id()), 503, "FILE_INTEGRITY_FAILED");
             Files.write(object, encrypted);
+            // 受损后即使修复原件，也需要成功复检。先解除第一次隔离，再独立验证长度不一致的拒绝。
+            var repair = integrity.submit(call(owner), file.id());
+            integrity.process(repair.id());
+            assertThat(integrity.check(call(owner), repair.id()).status()).isEqualTo("VERIFIED");
             // 恢复时密文可能完整而版本记录来自另一批备份。两条授权路径都不得交付长度不一致的正文。
             fixtures.sql("UPDATE file_versions SET size_bytes = ? WHERE id = ?")
                     .params(body.length + 1, file.versionId().toString()).update();
@@ -166,6 +171,8 @@ class FileWorkflowTests {
             rejected(() -> fileService.download(call(recipient), file.id()), 403, "ACCESS_REQUESTABLE");
             fixtures.sql("UPDATE file_versions SET size_bytes = ? WHERE id = ?")
                     .params(body.length, file.versionId().toString()).update();
+            var lengthRepair = integrity.submit(call(owner), file.id());
+            integrity.process(lengthRepair.id());
             assertThat(fileService.download(call(owner), file.id())).containsExactly(body);
             assertThat(fixtures.sql("""
                     SELECT CONCAT(action, ':', reason_code) FROM audit_events WHERE target_id = ? AND outcome = 'FAILURE'
@@ -538,6 +545,8 @@ class FileWorkflowTests {
                 .param(ownerId).update();
         fixtures.sql("DELETE r FROM access_requests r JOIN file_entries f ON f.id = r.file_id WHERE f.owner_id = ?")
                 .param(ownerId).update();
+        fixtures.sql("DELETE a FROM security_alerts a JOIN file_entries f ON a.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
+        fixtures.sql("DELETE c FROM integrity_checks c JOIN file_entries f ON c.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("UPDATE file_entries SET current_version_id = NULL WHERE owner_id = ?").param(ownerId).update();
         fixtures.sql("DELETE v FROM file_versions v JOIN file_entries f ON f.id = v.file_id WHERE f.owner_id = ?")
                 .param(ownerId).update();

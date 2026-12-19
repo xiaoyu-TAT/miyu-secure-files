@@ -6,6 +6,8 @@ import java.util.List;
 public record Capabilities(
         long maxUploadBytes,                   // 单个上传文件的大小上限，单位为字节
         long quotaBytes,                       // 每个账号的总存储配额，单位为字节
+        long usedBytes,                        // 已用容量，包含所有保留版本与回收站
+        long remainingBytes,                   // 可用容量，下限为零
         List<String> allowedExtensions,        // 允许上传的扩展名，仍需通过服务端内容检查
         List<String> attachmentOnlyExtensions, // 只能作为附件交付的扩展名，不提供在线预览
         int shareMaxDays,                      // 分享最多可保持有效的天数

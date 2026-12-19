@@ -12,6 +12,7 @@ import EmployeeFiles from './EmployeeFiles.vue'
 import FileDetails from './FileDetails.vue'
 import ReviewRequests from './ReviewRequests.vue'
 import AuditLog from './AuditLog.vue'
+import FileAlerts from './FileAlerts.vue'
 import AuditOverview from './AuditOverview.vue'
 import ShareInbox from './ShareInbox.vue'
 import ShareManager from './ShareManager.vue'
@@ -311,6 +312,8 @@ function focusContent() { document.getElementById('main-content')?.focus() }
             <p>此菜单已启用，当前账号暂无可用的知识库范围。请联系平台管理员核对开放状态和成员资格。</p>
           </section>
           <ReviewRequests v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />
+          <FileAlerts v-else-if="route.name === 'audit-overview' && route.query.view === 'alerts'" :profile="profile"
+            @session-expired="sessionExpired" />
           <AuditOverview v-else-if="route.name === 'audit-overview'" :can-open-events="profile.menus.includes('AUDIT_EVENTS')"
             :can-open-denied="profile.menus.includes('AUDIT_DENIED')" @session-expired="sessionExpired" />
           <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path" :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />

@@ -13,6 +13,7 @@ import com.miyu.backend.security.ShareAuthority;
 import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.service.ShareService;
 import com.miyu.backend.storage.PrivateFileStorage;
+import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.storage.SharedPreview;
 import com.miyu.backend.storage.UploadPolicy;
 import com.miyu.backend.utils.BusinessTime;
@@ -59,18 +60,18 @@ public class ShareServiceImpl implements ShareService {
     private final ShareRepository shares;
     private final ShareAuthority authority;
     private final FileRepository files;
-    private final PrivateFileStorage storage;
+    private final IntegrityService integrity;
     private final BusinessTime time;
     private final SecureRandom random = new SecureRandom();
     private final Pbkdf2PasswordEncoder passwords = Pbkdf2PasswordEncoder.defaultsForSpringSecurity_v5_8();
     private final BCryptPasswordEncoder previousPasswords = new BCryptPasswordEncoder();
 
     ShareServiceImpl(ShareRepository shares, ShareAuthority authority, FileRepository files,
-                     PrivateFileStorage storage, BusinessTime time) {
+                     IntegrityService integrity, BusinessTime time) {
         this.shares = shares;
         this.authority = authority;
         this.files = files;
-        this.storage = storage;
+        this.integrity = integrity;
         this.time = time;
     }
 
@@ -252,7 +253,7 @@ public class ShareServiceImpl implements ShareService {
     private FilePayload readSharedContent(FileInfo file, boolean download, int page, String watermark) {
         ContentVersion version = files.contentVersion(file.id(), file.versionId());
         if (!download && !UploadPolicy.canPreview(version.mediaType())) throw new FileWorkflowException(415, "PREVIEW_UNSUPPORTED");
-        byte[] bytes = storage.read(version.metadata());
+        byte[] bytes = integrity.read(file.id(), file.versionId(), version);
         if (download) return new FilePayload(file.name(), version.mediaType(), bytes, null, null);
         SharedPreview.Page preview = SharedPreview.render(bytes, version.mediaType(), page, watermark);
         return new FilePayload("preview-" + page + ".png", "image/png", preview.png(), page, preview.total());

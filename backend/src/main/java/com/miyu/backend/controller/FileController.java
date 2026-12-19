@@ -53,8 +53,10 @@ public class FileController {
 
     /** 将服务端大小限制、文件类型、授权期限和分级开关提供给表单。提交时服务仍会重新检查。 */
     @GetMapping("/file-capabilities")
-    Capabilities capabilities() {
-        return new Capabilities(policy.maxFileBytes(), policy.quotaBytes(), UploadPolicy.EXTENSIONS,
+    Capabilities capabilities(HttpServletRequest request) {
+        long used = files.usedBytes(LocalWebConfiguration.call(request));
+        return new Capabilities(policy.maxFileBytes(), policy.quotaBytes(), used, Math.max(0, policy.quotaBytes() - used),
+                UploadPolicy.EXTENSIONS,
                 UploadPolicy.ATTACHMENT_EXTENSIONS, ShareService.MAX_DAYS, ApprovalService.APPROVAL_DEFAULT_DAYS, false, classificationDemoAvailable,
                 classificationDemoAvailable && localClassification.enabled());
     }

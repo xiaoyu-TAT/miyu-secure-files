@@ -955,7 +955,7 @@ paths:
       - 版本与完整性
       operationId: startIntegrityCheck
       summary: 提交当前版本校验
-      description: 访问范围为具有文件管理权限的所有者或管理员。服务端异步读取并核验内容。失败生成审计记录和告警。
+      description: 文件所有者或具备本文件管理授权的在职成员可提交。已在等待的同版本任务会被复用。
       responses:
         '202':
           description: 已受理
@@ -986,7 +986,7 @@ paths:
       - 版本与完整性
       operationId: getIntegrityCheck
       summary: 读取校验结果
-      description: 访问范围为校验任务发起人、管理员或审计员。
+      description: 访问范围为当前文件管理者或有审计权限的成员。
       responses:
         '200':
           description: 操作成功
@@ -2253,6 +2253,8 @@ paths:
                 required:
                 - maxUploadBytes
                 - quotaBytes
+                - usedBytes
+                - remainingBytes
                 - allowedExtensions
                 - attachmentOnlyExtensions
                 - shareMaxDays
@@ -2265,6 +2267,8 @@ paths:
                     format: int64
                     minimum: 1
                     example: 20000000
+                  usedBytes: { type: integer, format: int64, minimum: 0 }
+                  remainingBytes: { type: integer, format: int64, minimum: 0 }
                   quotaBytes:
                     type: integer
                     format: int64
@@ -2886,6 +2890,9 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/Risk'
+      - name: fileId
+        in: query
+        schema: *id004
   /security-alerts/{alertId}:
     get:
       tags:
@@ -3784,6 +3791,9 @@ components:
             type: string
             pattern: ^[a-f0-9]{64}$
             nullable: true
+          lastCheckedAt: { type: string, format: date-time, nullable: true }
+          versionNumber: { type: integer, nullable: true }
+          latestCheckId: { type: string, nullable: true }
           integrityStatus:
             type: string
             enum:
@@ -3978,6 +3988,12 @@ components:
           - PENDING
           - VERIFIED
           - FAILED
+          - UNAVAILABLE
+          - SUPERSEDED
+        requestedBy: *id004
+        attempts: { type: integer, minimum: 0 }
+        reasonCode: { type: string, nullable: true }
+        alertId: { type: string, nullable: true }
         expectedSha256: *id018
         actualSha256:
           type: string
@@ -4749,6 +4765,8 @@ components:
         previewPage:
           type: integer
           nullable: true
+        checkId: { type: string, nullable: true }
+        alertId: { type: string, nullable: true }
         viewAclId:
           type: string
           nullable: true
@@ -4885,6 +4903,7 @@ components:
           - DOWNLOAD_VOLUME
           - SENSITIVE_SHARE
           - INTEGRITY_FAILED
+          - STORAGE_UNAVAILABLE
           - PERMISSION_CHANGE
         title: *id007
         description:
@@ -4893,6 +4912,13 @@ components:
           $ref: '#/components/schemas/Risk'
         status:
           $ref: '#/components/schemas/AlertStatus'
+        fileId: *id004
+        versionId: *id004
+        checkId: { type: string, nullable: true }
+        reasonCode: { type: string }
+        latestAt: { type: string, format: date-time }
+        occurrences: { type: integer, minimum: 1 }
+        revision: { type: integer, minimum: 1 }
         occurredAt:
           type: string
           format: date-time
@@ -4911,7 +4937,9 @@ components:
       required:
       - status
       - resolution
+      - revision
       properties:
+        revision: { type: integer, minimum: 1 }
         status:
           type: string
           enum:

@@ -32,6 +32,7 @@ const catalog = [
   entry('APPROVALS', '访问审批', '/admin', '已批准', 'approved', { status: 'APPROVED' }),
   entry('APPROVALS', '访问审批', '/admin', '已驳回', 'rejected', { status: 'REJECTED' }),
   entry('AUDIT_OVERVIEW', '安全审计', '/audit/overview', '审计概览'),
+  entry('AUDIT_OVERVIEW', '安全审计', '/audit/overview', '文件告警', 'alerts', { view: 'alerts' }),
   entry('AUDIT_EVENTS', '安全审计', '/auditor', '事件检索'),
   entry('AUDIT_DENIED', '安全审计', '/audit/denied', '拒绝事件'),
   entry('AUDIT_EVENTS', '安全审计', '/auditor', '失败事件', 'failed', { outcome: 'FAILURE' }),

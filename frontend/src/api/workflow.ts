@@ -18,6 +18,17 @@ export interface Profile extends User {
 
 /** 文件列表、详情和上传成功回执共用的元数据，不包含原件内容。 */
 export interface FileView {
+  kind: 'FILE' | 'FOLDER';
+  parentId: string | null;
+  favorite: boolean;
+  versionNumber: number | null;
+  encrypted: boolean;
+  sha256: string | null;
+  integrityStatus: string;
+  latestCheckId: string | null;         // 仅管理者看到任务号，页面刷新时用于重新获取进度
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
   id: string;                         // 文件编号。入口和授权关联此编号
   name: string;                       // 列表标题，也是下载时建议使用的文件名
   owner: User;                        // 文件所有者的账号摘要
@@ -32,6 +43,8 @@ export interface FileView {
 /** 由服务端下发的上传、分享、审批和分级配置。页面用它提示限制，提交时仍由服务端判定。 */
 export interface Capabilities {
   maxUploadBytes: number;               // 单个文件允许的最大字节数
+  usedBytes?: number;                   // 所有仍保留的文件版本占用
+  remainingBytes?: number;              // 服务端核算的剩余容量
   quotaBytes: number;                   // 账号可占用的总字节数，不代表剩余空间
   allowedExtensions: string[];          // 上传可选的扩展名，生成文件选择器提示时补上点号
   attachmentOnlyExtensions: string[];   // 只能按附件下载的扩展名，不能打开在线预览
@@ -101,6 +114,8 @@ export interface Acl {
 
 /** 前端实际使用的审计字段。各业务只填写适用的关联编号，空值表示没有该项关联。 */
 export interface Audit {
+  checkId?: string | null;
+  alertId?: string | null;
   versionId?: string | null;  // 读取时实际采用的版本
   previewPage?: number | null;
   viewAclId?: string | null;
@@ -321,6 +336,11 @@ export function updateJson<T>(path: string, data: unknown): Promise<T> {
   return api<T>(path, json('PUT', data))
 }
 
+// 部分更新只发送本次编辑过的字段，服务端按具体接口检查字段和并发依据。
+export function patchJson<T>(path: string, data: unknown): Promise<T> {
+  return api<T>(path, json('PATCH', data))
+}
+
 /** 一次提问只提交当前问题，不附带历史答复、权限或文件编号。 */
 export function askKnowledge(scope: string, question: string, signal: AbortSignal) {
   const localOnly = scope === 'hutb-public' ? '?localOnly=true' : ''
@@ -447,4 +467,34 @@ export async function revokeShare(shareId: string, inviteeId?: string) {
 /** 提取可展示的异常说明，未知抛出值使用统一提示。 */
 export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '请求暂时无法完成'
+}
+
+/** 校验任务仅绑定发起时的版本。不可用与校验失败是不同结果。 */
+export interface IntegrityCheck {
+  id: string
+  fileId: string
+  versionId: string
+  status: 'PENDING' | 'VERIFIED' | 'FAILED' | 'SUPERSEDED' | 'UNAVAILABLE'
+  reasonCode: string | null
+  alertId: string | null
+  attempts: number
+  finishedAt: string | null
+}
+export type AlertState = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'IGNORED'
+export interface SecurityAlert {
+  id: string
+  fileId: string
+  versionId: string
+  checkId: string | null
+  risk: string
+  title: string
+  description: string
+  status: AlertState
+  revision: number
+  occurrences: number
+  occurredAt: string
+  latestAt: string
+  handledAt: string | null
+  handledBy: string | null
+  resolution: string | null
 }

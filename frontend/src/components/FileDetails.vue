@@ -4,6 +4,8 @@ import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError, downloadFile, previewPage, securityLevelNames, submitJson } from '../api/workflow'
 import type { AccessRequest, FileView, Page, SecurityLevel } from '../api/workflow'
 import ShareForm from './ShareForm.vue'
+import FileProtection from './FileProtection.vue'
+import type { IntegrityCheck } from '../api/workflow'
 import FileGrants from './FileGrants.vue'
 import FileNotice from './FileNotice.vue'
 import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
@@ -187,6 +189,16 @@ async function load(cause?: Problem) {
 }
 onMounted(() => load())
 
+/** 只更新刚结束的任务对应版本。已确认损坏时清除页面仍持有的正文。 */
+function onChecked(check: IntegrityCheck) {
+  const value = file.value
+  if (!value || value.currentVersionId !== check.versionId) return
+  // 上次任务历史不能覆盖后发生的交付故障，详情中的状态可能比任务更新。
+  if (value.lastCheckedAt && check.finishedAt && value.lastCheckedAt > check.finishedAt) return
+  if (check.status === 'FAILED') clearPreview()
+  file.value = { ...value, integrityStatus: check.status, lastCheckedAt: check.finishedAt, latestCheckId: check.id }
+}
+
 /** 从创建分享入口跳转时，等待获取权限且表单存在后再移动焦点。 */
 function focusShareForm() {
   if (route.hash === '#share-create') document.getElementById('share-create')?.focus()
@@ -281,10 +293,13 @@ function download() {
   <p v-if="feedback" class="success-notice" role="status">{{ feedback }}</p>
   <section v-if="file" class="panel workflow-panel" aria-label="文件信息">
     <p>{{ file.owner.name }} · {{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }} · {{ file.sizeBytes.toLocaleString() }} 字节</p>
+    <FileProtection v-if="file.integrityStatus" :key="file.currentVersionId" :file="file" @changed="onChecked"
+      @stale="load()" @session-expired="emit('sessionExpired')" />
+    <p v-if="file.integrityStatus === 'FAILED'" class="notice">此版本已暂停交付，请联系所有者复检。</p>
     <p v-if="!file.previewAvailable" class="muted">此格式不支持在线预览，获准后可下载原件。</p>
     <div class="workflow-actions">
-      <button v-if="file.previewAvailable" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
-      <button v-if="canDownload" class="primary-button" :disabled="busy || loading" @click="download">下载文件</button>
+      <button v-if="file.previewAvailable && file.integrityStatus !== 'FAILED'" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
+      <button v-if="canDownload && file.integrityStatus !== 'FAILED'" class="primary-button" :disabled="busy || loading" @click="download">下载文件</button>
       <button class="secondary-button" :disabled="busy || loading" @click="load()">刷新权限</button>
     </div>
     <FileNotice v-if="problem && (problem.action === 'preview' || problem.action === 'download')" :problem="problem" />
@@ -302,7 +317,7 @@ function download() {
     </template>
   </section>
 
-  <ShareForm v-if="file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'"
+  <ShareForm v-if="file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" 
     :file="file" :show-shares="showShares" @session-expired="emit('sessionExpired')" />
 
   <section v-if="progress && !loading" class="panel workflow-panel" aria-labelledby="progress-title">

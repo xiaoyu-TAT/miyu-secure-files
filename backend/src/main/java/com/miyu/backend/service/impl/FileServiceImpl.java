@@ -22,6 +22,7 @@ import com.miyu.backend.security.FileAccessPolicy;
 import com.miyu.backend.service.FileService;
 import com.miyu.backend.storage.PdfPreview;
 import com.miyu.backend.storage.PrivateFileStorage;
+import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.storage.UploadPolicy;
 import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.utils.SearchTerm;
@@ -49,22 +50,29 @@ public class FileServiceImpl implements FileService {
     private final UserRepository users;
     private final ApprovalRepository approvals;
     private final FileAccessPolicy access;
+    private final IntegrityService integrity;
     private final PrivateFileStorage storage;
     private final UploadPolicy uploadPolicy;
     private final AuditEventRepository events;
     private final BusinessTime time;
 
     public FileServiceImpl(FileRepository files, UserRepository users, ApprovalRepository approvals,
-            FileAccessPolicy access, PrivateFileStorage storage, UploadPolicy uploadPolicy,
+            FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadPolicy uploadPolicy,
             AuditEventRepository events, BusinessTime time) {
         this.files = files;
         this.users = users;
         this.approvals = approvals;
         this.access = access;
+        this.integrity = integrity;
         this.storage = storage;
         this.uploadPolicy = uploadPolicy;
         this.events = events;
         this.time = time;
+    }
+
+    @Override
+    public long usedBytes(RequestContext call) {
+        return files.usedBytes(call.actorId());
     }
 
     /**
@@ -183,7 +191,7 @@ public class FileServiceImpl implements FileService {
         }
         byte[] content;
         try {
-            content = storage.read(version.metadata());
+            content = integrity.read(fileId, file.info().versionId(), version);
         } catch (PrivateFileStorage.ReadFailure failure) {
             // 文件和授权已核对，正文故障单列为失败；保留实际授权和申请关联，便于区分撤权与原件故障。
             access.audit(call, action, "FAILURE", fileId, caller.id(), source == null ? null : source.request(),

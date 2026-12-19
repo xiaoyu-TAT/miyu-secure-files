@@ -23,6 +23,9 @@ public record FileView(
         UUID currentVersionId,    // 当前内容版本 ID，同一文件换版后该编号会变化
 
         // 当前用户视角与版本信息
+        Integer versionNumber,    // 当前版本序号，目录为空
+        Instant lastCheckedAt,    // 最近一次执行校验的时刻
+        UUID latestCheckId,       // 仅文件管理者可查询最近一次校验任务
         boolean favorite,         // 收藏标记，当前查询固定返回 false
         List<String> permissions, // 当前用户在该文件上的可用动作，实际访问时服务端会再次校验
         Instant createdAt,        // 文件条目创建时间

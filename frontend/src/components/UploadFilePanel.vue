@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { byteCount } from './workflowLabels' 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, errorMessage, fetchClassificationFixture, requestClassification, securityLevelNames } from '../api/workflow'
@@ -240,6 +241,10 @@ async function upload() {
       :required="!loadedFixture" @change="onFileChange" /></label>
     <template v-if="limits">
       <p class="muted">{{ limits.allowedExtensions.map(type => type.toUpperCase()).join('、') }} · 单个文件上限 {{ decimalMB(limits.maxUploadBytes) }} · 账号配额 {{ decimalMB(limits.quotaBytes) }}</p>
+      <div v-if="limits.usedBytes != null && limits.remainingBytes != null" class="usage">
+        <meter min="0" :value="limits.usedBytes" :max="limits.quotaBytes" aria-label="存储用量" />
+        <span>已用 {{ byteCount(limits.usedBytes) }}，还可用 {{ byteCount(limits.remainingBytes) }}。包括保留的历史版本和回收站文件。</span>
+      </div>
       <p v-if="limits.attachmentOnlyExtensions.length" class="muted">{{ limits.attachmentOnlyExtensions.map(type => type.toUpperCase()).join('、') }}仅在获准后作为附件下载。</p>
     </template>
     <details v-if="limits?.localClassificationEnabled || mockSuggestionsEnabled" class="suggestion-tools">
@@ -321,4 +326,9 @@ async function upload() {
 .suggestion-tools summary { color: var(--link); cursor: pointer; }
 .suggestion-tools > :not(summary) { margin-block-start: 10px; }
 .suggestion-tools fieldset, .applicant-controls { display: grid; gap: 10px; min-width: 0; }
+</style>
+
+<style scoped>
+.usage { display: flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: .85rem; align-items: center; }
+.usage meter { width: 130px; max-width: 100%; height: 12px; }
 </style>

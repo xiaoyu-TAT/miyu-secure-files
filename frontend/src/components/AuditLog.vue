@@ -167,7 +167,7 @@ function calendarDate(value: unknown) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(value) ? value : ''
 }
 
-watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
+watch([() => route.path, () => route.query, () => route.hash, () => props.deniedOnly], () => {
   if (route.path !== '/auditor' && route.path !== '/audit/denied') return
   const preset = emptyFilters()
   preset.from = calendarDate(route.query.from)
@@ -180,6 +180,10 @@ watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
   // 从侧栏切换同一路径下的预设时清空旧关键词，避免误将原条件带入新页面。
   if (submitted && submitted.action === preset.action && submitted.outcome === preset.outcome &&
       submitted.from === preset.from && submitted.to === preset.to) preset.q = submitted.q
+  // 告警页仅通过地址片段传内部编号。过滤掉自由文本、无关片段和无事件权限的调用者。
+  const alert = /^#alert=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(route.hash)
+  if (alert && props.canOpenEvents && !props.deniedOnly) preset.q = alert[1]!
+  related.value = original = undefined
   applyFilters(preset)
 }, { immediate: true })
 </script>
@@ -258,6 +262,8 @@ watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
                   <div v-if="entry.permissions?.length && !entry.policyRoleId"><dt>授权动作</dt><dd>{{ permissionText(entry.permissions) }}</dd></div>
                   <div v-if="entry.expiresAt"><dt>关联截止时间</dt><dd>{{ displayTime(entry.expiresAt) }}</dd></div>
                   <div v-if="entry.versionId"><dt>版本编号</dt><dd><code>{{ entry.versionId }}</code></dd></div>
+                  <div v-if="entry.checkId"><dt>校验任务</dt><dd><code>{{ entry.checkId }}</code></dd></div>
+                  <div v-if="entry.alertId"><dt>告警编号</dt><dd><code>{{ entry.alertId }}</code></dd></div>
                   <div v-if="entry.previewPage"><dt>预览页码</dt><dd>{{ entry.previewPage }}</dd></div>
                   <div v-if="entry.viewAclId && entry.viewAclId !== entry.aclId"><dt>同时使用的查看授权</dt><dd><code>{{ entry.viewAclId }}</code></dd></div>
                   <div v-if="entry.viewAccessRequestId && entry.viewAccessRequestId !== entry.accessRequestId"><dt>查看申请编号</dt><dd><code>{{ entry.viewAccessRequestId }}</code></dd></div>

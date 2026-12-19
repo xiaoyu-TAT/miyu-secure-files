@@ -242,3 +242,9 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 - `POST /files/{fileId}/acl` 接收 subjectType 固定 USER、subjectId、permissions（VIEW 或 VIEW 与 DOWNLOAD）、可选 expiresAt、confirmDownloadUntil。inheritable 仅可省略或 false。期限与恢复下载确认同审批。管理员不能转授超出自身的动作和期限。只新增缺失的动作，全部已有时 409 ALREADY_AUTHORIZED，转授超限返回 403 DELEGATION_LIMIT。返回 201，授权列表增加 memberCode、grantedBy。accessRequestId 为空标识手工记录。
 - `POST /access-requests/{requestId}/withdrawal` 无请求体，仅本人可撤回待审单。成功返回 200 及 WITHDRAWN 记录，已处理返回 409，其他人的申请返回 404。手工授权覆盖所有目标动作或文件依据变更时，保留 CLOSED 记录并标明原因。这两种状态都无审批人。列表可按两种新状态查询。
+
+### 文件保护与告警
+
+- `GET /file-capabilities` 包含 usedBytes 和 remainingBytes，均按本人保留的所有版本计算。`FileView` 增加 versionNumber、lastCheckedAt 和 latestCheckId（仅有管理权时）。sha256 是登记摘要，不能代表最近实测结果。
+- `POST /files/{fileId}/integrity-checks` 在文件锁内确定版本并返回 202。同版本的待处理任务复用。`GET /integrity-checks/{checkId}` 供现任文件管理者及审计人员复核。PENDING 可重试，VERIFIED 通过，FAILED 确认损坏，UNAVAILABLE 表示缺失、不可读或超时，SUPERSEDED 表示任务依据已变更。
+- `GET /security-alerts` 可按 status、risk、fileId 及分页查询，`GET /security-alerts/{alertId}` 查看单条。需要 VIEW_AUDIT。`PATCH /security-alerts/{alertId}` 须有 MANAGE_ROLES 与 VIEW_AUDIT，提交 status、resolution、revision，支持 IN_PROGRESS、RESOLVED、IGNORED。版本不符或已关闭返回 409。处置说明不能留空，最多 500 个字符。

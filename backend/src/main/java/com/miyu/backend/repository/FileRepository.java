@@ -54,7 +54,10 @@ public class FileRepository {
             """;
     // 指定申请人编号只回传给所有者，其他读者不需要知道谁还能发起首次申请。
     private static final String FILE_COLUMNS = """
-            SELECT f.id, f.parent_id, f.name, f.kind, v.size_bytes, v.media_type, f.department_id, d.name AS department,
+            SELECT f.id, f.parent_id, f.name, f.kind, v.version_number, v.last_checked_at,
+                (SELECT c.id FROM integrity_checks c WHERE c.version_id = v.id
+                    ORDER BY (c.status='PENDING') DESC, c.created_at DESC, c.id LIMIT 1) AS latest_check,
+                v.size_bytes, v.media_type, f.department_id, d.name AS department,
                 f.owner_id, o.display_name AS owner_name, f.security_level, v.cipher_nonce IS NOT NULL AS encrypted,
                 f.current_version_id, f.created_at, f.updated_at, LOWER(HEX(v.sha256)) AS sha256, v.integrity_status,
                 CASE WHEN f.owner_id = :actor THEN f.request_applicant_id ELSE NULL END AS request_applicant_id,
@@ -191,7 +194,9 @@ public class FileRepository {
         return new FileView(id(r, "id"), id(r, "parent_id"), r.getString("name"), r.getString("kind"),
                 r.getObject("size_bytes", Long.class), media, id(r, "department_id"), r.getString("department"),
                 new User(id(r, "owner_id"), r.getString("owner_name")), r.getString("security_level"),
-                r.getBoolean("encrypted"), id(r, "current_version_id"), false, permissions, instant(r, "created_at"),
+                r.getBoolean("encrypted"), id(r, "current_version_id"), r.getObject("version_number", Integer.class),
+                instant(r, "last_checked_at"), permissions.contains("MANAGE_ACL") ? id(r, "latest_check") : null,
+                false, permissions, instant(r, "created_at"),
                 instant(r, "updated_at"), r.getString("sha256"), media == null ? "NOT_APPLICABLE" : r.getString("integrity_status"),
                 UploadPolicy.canPreview(media), id(r, "request_applicant_id"));
     }

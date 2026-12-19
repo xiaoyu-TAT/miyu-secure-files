@@ -53,6 +53,8 @@ public class PrivateFileStorage {
 
     /** 已过访问校验但正文交付失败。错误码用于用户提示与审计，响应不包含磁盘路径。 */
     public static final class ReadFailure extends FileWorkflowException {
+        /** 业务层阻止已确认损坏的版本交付，复用磁盘校验失败的统一异常。 */
+        public static ReadFailure quarantined() { return new ReadFailure("FILE_INTEGRITY_FAILED"); }
         private ReadFailure(String code) { super(503, code); }
     }
 

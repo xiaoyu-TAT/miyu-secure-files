@@ -30,6 +30,8 @@ public record AuditView(
         UUID aclId,                                  // 直接授权 ID，批准申请时生成，后续撤权可据此追溯
         UUID versionId,                             // 交付版本，历史未知时为空
         Integer previewPage,                        // PDF 预览实际页数
+        UUID checkId,                               // 版本校验任务号
+        UUID alertId,                               // 处置记录编号
         UUID viewAclId,                             // 与主动作同时命中的查看授权
         UUID viewAccessRequestId,                   // 查看授权对应的申请
         UUID shareId,                                // 分享记录的内部编号，不包含可访问文件的凭证

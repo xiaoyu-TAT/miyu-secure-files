@@ -56,3 +56,11 @@ export function deadlineFor(term: Term, custom: string) {
   }
   return expiry.toISOString()
 }
+
+/** 采用与服务端一致的十进制容量单位，小文件保留实际字节数。 */
+export function byteCount(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—'
+  const step = bytes < 1000 ? 1 : bytes < 1_000_000 ? 1000 : bytes < 1_000_000_000 ? 1_000_000 : 1_000_000_000
+  const unit = step === 1 ? 'B' : step === 1000 ? 'KB' : step === 1_000_000 ? 'MB' : 'GB'
+  return (bytes / step).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' ' + unit
+}

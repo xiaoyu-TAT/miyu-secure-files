@@ -108,6 +108,12 @@ class RolePage {
           : requests.map(row => ({ ...row, applicant: { id: applicant, name: role.name } }))
         return send(paginate(rows.filter(item => !state || item.status === state), searchParams))
       }
+      if (path.startsWith('/security-alerts') && can('AUDIT_OVERVIEW')) {
+        const alert = { id: 'a0000001-0000-4000-9000-000000000004', fileId: '合成文件', versionId: '合成版本',
+          status: 'OPEN', title: '合成存储故障', description: '请核对存储', risk: 'HIGH', occurrences: 2, revision: 2,
+          latestAt:'2026-12-12T02:30:00Z', occurredAt:'2026-12-12T01:20:00Z' }
+        return send(path === '/security-alerts' ? paginate([alert], searchParams) : alert)
+      }
       if (path === '/audit-summary' && can('AUDIT_OVERVIEW')) return send({ days, from: days[0].date,
         through: days.at(-1).date, timeZone:'Asia/Shanghai', todayOperations:156, activeActors:5, blockedOperations:7 })
       if (path === '/audit-events' && can('AUDIT_EVENTS')) {
@@ -159,7 +165,7 @@ class RolePage {
       await page.getByRole('button', {name:'可见菜单'}).click()
       await page.getByRole('table', {name:'各角色可见菜单'}).waitFor()
     } else if (role.code === 'AUDITOR') {
-      assert.equal(count, 5)
+      assert.equal(count, 6)
       const trend = page.getByRole('region', {name:'每日事件量'})
       // 切换结果时保留日期范围。选中一天后，明细必须同时带上当天和该结果。
       for (const [label, count] of [['成功',147], ['已拒绝',7], ['失败',2]]) {
@@ -178,6 +184,14 @@ class RolePage {
       await go('权限变更')
       await page.getByText('未找到审计记录。').waitFor()
       assert.equal(this.lastAudit.get('action'), 'ROLE_POLICY_UPDATED')
+      await go('文件告警')
+      await page.getByRole('button', { name:'查看记录' }).click()
+      await page.getByText('请核对存储').waitFor()
+      assert.equal(await page.getByRole('button', { name:'保存处置' }).count(),0)
+      for (const width of [320,390,1440]) await this.view('alerts',width)
+      await page.getByRole('link',{ name:'查看关联审计事件' }).click()
+      await page.getByText('未找到审计记录。').waitFor()
+      assert.equal(this.lastAudit.get('q'),'a0000001-0000-4000-9000-000000000004')
     } else if (role.code === 'ADMIN') {
       // 只保留一个主菜单也能处理和查询历史，菜单过滤器不会将入口全部藏起。
       await nav.getByLabel('查找菜单').fill('知识库')
