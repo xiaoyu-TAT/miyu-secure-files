@@ -262,6 +262,7 @@ watch([() => route.path, () => route.query, () => route.hash, () => props.denied
                   <div v-if="entry.permissions?.length && !entry.policyRoleId"><dt>授权动作</dt><dd>{{ permissionText(entry.permissions) }}</dd></div>
                   <div v-if="entry.expiresAt"><dt>关联截止时间</dt><dd>{{ displayTime(entry.expiresAt) }}</dd></div>
                   <div v-if="entry.versionId"><dt>版本编号</dt><dd><code>{{ entry.versionId }}</code></dd></div>
+                  <div v-if="entry.sourceVersionId"><dt>来源版本</dt><dd><code>{{ entry.sourceVersionId }}</code></dd></div>
                   <div v-if="entry.checkId"><dt>校验任务</dt><dd><code>{{ entry.checkId }}</code></dd></div>
                   <div v-if="entry.alertId"><dt>告警编号</dt><dd><code>{{ entry.alertId }}</code></dd></div>
                   <div v-if="entry.previewPage"><dt>预览页码</dt><dd>{{ entry.previewPage }}</dd></div>

@@ -115,6 +115,7 @@ export interface Acl {
 
 /** 前端实际使用的审计字段。各业务只填写适用的关联编号，空值表示没有该项关联。 */
 export interface Audit {
+  sourceVersionId?: string | null;
   checkId?: string | null;
   alertId?: string | null;
   versionId?: string | null;  // 读取时实际采用的版本
@@ -503,4 +504,39 @@ export interface SecurityAlert {
   handledAt: string | null
   handledBy: string | null
   resolution: string | null
+}
+
+/** 版本列表只列公开元数据。正文取件继续走需授权的二进制请求。 */
+export interface FileVersion {
+  id: string
+  number: number
+  uploadedBy: User
+  createdAt: string
+  sizeBytes: number
+  note: string
+  sha256: string
+  current: boolean
+  restoreFromId: string | null
+  integrityStatus: string
+}
+export interface TrashEntry {
+  fileId: string
+  name: string
+  kind: 'FILE' | 'FOLDER'
+  originalPath: string
+  parentId: string | null
+  deletedAt: string
+  purgeAt: string | null
+  sizeBytes: number
+  deletedBy: User
+}
+
+export async function downloadVersion(file: string, version: string) {
+  return (await request('/files/' + encodeURIComponent(file) + '/versions/' + encodeURIComponent(version) + '/download')).blob()
+}
+
+/** 只发起可恢复的回收操作。带上界面上次看到的变更时间，避免误删已经变动的文件。 */
+export async function moveToTrash(item: FileView) {
+  const query = item.updatedAt ? '?expectedUpdatedAt=' + encodeURIComponent(item.updatedAt) : ''
+  await request('/files/' + encodeURIComponent(item.id) + query, { method: 'DELETE' })
 }

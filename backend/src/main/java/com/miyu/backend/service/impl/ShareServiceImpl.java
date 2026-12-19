@@ -372,10 +372,10 @@ public class ShareServiceImpl implements ShareService {
     /** 先记录具体拒绝原因，再构造交给上层抛出的业务异常。创建者失权单独标明，供页面解释分享为何终止。 */
     private FileWorkflowException deny(RequestContext call, Share share, String action, int status, String code,
                                        String state, LocalDateTime now) {
-        String why = "REVOKED".equals(state) && !"MANUAL".equals(share.revokedReason()) ? "CREATOR_PERMISSION_LOST"
+        String why = "REVOKED".equals(state) && !"MANUAL".equals(share.revokedReason()) ? reason(share, state)
                 : state == null ? code : "SHARE_" + state;
         audit(call, share, action, "DENIED", call.actorId(), why, now);
-        if ("CREATOR_PERMISSION_LOST".equals(why)) return new FileWorkflowException(status, code, Map.of("status", state, "reasonCode", why));
+        if ("REVOKED".equals(state) && !"MANUAL".equals(share.revokedReason())) return new FileWorkflowException(status, code, Map.of("status", state, "reasonCode", why));
         return state == null ? error(status, code) : new FileWorkflowException(status, code, Map.of("status", state));
     }
 

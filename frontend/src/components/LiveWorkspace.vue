@@ -8,6 +8,7 @@ import { api, ApiError, changePassword, errorMessage, login, logout, refreshSess
 import type { KnowledgeScope, Profile } from '../api/workflow'
 import LoginPanel from './LoginPanel.vue'
 import RoleSettings from './RoleSettings.vue'
+import TrashWorkspace from './TrashWorkspace.vue'
 import EmployeeFiles from './EmployeeFiles.vue'
 import FileDetails from './FileDetails.vue'
 import ReviewRequests from './ReviewRequests.vue'
@@ -299,7 +300,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
         <p v-if="message" class="notice" role="alert">{{ message }}</p>
         <p v-if="scopeError" class="notice" role="alert">{{ scopeError }} <button class="secondary-button" :disabled="busyAccess" @click="refreshPage">重试</button></p>
         <FileDetails v-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
-          :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @session-expired="sessionExpired" />
+          :can-upload="profile.permissions.includes('UPLOAD_FILES')" :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @session-expired="sessionExpired" />
         <ShareInbox v-else-if="route.name === 'shared-file'" :key="shareLink" :link-token="shareLink" @session-expired="sessionExpired" />
         <HutbKnowledgeSource v-else-if="route.name === 'hutb-source' && profile.permissions.includes('USE_KNOWLEDGE')" :key="profile.id + sourceVersion"
           :document-id="sourceDocument" :version-id="sourceVersion" @session-expired="sessionExpired" />
@@ -317,6 +318,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
           <AuditOverview v-else-if="route.name === 'audit-overview'" :can-open-events="profile.menus.includes('AUDIT_EVENTS')"
             :can-open-denied="profile.menus.includes('AUDIT_DENIED')" @session-expired="sessionExpired" />
           <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path" :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
+          <TrashWorkspace v-else-if="route.name === 'employee' && route.query.tab === 'trash'" :key="profile.id" @session-expired="sessionExpired" />
           <EmployeeFiles v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
         </template>
         <p v-else-if="busyAccess" role="status">正在检查工作区权限…</p>

@@ -66,6 +66,8 @@ class FileWorkflowTests {
     @Autowired
     private FileService fileService;
     @Autowired private com.miyu.backend.service.IntegrityService integrity;
+    @Autowired private com.miyu.backend.service.LifecycleService lifecycle;
+    @Autowired private org.springframework.transaction.support.TransactionTemplate transaction;
     @Autowired private AccessRequestService accessRequests;
     @Autowired private ApprovalService approvalService;
     @Autowired private AuditService auditService;
@@ -116,6 +118,54 @@ class FileWorkflowTests {
                     WHERE f.owner_id = ? AND v.size_bytes = ?
                     """).params(owner.toString(), body.length).query(String.class).single();
             assertThat(Files.readAllBytes(files.resolve(storageKey))).isNotEqualTo(body);
+        } finally {
+            fixtures.sql("DELETE FROM audit_events WHERE actor_id = ? AND target_id IS NULL").param(owner.toString()).update();
+            cleanup(fixtures, department, owner);
+        }
+    }
+
+    /** 同一基准版本的并发上传只能成功一次。事务明确回滚时，私有存储不得残留新增对象。 */
+    @Test
+    void serializesWritersAndCleansUpRollback() throws Exception {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            seed(fixtures, department, owner, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            byte[] body = "synthetic".getBytes(StandardCharsets.UTF_8);
+            var file = fileService.upload(call(owner), "并发交付.txt", body, "INTERNAL", null);
+            var gate = new CountDownLatch(1);
+            java.util.concurrent.Callable<String> write = () -> {
+                gate.await(5, TimeUnit.SECONDS);
+                try {
+                    lifecycle.upload(call(owner), file.id(), file.versionId(), file.name(), body, "");
+                    return "CREATED";
+                } catch (FileWorkflowException failure) { return failure.code(); }
+            };
+            var first = executor.submit(write);
+            var second = executor.submit(write);
+            gate.countDown();
+            assertThat(java.util.List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("CREATED", "VERSION_CHANGED");
+            var current = lifecycle.versions(call(owner), file.id()).getFirst();
+            assertThat(current.number()).isEqualTo(2);
+            long before;
+            try (var keys = Files.list(files)) { before = keys.count(); }
+            transaction.executeWithoutResult(status -> {
+                var candidate = lifecycle.upload(call(owner), file.id(), current.id(), file.name(), body, "合成回滚");
+                assertThat(candidate.number()).isEqualTo(3);
+                status.setRollbackOnly();
+            });
+            try (var keys = Files.list(files)) { assertThat(keys.count()).isEqualTo(before); }
+            assertThat(fileService.usedBytes(call(owner))).isEqualTo(body.length * 2L);
+            assertThat(lifecycle.versions(call(owner), file.id())).hasSize(2);
+            var big = "a".repeat(90).getBytes(StandardCharsets.UTF_8);
+            var third = lifecycle.upload(call(owner), file.id(), current.id(), file.name(), big, "");
+            rejected(() -> lifecycle.upload(call(owner), file.id(), third.id(), file.name(), big, ""), 422, "QUOTA_EXCEEDED");
+            lifecycle.trash(call(owner), file.id(), null);
+            assertThat(fileService.usedBytes(call(owner))).isEqualTo(body.length * 2L + big.length);
+            rejected(() -> fileService.upload(call(owner), "另一个.txt", big, "INTERNAL", null), 422, "QUOTA_EXCEEDED");
         } finally {
             fixtures.sql("DELETE FROM audit_events WHERE actor_id = ? AND target_id IS NULL").param(owner.toString()).update();
             cleanup(fixtures, department, owner);

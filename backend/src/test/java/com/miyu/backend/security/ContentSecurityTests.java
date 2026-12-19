@@ -62,7 +62,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 四个文件正文入口的权限与审计验收。先由业务服务准备合成文件、授权和分享，
+ * 五个文件正文入口的权限与审计验收。先由业务服务准备合成文件、授权和分享，
  * 再通过 MockMvc 走实际拦截器、会话、控制器与 MySQL，逐请求比对响应和审计。
  * 测试只模拟安全连接标志和业务时间，TLS 协商另由本机 HTTPS 验收。
  */
@@ -107,10 +107,11 @@ class ContentSecurityTests {
     private int audited;
     private int successes;
 
-    /** 枚举名同时是审计动作。分母只包含本轮预先列明的四个正文入口。 */
+    /** 枚举名同时是审计动作。分母只包含本轮预先列明的五个正文入口。 */
     private enum Route {
         FILE_PREVIEW("/files/{id}/preview", "text/plain"),
         FILE_DOWNLOAD("/files/{id}/download", "application/octet-stream"),
+        FILE_VERSION_DOWNLOAD("/files/{id}/versions/{version}/download", "application/octet-stream"),
         SHARE_PREVIEW("/public/shares/{id}/preview", "image/png"),
         SHARE_DOWNLOAD("/public/shares/{id}/download", "application/octet-stream");
 
@@ -182,7 +183,7 @@ class ContentSecurityTests {
                     401, "UNAUTHENTICATED", null);
         }
         // 审计职责与正文权限相互独立。被指定可申请、受邀但尚未兑换，也都不能交付正文。
-        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD, Route.FILE_VERSION_DOWNLOAD)) {
             verify(route, observer, null, null, 404, "NOT_FOUND", "NOT_FOUND");
             verify(route, recipient, null, null, 403, "ACCESS_REQUESTABLE", "NO_GRANT");
         }
@@ -194,6 +195,7 @@ class ContentSecurityTests {
         var viewGrant = approve("VIEW");
         verify(Route.FILE_PREVIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
         verify(Route.FILE_DOWNLOAD, recipient, null, null, 403, "DOWNLOAD_NOT_GRANTED", "DOWNLOAD_NOT_GRANTED");
+        verify(Route.FILE_VERSION_DOWNLOAD, recipient, null, null, 403, "DOWNLOAD_NOT_GRANTED", "DOWNLOAD_NOT_GRANTED");
         var downloadGrant = approve("DOWNLOAD");
 
         // 直接 ACL 已允许下载，分享仍须按仅预览政策返回栅格图，不能借用直接下载权。
@@ -206,11 +208,12 @@ class ContentSecurityTests {
         }
         verify(Route.FILE_PREVIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
         verify(Route.FILE_DOWNLOAD, recipient, null, downloadGrant, 200, null, "ACL_ACTIVE");
+        verify(Route.FILE_VERSION_DOWNLOAD, recipient, null, downloadGrant, 200, null, "ACL_ACTIVE");
 
         // 撤销查看权时，即使另有下载 ACL 也不能直接读。先前独立领取的下载分享仍然有效。
         download.redeem(recipient);
         approvalService.revoke(call(owner), file.id(), viewGrant.decision().grantId());
-        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD, Route.FILE_VERSION_DOWNLOAD)) {
             verify(route, recipient, null, viewGrant, 403, "ACL_REVOKED", "ACL_REVOKED");
         }
         for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
@@ -228,7 +231,7 @@ class ContentSecurityTests {
         var expiring = invite("DOWNLOAD");
         expiring.redeem(recipient);
         when(clock.instant()).thenReturn(EXPIRY);
-        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD, Route.FILE_VERSION_DOWNLOAD)) {
             verify(route, recipient, null, renewed, 403, "ACL_EXPIRED", "ACL_EXPIRED");
         }
         for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
@@ -237,9 +240,9 @@ class ContentSecurityTests {
 
         assertThat(allowed).containsExactlyInAnyOrder(Route.values());
         assertThat(denied).containsExactlyInAnyOrder(Route.values());
-        assertThat(traces).hasSize(30);
-        assertThat(successes).isEqualTo(6);
-        assertThat(audited).isEqualTo(26);
+        assertThat(traces).hasSize(37);
+        assertThat(successes).isEqualTo(7);
+        assertThat(audited).isEqualTo(32);
     }
 
     /**
@@ -609,6 +612,107 @@ class ContentSecurityTests {
         }
     }
 
+    /** 两次换版后历史仍可按权限查验。旧邀请、凭证、待审单、校验任务均不能指向新内容。 */
+    @Test
+    void versionsKeepDirectRightsButRetireInvitationsAndPendingWork() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "交付.txt", BODY, "INTERNAL", reader);
+        String path = "/api/v1/files/" + file.id();
+        String history = path + "/versions";
+        var issuer = login(owner);
+        var subject = login(reader);
+        var old = invite("DOWNLOAD");
+        old.redeem(subject);
+        var waiting = integrity.submit(call(owner), file.id());
+        send(subject, get(history), 403);
+        approve("VIEW");
+        send(subject, get(history + "/" + file.versionId() + "/download"), 403);
+        var pending = accessRequests.request(call(reader), file.id(), false, true, "申请交付");
+        byte[] next = "合成第二版".getBytes(StandardCharsets.UTF_8);
+        send(subject, multipart(history).file(new MockMultipartFile("file", "更新.txt", "text/plain", next))
+                .param("expectedCurrentVersionId", file.versionId().toString()), 404);
+        var created = send(issuer, multipart(history).file(new MockMultipartFile("file", "更新.txt", "text/plain", next))
+                .param("expectedCurrentVersionId", file.versionId().toString()).param("note","调整版式"), 201);
+        var second = created.path("id").asString();
+        assertThat(created.path("number").asInt()).isEqualTo(2);
+        send(issuer, multipart(history).file(new MockMultipartFile("file", "更新.txt", "text/plain", next))
+                .param("expectedCurrentVersionId",file.versionId().toString()),409);
+        assertThat(send(subject, get(path), 200).path("currentVersionId").asString()).isEqualTo(second);
+        assertThat(send(subject, get(history), 200).size()).isEqualTo(2);
+        assertThat(accessRequests.detail(call(reader), pending).status()).isEqualTo("CLOSED");
+        dispatcher.dispatch();
+        assertThat(integrity.check(call(owner), waiting.id()).status()).isEqualTo("SUPERSEDED");
+        verify(Route.SHARE_DOWNLOAD, subject, old, null, 410, "SHARE_UNAVAILABLE", "VERSION_CHANGED");
+        var grant = approve("DOWNLOAD");
+        assertThat(files.download(call(reader), file.id())).isEqualTo(next);
+        var response = http.perform(get(history + "/" + file.versionId() + "/download").secure(true)
+                .header("Authorization",subject.authorization())).andExpect(status().is(200)).andReturn().getResponse();
+        assertThat(response.getContentAsByteArray()).isEqualTo(BODY);
+        var audit = send(login(auditor), get("/api/v1/audit-events").param("q",response.getHeader("X-Request-Id")),200);
+        assertThat(audit.path("items").get(0).path("versionId").asString()).isEqualTo(file.versionId().toString());
+        send(subject, get(history + "/" + UUID.randomUUID() + "/download"), 404);
+        String restoring = history + "/" + file.versionId() + "/restorations";
+        String input = "{\"expectedCurrentVersionId\":\"" + second + "\"}";
+        send(subject, post(restoring).contentType("application/json").content(input), 404);
+        var restored = send(issuer, post(restoring).contentType("application/json").content(input), 201);
+        assertThat(restored.path("number").asInt()).isEqualTo(3);
+        assertThat(restored.path("restoreFromId").asString()).isEqualTo(file.versionId().toString());
+        assertThat(restored.path("id").asString()).isNotIn(file.versionId().toString(), second);
+        assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
+        assertThat(files.usedBytes(call(owner))).isEqualTo(2L * BODY.length + next.length);
+        approvalService.revoke(call(owner), file.id(), grant.decision().grantId());
+        send(subject, get(history + "/" + second + "/download"),403);
+        verify(Route.SHARE_DOWNLOAD, subject, old, null, 410, "SHARE_UNAVAILABLE", "VERSION_CHANGED");
+    }
+
+    /** 回收时撤销授权和申请资格。目录已失效或名称冲突都必须显式选择其他位置或名称。 */
+    @Test
+    void trashRestoresOnlyTheObjectWithoutReopeningAccess() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var issuer = login(owner);
+        var subject = login(reader);
+        var folder = send(issuer, post("/api/v1/folders").contentType("application/json")
+                .content("{\"name\":\"临时空间\",\"securityLevel\":\"INTERNAL\"}"), 201).path("id").asString();
+        file = files.upload(call(owner), "备份.txt", BODY, "INTERNAL", reader, null, UUID.fromString(folder));
+        String item = "/api/v1/files/" + file.id();
+        String restore = "/api/v1/trash/" + file.id() + "/restorations";
+        String parent = "/api/v1/files/" + folder;
+        var invite = invite("DOWNLOAD");
+        invite.redeem(subject);
+        approve("VIEW");
+        assertThat(files.knowledgeText(reader, file.id(), file.versionId(), "INTERNAL", true)).isPresent();
+        var pending = accessRequests.request(call(reader), file.id(), false, true, "计划使用");
+        send(issuer, delete(parent),409);
+        send(subject, delete(item),404);
+        for (int i = 0; i < 2; i++) {
+            http.perform(delete(item).secure(true).header("Authorization",issuer.authorization())).andExpect(status().is(204));
+        }
+        assertThat(accessRequests.detail(call(reader), pending).status()).isEqualTo("CLOSED");
+        verify(Route.SHARE_DOWNLOAD, subject, invite, null, 410, "SHARE_UNAVAILABLE","FILE_TRASHED");
+        send(subject, get(item),404);
+        send(issuer, get(item + "/versions"),404);
+        assertThat(send(subject,get("/api/v1/trash"),200).path("total").asInt()).isZero();
+        var trash = send(issuer,get("/api/v1/trash").param("q","备份"),200).path("items").get(0);
+        assertThat(trash.path("originalPath").asString()).contains("临时空间");
+        assertThat(trash.path("purgeAt").isNull()).isTrue();
+        http.perform(delete(parent).secure(true).header("Authorization",issuer.authorization())).andExpect(status().is(204));
+        send(subject,post(restore).contentType("application/json").content("{}"),404);
+        send(issuer,post(restore).contentType("application/json").content("{}"),409);
+        files.upload(call(owner),"备份.txt",BODY,"INTERNAL",null);
+        send(issuer,post(restore).contentType("application/json").content("{\"parentId\":null}"),409);
+        var saved = send(issuer,post(restore).contentType("application/json")
+                .content("{\"name\":\"已恢复.txt\",\"parentId\":null}"),200);
+        assertThat(saved.path("requestApplicantId").isNull()).isTrue();
+        assertThat(files.download(call(owner), file.id())).isEqualTo(BODY);
+        assertThat(files.knowledgeText(owner, file.id(), file.versionId(), "INTERNAL", true)).isEmpty();
+        send(subject,get(item),404);
+        send(subject,get(item + "/download"),404);
+        verify(Route.SHARE_DOWNLOAD,subject,invite,null,410,"SHARE_UNAVAILABLE","FILE_TRASHED");
+        assertThat(approvalService.acl(call(owner),file.id()).getFirst().status()).isEqualTo("REVOKED");
+        assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action='FILE_TRASHED' AND outcome='SUCCESS'")
+                .param(file.id().toString()).query(Integer.class).single()).isOne();
+    }
+
     /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */
     private JsonNode send(Client client, AbstractMockHttpServletRequestBuilder<?> request, int expected) throws Exception {
         var response = http.perform(request.secure(true).header("Authorization", client.authorization()))
@@ -674,7 +778,7 @@ class ContentSecurityTests {
     /** 对每次请求单独检查返回类型、正文和追踪号；拒绝时验证错误信封及正文标记，排除原件和预览交付。 */
     private void verify(Route route, Client client, Invitation invitation, Grant grant,
                         int expected, String code, String reason) throws Exception {
-        var request = get("/api/v1" + route.path, invitation == null ? file.id() : invitation.link).secure(true);
+        var request = get("/api/v1" + route.path.replace("{version}", file.versionId().toString()), invitation == null ? file.id() : invitation.link).secure(true);
         if (client != null) request.header("Authorization", client.authorization());
         if (invitation != null && invitation.ticket != null) request.header("X-Share-Ticket", invitation.ticket);
         var response = http.perform(request).andExpect(status().is(expected)).andReturn().getResponse();
@@ -731,7 +835,7 @@ class ContentSecurityTests {
 
     private void verifyPayload(Route route, MockHttpServletResponse response) throws Exception {
         assertThat(response.getContentType()).startsWith(route.mediaType);
-        boolean download = route == Route.FILE_DOWNLOAD || route == Route.SHARE_DOWNLOAD;
+        boolean download = route == Route.FILE_DOWNLOAD || route == Route.FILE_VERSION_DOWNLOAD || route == Route.SHARE_DOWNLOAD;
         assertThat(response.getHeader("Content-Disposition")).startsWith(download ? "attachment" : "inline");
         byte[] bytes = response.getContentAsByteArray();
         if (route == Route.SHARE_PREVIEW) {

@@ -56,6 +56,7 @@ const heading = computed(() => tab.value === 'requests' ? '我的申请' : headi
 const editor = ref<{ item?: FileView }>()
 const changing = ref('')
 const note = ref('')
+const savedTarget = ref<{ folder?: string; trash?: boolean }>()
 const actionError = ref('')
 const { data: path, error: pathError, read: readPath, clear: clearPath } = useWorkspaceRead<{ id: string; name: string }[]>(sessionExpired)
 const folderLink = (id?: string) => ({ name: 'employee', query: { scope: 'PERSONAL', folder: id } })
@@ -66,7 +67,8 @@ function loadPath() {
 }
 
 /** 编辑完成后回读当页。移走最后一项时由分页方法回到上一页。 */
-async function saved(message: string) {
+async function saved(message: string, trashed = false, folder?: string) {
+  savedTarget.value = { folder, trash: trashed }
   editor.value = undefined
   note.value = message
   actionError.value = ''
@@ -78,6 +80,7 @@ async function saved(message: string) {
 /** 收藏成功后只更新对应的行。若正在收藏列表移除，则回读分页及总数。 */
 async function favorite(item: FileView) {
   if (changing.value) return
+  savedTarget.value = undefined
   changing.value = item.id
   const current = files.value
   note.value = actionError.value = ''
@@ -333,17 +336,17 @@ function closeUpload() {
 
 /** 接收上传组件发出的待核对文件名。先查本人文件，再由用户决定是否重试，避免重复上传。 */
 async function checkUpload(name: string) {
-  // 核对丢失的回执时只在本人上传范围查找。复用同一个上传组件，保留待核对的文件和草稿。
+  // 目录中的文件只在原位置核对，保留未完成草稿及其目标。其余入口从本人上传范围查找。
   restoreOnReturn = false
   uploadOpen.value = false
   recoveryName.value = name
   checkedName.value = ''
-  position.scope = 'MINE'
-  position.parent = null
+  position.scope = scope.value === 'PERSONAL' ? 'PERSONAL' : 'MINE'
+  position.parent = parent.value
   position.search = search.value = name
   position.level = level.value = ''
   position.filePage = 1
-  if (scope.value === 'MINE') searchFiles()
+  if (scope.value === 'MINE' || scope.value === 'PERSONAL') searchFiles()
   else await router.push({ name: 'employee', query: { scope: 'MINE' } })
   void nextTick(focusList)
 }
@@ -447,7 +450,10 @@ onBeforeUnmount(() => { active = false })
       </template>
       <p v-if="pathError" role="alert" class="notice">{{ pathError }}</p>
     </nav>
-    <p v-if="note" class="success-notice" role="status">{{ note }}</p>
+    <p v-if="note" class="success-notice" role="status">{{ note }}
+      <RouterLink v-if="savedTarget?.folder" :to="folderLink(savedTarget.folder)">打开文件夹</RouterLink>
+      <RouterLink v-if="savedTarget?.trash" :to="{ name: 'employee', query: { tab: 'trash' } }">查看回收站</RouterLink>
+    </p>
     <p v-if="actionError" role="alert" class="notice">{{ actionError }}</p>
     <form class="inline-form files-tools" @submit.prevent="searchFiles">
       <label class="text-search">
@@ -505,8 +511,8 @@ onBeforeUnmount(() => { active = false })
             :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">分享此文件</RouterLink>
           <RouterLink v-else-if="file.kind !== 'FOLDER'" class="file-share-link" :id="'details-' + file.id"
             :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">查看详情</RouterLink>
-          <button v-if="file.permissions.includes('EDIT')" class="icon-action" :aria-label="'重命名或移动 ' + file.name"
-            title="重命名或移动" @click="editor = { item: file }"><WorkspaceGlyph name="more" /></button>
+          <button v-if="file.permissions.includes('EDIT') || file.permissions.includes('DELETE')" class="icon-action" :aria-label="'重命名、移动或回收 ' + file.name"
+            title="重命名、移动或回收" @click="editor = { item: file }"><WorkspaceGlyph name="more" /></button>
           </div>
         </li>
       </ul>
@@ -645,7 +651,7 @@ onBeforeUnmount(() => { active = false })
   color: var(--muted); border-radius: 7px; min-width: 34px; min-height: 36px; padding: 3px; cursor: pointer; }
 .icon-action:hover, .icon-action:focus-visible { background: var(--raised); color: var(--text); }
 .icon-action[aria-pressed="true"] svg { color: var(--amber); fill: currentColor; }
-.icon-action[title="重命名或移动"] svg { stroke-width: 3; }
+.icon-action[title="重命名、移动或回收"] svg { stroke-width: 3; }
 .problem-badge { display: block; color: var(--danger); }
 .visited { display: block; margin-top: 4px; }
 .file-name [data-type=folder] { color: var(--amber); }

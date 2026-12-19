@@ -99,6 +99,9 @@ class SecurityTransportDrill {
                 verifyPlainRejection(client, "/files/" + UUID.randomUUID() + "/" + action);
                 verifyPlainRejection(client, "/public/shares/synthetic-placeholder/" + action);
             }
+            verifyDelivery(client, "/files/" + file.id() + "/versions/" + file.versionId() + "/download",
+                    ownerHeader, null, false);
+            verifyPlainRejection(client, "/files/" + UUID.randomUUID() + "/versions/" + UUID.randomUUID() + "/download");
         }
     }
 
@@ -118,16 +121,25 @@ class SecurityTransportDrill {
         try (var client = client()) {
             checkDownload(client, file.id(), null, 401, "UNAUTHENTICATED");
             checkDownload(client, file.id(), auth, 403, "ACCESS_REQUESTABLE");
+            checkDownload(client, file.id(), file.versionId(), null, 401, "UNAUTHENTICATED");
+            checkDownload(client, file.id(), file.versionId(), auth, 403, "ACCESS_REQUESTABLE");
             UUID id = accessRequests.request(call(reader), file.id(), true, true, "合成复验");
             var grant = approvalService.decide(call(admin), id, true, Instant.now().plusSeconds(600), null);
             checkDownload(client, file.id(), auth, 200, null);
+            checkDownload(client, file.id(), file.versionId(), auth, 200, null);
             approvalService.revoke(call(owner), file.id(), grant.grantId());
             checkDownload(client, file.id(), auth, 403, "ACL_REVOKED");
+            checkDownload(client, file.id(), file.versionId(), auth, 403, "ACL_REVOKED");
         }
     }
 
     private void checkDownload(HttpClient client, UUID id, String auth, int status, String code) throws Exception {
-        var builder = request("https", "/files/" + id + "/download");
+        checkDownload(client, id, null, auth, status, code);
+    }
+
+    /** 同时覆盖当前原件和绑定版本的原件交付。 */
+    private void checkDownload(HttpClient client, UUID id, UUID version, String auth, int status, String code) throws Exception {
+        var builder = request("https", "/files/" + id + (version == null ? "" : "/versions/" + version) + "/download");
         if (auth != null) builder.header("Authorization", auth);
         var response = client.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
         assertThat(response.statusCode()).isEqualTo(status);
@@ -142,8 +154,8 @@ class SecurityTransportDrill {
             assertThat(error.get("requestId").asString()).isEqualTo(trace);
             assertThat(new String(response.body(), StandardCharsets.UTF_8).contains(new String(BODY, StandardCharsets.UTF_8))).isFalse();
         }
-        var outcomes = db.sql("SELECT outcome FROM audit_events WHERE request_id = ? AND action = 'FILE_DOWNLOAD' AND target_id = ?")
-                .params(trace, id.toString()).query(String.class).list();
+        var outcomes = db.sql("SELECT outcome FROM audit_events WHERE request_id = ? AND action = ? AND target_id = ?")
+                .params(trace, version == null ? "FILE_DOWNLOAD" : "FILE_VERSION_DOWNLOAD", id.toString()).query(String.class).list();
         if (auth == null) assertThat(outcomes).isEmpty();
         else assertThat(outcomes).containsExactly(status == 200 ? "SUCCESS" : "DENIED");
         // 请求体可能先于服务端过滤器收尾到达客户端。只等待本次编号，不假设目录中只有一条记录。
@@ -177,14 +189,14 @@ class SecurityTransportDrill {
                 var users = json.readTree(response.body());
                 assertThat(users.isArray() && !users.isEmpty()).isTrue();
                 for (var user : users) {
-                    assertThat(user.propertyNames()).containsExactlyInAnyOrder("id", "name");
+                    assertThat(user.propertyNames()).containsExactlyInAnyOrder("id", "name", "memberCode");
                     assertThat(user.get("id").asString()).isNotEqualTo(LocalDemoAccounts.UPLOAD_EMPLOYEE);
                 }
             }
         }
     }
 
-    /** 校验每个响应实际协商的协议与内容，分享预览必须是可解码的 PNG，其他三项逐字节比对。 */
+    /** 校验每个响应实际协商的协议与内容，分享预览必须是可解码的 PNG，其余四项逐字节比对。 */
     private void verifyDelivery(HttpClient client, String path, String auth, String ticket, boolean png) throws Exception {
         var builder = request("https", path).header("Authorization", auth);
         if (ticket != null) builder.header("X-Share-Ticket", ticket);

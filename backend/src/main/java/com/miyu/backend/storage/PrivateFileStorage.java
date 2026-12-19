@@ -22,6 +22,8 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 文件服务、分享服务和知识库共用的私有文件存储。正文与元数据分离，磁盘路径只用内部 UUID 构造。
@@ -56,6 +58,22 @@ public class PrivateFileStorage {
         /** 业务层阻止已确认损坏的版本交付，复用磁盘校验失败的统一异常。 */
         public static ReadFailure quarantined() { return new ReadFailure("FILE_INTEGRITY_FAILED"); }
         private ReadFailure(String code) { super(503, code); }
+    }
+
+    /**
+     * 首次上传、换版与恢复共用相同的补偿时机。必须先进入事务，只有数据库明确回滚才删除新对象。
+     * 遇到结果未知的提交不能直接删除可能已经被引用的正文。
+     */
+    public Stored writeInTransaction(byte[] body) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) throw new IllegalStateException("保存正文需要业务事务");
+        Stored stored = write(body);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) delete(stored.key());
+            }
+        });
+        return stored;
     }
 
     /** 写入加密正文并返回版本表需要的定位键、随机 nonce 与明文摘要。 */

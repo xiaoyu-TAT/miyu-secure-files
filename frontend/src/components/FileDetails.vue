@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, downloadFile, previewPage, securityLevelNames, submitJson } from '../api/workflow'
 import type { AccessRequest, FileView, Page, SecurityLevel } from '../api/workflow'
 import ShareForm from './ShareForm.vue'
+import FileVersions from './FileVersions.vue'
+import FileItemDialog from './FileItemDialog.vue'
 import FileProtection from './FileProtection.vue'
 import type { IntegrityCheck } from '../api/workflow'
 import FileGrants from './FileGrants.vue'
@@ -14,11 +16,14 @@ import { displayTime, grantStateText, permissionText, requestStateText } from '.
 const props = defineProps<{
   id: string;                 // 当前路由定位的文件编号
   accountId: string;          // 当前登录账号编号，用于核对本人申请
+  canUpload: boolean;          // 只能由具备上传资格的所有者提交版本
   canRequestAccess: boolean;  // 角色是否具备提交申请的功能权限
   showFiles: boolean;         // 是否展示文件工作台入口
   showShares: boolean         // 是否提供跳转到分享管理页的入口
 }>()
 const route = useRoute()
+const router = useRouter()
+const editing = ref(false)
 const emit = defineEmits<{ sessionExpired: [] }>()
 const file = ref<FileView>()
 const onlyGrants = computed(() => route.query.manage === '1' && !route.query.version)
@@ -151,6 +156,7 @@ function rememberRequest(current: AccessRequest) {
 /** 每次重查先清除旧预览和授权，再读取文件、核对引用版本，按资格加载授权清单和本人进度。cause 保存触发重查的操作错误。 */
 async function load(cause?: Problem) {
   const ticket = ++generation
+  editing.value = false
   loading.value = true
   problem.value = cause
   feedback.value = ''
@@ -189,12 +195,27 @@ async function load(cause?: Problem) {
 }
 onMounted(() => load())
 
+/** 变更后丢弃旧预览、版本与分享上下文。回收后的详情不能继续暴露文件名或旧链接。 */
+async function changed(message: string, trashed = false) {
+  editing.value = false
+  if (trashed && props.showFiles) {
+    clearPreview()
+    file.value = undefined
+    await router.replace({ name: 'employee', query: { tab: 'trash' } })
+    return
+  }
+  await load()
+  if (file.value || trashed) feedback.value = message
+}
+
 /** 只更新刚结束的任务对应版本。已确认损坏时清除页面仍持有的正文。 */
 function onChecked(check: IntegrityCheck) {
   const value = file.value
   if (!value || value.currentVersionId !== check.versionId) return
   // 上次任务历史不能覆盖后发生的交付故障，详情中的状态可能比任务更新。
-  if (value.lastCheckedAt && check.finishedAt && value.lastCheckedAt > check.finishedAt) return
+  if (value.lastCheckedAt && check.finishedAt && (Date.parse(value.lastCheckedAt) > Date.parse(check.finishedAt)
+    || (value.integrityStatus === 'FAILED' && check.status === 'VERIFIED'
+      && Date.parse(value.lastCheckedAt) === Date.parse(check.finishedAt) && value.latestCheckId === check.id))) return
   if (check.status === 'FAILED') clearPreview()
   file.value = { ...value, integrityStatus: check.status, lastCheckedAt: check.finishedAt, latestCheckId: check.id }
 }
@@ -300,6 +321,8 @@ function download() {
     <div class="workflow-actions">
       <button v-if="file.previewAvailable && file.integrityStatus !== 'FAILED'" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
       <button v-if="canDownload && file.integrityStatus !== 'FAILED'" class="primary-button" :disabled="busy || loading" @click="download">下载文件</button>
+      <button v-if="file.permissions.includes('EDIT') || file.permissions.includes('DELETE')" class="secondary-button"
+        :disabled="busy || loading" @click="editing = true">管理文件</button>
       <button class="secondary-button" :disabled="busy || loading" @click="load()">刷新权限</button>
     </div>
     <FileNotice v-if="problem && (problem.action === 'preview' || problem.action === 'download')" :problem="problem" />
@@ -317,6 +340,10 @@ function download() {
     </template>
   </section>
 
+  <FileItemDialog v-if="editing && file" :item="file" :parent="file.parentId" @close="editing = false"
+    @saved="changed" @session-expired="emit('sessionExpired')" />
+  <FileVersions v-if="file?.currentVersionId" :key="file.currentVersionId" :file="file" :can-upload="canUpload"
+    @reload="changed" @session-expired="emit('sessionExpired')" />
   <ShareForm v-if="file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" 
     :file="file" :show-shares="showShares" @session-expired="emit('sessionExpired')" />
 

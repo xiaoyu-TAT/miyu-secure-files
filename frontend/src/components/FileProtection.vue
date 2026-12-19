@@ -12,7 +12,7 @@ import { useWorkspaceRead } from './workspaceRead'
 const props = defineProps<{ file: FileView }>()
 const emit = defineEmits<{ sessionExpired: []; changed: [check: IntegrityCheck]; stale: [] }>()
 const expire = () => emit('sessionExpired')
-const { error, read } = useWorkspaceRead<IntegrityCheck>(expire)
+const { error, read, busy: querying } = useWorkspaceRead<IntegrityCheck>(expire)
 const task = ref<IntegrityCheck>()
 const problem = ref('')
 const submitting = ref(false)
@@ -30,7 +30,7 @@ const result = computed(() => {
     return '暂时无法读取原件，请联系管理员。'
   }
   if (state.status === 'FAILED') return '本版本已停止交付。请联系管理员修复原件，再重新校验。'
-  return state.status === 'VERIFIED' ? '上次校验通过' : '文件已变化，请刷新详情。'
+  return state.status === 'VERIFIED' ? '上次校验通过' : '上次任务因文件变动而终止，可重新校验。'
 })
 let poll = 0
 let active = true
@@ -40,13 +40,16 @@ onBeforeUnmount(() => { active = false; window.clearTimeout(poll) })
 /** 核对两级编号，旧页面的任务永远不能改写新的当前版本。 */
 function update(check: IntegrityCheck, remaining: number) {
   if (!active) return
-  if (check.fileId !== props.file.id || check.versionId !== props.file.currentVersionId || check.status === 'SUPERSEDED') {
+  if (check.fileId !== props.file.id || check.versionId !== props.file.currentVersionId) {
     emit('stale')
     return
   }
+  // 回收后原地恢复可能仍是同一版本。旧任务已终止，重复拉取详情不会使它重新生效。
+  const replacedWhileWaiting = check.status === 'SUPERSEDED' && task.value?.status === 'PENDING'
   task.value = check
   taskId.value = check.id
   window.clearTimeout(poll)
+  if (replacedWhileWaiting) { emit('stale'); return }
   if (check.status !== 'PENDING') {
     if (check.status === 'VERIFIED' || check.status === 'FAILED') emit('changed', check)
     return
@@ -61,7 +64,7 @@ async function query(remaining = 18) {
   if (latest) update(latest, remaining)
 }
 async function start() {
-  if (submitting.value || task.value?.status === 'PENDING') return
+  if (submitting.value || querying.value || task.value?.status === 'PENDING') return
   submitting.value = true
   problem.value = ''
   try {
@@ -92,7 +95,7 @@ onMounted(() => { if (canCheck.value && taskId.value) void query() })
         <p v-if="task?.alertId">告警编号 <code>{{ task.alertId }}</code></p>
       </div>
     </details>
-    <button v-if="canCheck" class="secondary-button" :disabled="submitting || task?.status === 'PENDING'" @click="start">
+    <button v-if="canCheck" class="secondary-button" :disabled="submitting || querying || task?.status === 'PENDING'" @click="start">
       {{ task?.status === 'PENDING' ? '校验中…' : '校验当前版本' }}
     </button>
     <p v-if="task && result && task.status !== 'VERIFIED'" role="status" :class="{ notice: task.status !== 'PENDING' }">{{ result }}</p>

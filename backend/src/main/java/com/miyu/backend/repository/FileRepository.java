@@ -108,12 +108,12 @@ public class FileRepository {
     /** 同时匹配文件和版本，读取存储位置、解密和完整性校验所需信息。lock 为真时加共享锁，供知识库复核。 */
     public ContentVersion contentVersion(UUID file, UUID version, boolean lock) {
         return db.sql("""
-                SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status
+                SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status, knowledge_paused
                 FROM file_versions WHERE id = ? AND file_id = ?
                 """ + (lock ? " FOR SHARE" : "")).params(version.toString(), file.toString()).query((row, index) ->
                         new ContentVersion(new PrivateFileStorage.Stored(id(row, "storage_key"), row.getBytes("cipher_nonce"),
                                 row.getBytes("sha256"), row.getLong("size_bytes")), row.getString("media_type"),
-                                row.getString("integrity_status"))).single();
+                                row.getBoolean("knowledge_paused"), row.getString("integrity_status"))).single();
     }
 
     /** 只锁定仍为有效状态的普通文件。未命中时返回空结果，具体错误和拒绝审计由调用方处理。 */

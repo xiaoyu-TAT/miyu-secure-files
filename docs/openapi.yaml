@@ -644,6 +644,9 @@ paths:
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
+      - name: expectedUpdatedAt
+        in: query
+        schema: { type: string, format: date-time }
       - name: fileId
         in: path
         required: true
@@ -1043,7 +1046,7 @@ paths:
       - 文件回收站
       operationId: listTrash
       summary: 查看回收站
-      description: 访问范围为已登录。
+      description: 仅限本人移入回收站的条目。
       responses:
         '200':
           description: 操作成功
@@ -3938,6 +3941,8 @@ components:
     Destination:
       type: object
       properties:
+        expectedDeletedAt: { type: string, format: date-time }
+        name: *id007
         parentId:
           type: string
           nullable: true
@@ -3964,6 +3969,8 @@ components:
         number:
           type: integer
           minimum: 1
+        restoreFromId: { type: string, nullable: true }
+        integrityStatus: { type: string, enum: [PENDING, VERIFIED, FAILED] }
         uploadedBy:
           $ref: '#/components/schemas/UserSummary'
         createdAt:
@@ -3998,6 +4005,7 @@ components:
       - expectedCurrentVersionId
       properties:
         expectedCurrentVersionId: *id004
+        note: *id017
     IntegrityCheck:
       type: object
       required:
@@ -4056,9 +4064,13 @@ components:
         deletedAt:
           type: string
           format: date-time
+        kind: { type: string, enum: [FILE, FOLDER] }
+        parentId: { type: string, nullable: true }
+        sizeBytes: { type: integer, format: int64 }
         purgeAt:
           type: string
           format: date-time
+          nullable: true
     AclInput:
       type: object
       required: [subjectType, subjectId, permissions]
@@ -4325,6 +4337,8 @@ components:
           enum:
           - MANUAL
           - CREATOR_PERMISSION_LOST
+          - VERSION_CHANGED
+          - FILE_TRASHED
           - null
           description: 创建人管理响应中的终止原因。创建者恢复权限也不恢复旧分享。
         invitations:
@@ -4796,6 +4810,7 @@ components:
         previewPage:
           type: integer
           nullable: true
+        sourceVersionId: { type: string, nullable: true }
         checkId: { type: string, nullable: true }
         alertId: { type: string, nullable: true }
         viewAclId:
@@ -4852,6 +4867,8 @@ components:
           - INVALID_CREDENTIALS
           - ACCOUNT_LOCKED
           - CREATOR_PERMISSION_LOST
+          - VERSION_CHANGED
+          - FILE_TRASHED
           - SHARE_INVITATION_REVOKED
           - CLASSIFICATION_DEMO_READY
           - CLASSIFICATION_DEMO_UNAVAILABLE

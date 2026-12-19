@@ -29,6 +29,7 @@ const catalog = [
   entry('FILES', '文件协作', '/employee', '我上传的', 'owned', { scope: 'MINE' }),
   entry('FILES', '文件协作', '/employee', '授权给我的', 'received', { scope: 'SHARED' }),
   entry('FILES', '文件协作', '/employee', '我的申请', 'requests', { tab: 'requests' }),
+  entry('FILES', '文件协作', '/employee', '回收站', 'trash', { tab: 'trash' }),
   entry('SHARES', '文件协作', '/shares', '我的分享'),
   entry('APPROVALS', '访问审批', '/admin', '审批工作台'),
   entry('APPROVALS', '访问审批', '/admin', '待审申请', 'clock', { status: 'PENDING' }),
@@ -70,7 +71,7 @@ export function workspaceLinks(profile: Profile | undefined, scopes: KnowledgeSc
 /** RouterLink 默认只比较路径参数。这里按业务视图确定唯一选中项，允许明细附带日期或申请编号。 */
 export function currentLink(links: WorkspaceLink[], path: string, query: LocationQuery) {
   const candidates = links.filter(item => item.path === path)
-  if (path === '/employee' && query.tab === 'requests') return candidates.find(item => item.query?.tab === 'requests')
+  if (path === '/employee' && (query.tab === 'requests' || query.tab === 'trash')) return candidates.find(item => item.query?.tab === query.tab)
   const view = candidates.find(item => item.query && Object.entries(item.query).every(([key, value]) => query[key] === value))
   return view ?? candidates.find(item => !item.query)
 }

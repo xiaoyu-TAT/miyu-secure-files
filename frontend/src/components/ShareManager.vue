@@ -177,6 +177,8 @@ function confirmRevocation() {
       <span>截止 {{ displayTime(selected.expiresAt) }}（上海）</span>
     </p>
     <p>分享编号 <code>{{ selected.id }}</code></p>
+    <p v-if="selected.revocationReason === 'VERSION_CHANGED'">原文件已换版，此分享已终止。如需交付新版本，请重新分享。</p>
+    <p v-if="selected.revocationReason === 'FILE_TRASHED'">原文件移入回收站时已终止此分享。</p>
     <p v-if="selected.revocationReason === 'CREATOR_PERMISSION_LOST'">创建者已失去分享所需权限。</p>
     <p v-if="selected.status === 'EXHAUSTED'">已领取的收件人仍可在凭证有效期内使用分享。</p>
     <ul class="workflow-list" aria-label="受邀收件人">

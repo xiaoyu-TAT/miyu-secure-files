@@ -71,6 +71,12 @@ public class FileAccessPolicy {
     /** 所有读取入口先判断可发现性，只有当前可申请的用户才会取得申请提示。 */
     public ReadAccess checkRead(RequestContext call, Account caller, FileRow file, String action,
                                 boolean download, LocalDateTime now) {
+        return checkRead(call, caller, file, action, download, now, file.info().versionId());
+    }
+
+    /** 请求历史版本时仍按文件级当前授权决定，拒绝事件记录请求的版本，不能记成当前正文。 */
+    public ReadAccess checkRead(RequestContext call, Account caller, FileRow file, String action,
+                                boolean download, LocalDateTime now, UUID requestedVersion) {
         UUID fileId = file.info().id();
         if (!caller.mayWorkWithFiles()) throw deny(call, action, fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
         if (file.info().owner().equals(caller.id())) return new ReadAccess(null, null);
@@ -90,7 +96,7 @@ public class FileAccessPolicy {
         String code = old != null ? old.deniedReason() : missingDownload ? "DOWNLOAD_NOT_GRANTED" : "ACCESS_REQUESTABLE";
         String reason = "ACCESS_REQUESTABLE".equals(code) ? "NO_GRANT" : code;
         events.append(call, action, "DENIED", fileId, caller.id(), old == null ? null : old.request(),
-                old == null ? null : old.id(), reason, null, now, file.info().versionId(), null, coverage.view());
+                old == null ? null : old.id(), reason, null, now, requestedVersion, null, coverage.view());
         if (!caller.permissions().contains("REQUEST_ACCESS")) {
             throw new FileWorkflowException(403, code, Map.of("reasonCode", reason));
         }

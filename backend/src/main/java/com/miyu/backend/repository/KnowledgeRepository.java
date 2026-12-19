@@ -93,7 +93,7 @@ public class KnowledgeRepository {
                 JOIN file_entries f ON f.id=s.file_id AND f.current_version_id=s.version_id
                                    AND f.security_level=s.approved_level AND f.state='ACTIVE' AND f.kind='FILE'
                 JOIN file_versions v ON v.id=s.version_id AND v.file_id=f.id AND v.integrity_status='VERIFIED'
-                WHERE s.scope_id=? AND v.cipher_nonce IS NOT NULL
+                WHERE s.scope_id=? AND NOT v.knowledge_paused AND v.cipher_nonce IS NOT NULL
                   AND (f.owner_id=? OR EXISTS (
                       SELECT 1 FROM file_acl a WHERE a.file_id=f.id AND a.subject_id=?
                         AND a.revoked_at IS NULL AND a.expires_at>?

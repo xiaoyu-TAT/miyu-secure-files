@@ -73,5 +73,5 @@ public class WorkspaceController {
         try { return value == null ? null : Instant.parse(value); }
         catch (DateTimeParseException error) { throw invalid(); }
     }
-    private static FileWorkflowException invalid() { return new FileWorkflowException(400,"INVALID_INPUT"); }
+    static FileWorkflowException invalid() { return new FileWorkflowException(400,"INVALID_INPUT"); }
 }

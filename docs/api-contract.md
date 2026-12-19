@@ -253,3 +253,9 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 - `GET /files?scope=PERSONAL` 只查本人根目录的直接子项，传 parentId 时只查该目录。ALL、MINE 等范围省略 parentId 时跨目录检索。RECENT 按最后成功读取排序，FAVORITES 查询当前仍可查看的收藏。返回项增加 lastAccessedAt，非所有者的 parentId 为空。`GET /folders/{folderId}/path` 按从根到目标顺序返回本人目录的 id、name，不含虚拟根。
 - `POST /folders` 传 name、securityLevel、可选 parentId。`POST /files` 支持目标 parentId。`PATCH /files/{fileId}` 传 name 或 parentId，可组合。未传 parentId 不移动，显式 null 表示根目录。expectedUpdatedAt 可用于检测过期操作。不支持经此入口调整密级。同层冲突返回 409 NAME_CONFLICT，循环返回 409 FOLDER_CYCLE，扩展名变更返回 422 EXTENSION_CHANGED。`PUT /files/{fileId}/favorite` 提交布尔 favorite，成功 204。
+
+### 文件版本和回收站
+
+- `GET /files/{fileId}/versions` 返回从新到旧的版本数组。`POST /files/{fileId}/versions` 接收 multipart file、expectedCurrentVersionId、可选 note。`POST /files/{fileId}/versions/{versionId}/restorations` 接收 expectedCurrentVersionId 和可选 note。两种写入都返回 201，基准版本已变更返回 409 VERSION_CHANGED。restoreFromId 关联恢复来源。`GET /files/{fileId}/versions/{versionId}/download` 按当前查看与下载权限交付并记录 FILE_VERSION_DOWNLOAD。
+- `DELETE /files/{fileId}` 可传 expectedUpdatedAt，成功 204。非空目录返回 409 FOLDER_NOT_EMPTY。`GET /trash` 按本人、关键词和分页查询，purgeAt 为 null。`POST /trash/{fileId}/restorations` 接收原位置空对象或 parentId、可选 name 和 expectedDeletedAt。原目录不可用返回 409 DESTINATION_UNAVAILABLE。恢复不重新启用授权、邀请、申请资格及知识条目。
+- 换版与回收的分享终止原因分别为 VERSION_CHANGED 和 FILE_TRASHED。旧链接领取和旧凭证交付均返回 410 SHARE_UNAVAILABLE。管理记录和审计保留内部业务编号。

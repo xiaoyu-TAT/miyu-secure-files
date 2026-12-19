@@ -39,8 +39,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 处理文件上传、预览、下载和知识库来源复核。业务拒绝保留审计，意外错误回滚。 */
 @Service
@@ -127,15 +125,7 @@ public class FileServiceImpl implements FileService {
         ClassificationAudit classification = classificationAudit(owner.id(), body, securityLevel, suggestionRequest, now);
         UUID file = UUID.randomUUID();
         UUID version = UUID.randomUUID();
-        PrivateFileStorage.Stored stored = storage.write(body);
-        // 正文无法与 SQL 一起提交。数据库回滚时清理刚写入的私有文件。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) storage.delete(stored.key());
-            }
-        });
-
+        PrivateFileStorage.Stored stored = storage.writeInTransaction(body);
         files.insert(file, version, owner, applicantId, name, securityLevel, mediaType, stored, now, parent);
         access.audit(call, "FILE_UPLOAD", "SUCCESS", file, applicantId, null, null, null, classification);
         return new FileInfo(file, version, name, owner.id(), securityLevel);
@@ -234,7 +224,7 @@ public class FileServiceImpl implements FileService {
         if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
         if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
         var version = files.contentVersion(id, versionId, true);
-        if (!"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
+        if (version.knowledgePaused() || !"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
                 || version.metadata().size() < 1 || version.metadata().size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
         // 发布前仅复核资格时 read 为 false，保留文件信息，避免再次把原文读入内存。
         return Optional.of(new KnowledgeText(file, read ? new String(storage.read(version.metadata()), StandardCharsets.UTF_8) : null));
@@ -249,7 +239,7 @@ public class FileServiceImpl implements FileService {
         if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
         if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
         var version = files.contentVersion(id, versionId, true);
-        if (!"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
+        if (version.knowledgePaused() || !"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
         // 即使数据库记录为已验证，也要确认当前磁盘对象仍能读取并通过完整性校验。
         storage.read(version.metadata());
         return Optional.of(file);

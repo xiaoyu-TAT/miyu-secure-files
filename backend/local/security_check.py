@@ -112,8 +112,8 @@ def check(root):
                 if fields[3] not in {"GET", "POST"} or fields[4] not in {"200", "400", "401", "403", "404"}:
                     raise RuntimeError("请求事件方法或状态不在本次测试范围内")
                 events[fields[4]] = events.get(fields[4], 0) + 1
-        # 对照本轮四个 HTTPS 场景。四次明文占位请求由容器终止，不进入应用过滤器。
-        if events != {"200": 8, "400": 3, "401": 1, "403": 2}:
+        # 对照本轮四个 HTTPS 场景。五次明文占位请求由容器终止，不进入应用过滤器。
+        if events != {"200": 10, "400": 3, "401": 2, "403": 4}:
             raise RuntimeError("请求事件分布与预定 HTTPS 场景不符")
         summary["apiEventsByStatus"] = events
     return summary

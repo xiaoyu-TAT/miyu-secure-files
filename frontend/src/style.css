@@ -216,6 +216,9 @@ h1, h2, p { margin: 0; }
 .item-dialog { box-sizing: border-box; width: min(32rem, calc(100vw - 24px)); max-height: calc(100dvh - 36px);
   margin: auto; padding: clamp(16px, 4vw, 26px); color: var(--text); background: var(--surface); border: 1px solid var(--control-border);
   border-radius: 14px; box-shadow: 0 20px 72px #0006; overflow-wrap: anywhere; }
+.item-dialog .danger-action { margin-right: auto; color: var(--danger); }
+.item-dialog .danger-action:hover:not(:disabled) { border-color: currentColor; }
+.item-dialog p, .item-dialog strong { overflow-wrap: anywhere; }
 .item-dialog::backdrop { background: #0009; }
 .item-dialog .workflow-actions { justify-content: flex-end; }
 .item-dialog input { box-sizing: border-box; width: 100%; min-width: 0; }
