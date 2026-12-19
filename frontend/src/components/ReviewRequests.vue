@@ -30,6 +30,38 @@ const expanded = ref(false)
 const pending = computed(() => status.value === 'PENDING')
 const size = 20
 const page = ref(1)
+const actionLabels = { VIEW: '仅查看', DOWNLOAD: '仅补下载', VIEW_DOWNLOAD: '查看及下载' }
+const emptyFilter = () => ({ q: '', action: '' as keyof typeof actionLabels | '', duration: '', sort: 'NEWEST' })
+const draft = ref(emptyFilter())
+const applied = ref(emptyFilter())
+const openFilters = ref(false)
+const filterText = computed(() => {
+  const value = applied.value
+  return [
+    value.q && '“' + value.q + '”',
+    value.action && actionLabels[value.action],
+    value.duration && (pending.value ? '已等至少 ' + value.duration + ' 小时' : value.duration + ' 天内到期'),
+    value.sort === 'OLDEST' && '最早提交优先',
+  ].filter(Boolean).join(' · ')
+})
+
+/** 按提交的条件分页，折叠时只显示已生效的筛选。关键词和草稿仅留在当前页面，避免进入地址和浏览历史。 */
+function toggleFilters() {
+  if (!openFilters.value) draft.value = { ...applied.value }
+  openFilters.value = !openFilters.value
+  if (openFilters.value) void nextTick(() => document.getElementById('review-search')?.focus())
+}
+async function applyFilters(reset = false) {
+  if (busy.value || loading.value) return
+  applied.value = reset ? emptyFilter() : { ...draft.value, q: draft.value.q.trim() }
+  draft.value = { ...applied.value }
+  openFilters.value = false
+  startReject('')
+  message.value = ''
+  receipt.value = undefined
+  await load(1)
+  if (active) document.getElementById('review-title')?.focus()
+}
 const approving = ref('')
 const term = ref<Term>('default')
 const custom = ref('')
@@ -70,7 +102,14 @@ onBeforeUnmount(() => { active = false })
 
 /** 按状态、页码和页大小查询审批范围内的记录，与个人申请使用不同的可见范围。 */
 function requestPage(state: Status, at: number, limit: number, signal: AbortSignal) {
-  return api<Page<AccessRequest>>(`/access-requests?scope=REVIEW&status=${state}&page=${at}&size=${limit}`, { signal })
+  const params = new URLSearchParams({ scope: 'REVIEW', status: state, page: String(at), size: String(limit) })
+  const value = applied.value
+  if (value.q) params.set('q', value.q)
+  if (value.action) params.set('action', value.action)
+  if (value.sort === 'OLDEST') params.set('sort', value.sort)
+  if (state === 'PENDING' && value.duration) params.set('waitingHours', value.duration)
+  if (state === 'APPROVED' && value.duration) params.set('expiresWithinDays', value.duration)
+  return api<Page<AccessRequest>>('/access-requests?' + params, { signal })
 }
 
 /** 统计取自同一快照。队列只展示当前页，任何一边失败均不能把另一边的分母改为零。 */
@@ -114,6 +153,9 @@ watch(filter, () => {
   message.value = ''
   receipt.value = undefined
   startReject('')
+  applied.value = emptyFilter()
+  draft.value = emptyFilter()
+  openFilters.value = false
   void refresh(1)
 }, { immediate: true })
 
@@ -243,8 +285,47 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
   <section class="panel workflow-panel review-panel" aria-labelledby="review-title">
     <div class="review-head">
       <h2 id="review-title" tabindex="-1">{{ !filter ? '待审申请' : pending ? '待处理队列' : '审批记录' }}</h2>
-      <span v-if="queue && queue.total">{{ number.format(queue.total) }} 份 · 按申请时间从新到旧</span>
+      <span v-if="queue" class="queue-count" role="status">{{ filterText ? '匹配 ' : '共 ' }}{{ number.format(queue.total) }} 份</span>
+      <button type="button" class="secondary-button filter-trigger" :aria-expanded="openFilters" aria-controls="review-filters"
+        :disabled="busy" @click="toggleFilters"><WorkspaceGlyph name="search" />{{ openFilters ? '收起筛选' : '筛选与排序' }}</button>
     </div>
+    <form v-show="openFilters" id="review-filters" class="inline-form review-filters" aria-label="筛选审批申请" @submit.prevent="applyFilters()">
+      <label class="keyword">查找申请
+        <input id="review-search" v-model="draft.q" type="search" maxlength="180" placeholder="申请人、成员号、文件名或申请编号" />
+      </label>
+      <label>申请动作
+        <select v-model="draft.action">
+          <option value="">全部动作</option>
+          <option v-for="(label, key) in actionLabels" :key="key" :value="key">{{ label }}</option>
+        </select>
+      </label>
+      <label v-if="pending">等待时间
+        <select v-model="draft.duration">
+          <option value="">不限时长</option>
+          <option v-for="hours in [24, 72, 168]" :key="hours" :value="String(hours)">至少 {{ hours }} 小时</option>
+        </select>
+      </label>
+      <label v-else-if="status === 'APPROVED'">本笔授权到期
+        <select v-model="draft.duration">
+          <option value="">不限期限</option>
+          <option v-for="count in [1, 3, 7]" :key="count" :value="String(count)">{{ count }} 天内到期</option>
+        </select>
+      </label>
+      <label>提交顺序
+        <select v-model="draft.sort">
+          <option value="NEWEST">最近提交优先</option>
+          <option value="OLDEST">最早提交优先</option>
+        </select>
+      </label>
+      <div class="workflow-actions">
+        <button type="submit" class="primary-button" :disabled="busy || loading">应用筛选</button>
+        <button type="button" class="secondary-button" :disabled="busy || loading" @click="applyFilters(true)">重置</button>
+      </div>
+    </form>
+    <p v-if="filterText && !openFilters" class="applied-filter">
+      <span>当前筛选　{{ filterText }}</span>
+      <button type="button" class="secondary-button" :disabled="busy || loading" @click="applyFilters(true)">清除筛选</button>
+    </p>
     <div v-if="receipt" class="success-notice" role="status">
       {{ previouslyDecided ? '这笔申请此前已处理。' : '已处理申请。' }}{{ receipt.applicant.name }} · {{ receipt.fileName ?? '文件' }} · {{ permissionText(receipt.permissions) }} · {{ requestStateText(receipt.status) }}
       <details><summary>核对处理结果</summary>
@@ -319,6 +400,11 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
           </div>
         </li>
       </ul>
+      <div v-else-if="filterText" class="empty-review">
+        <WorkspaceGlyph name="search" />
+        <strong>没有符合条件的申请。</strong>
+        <p>调整或清除筛选条件，查看其他申请。</p>
+      </div>
       <div v-else class="empty-review">
         <WorkspaceGlyph name="APPROVALS" />
         <strong>{{ pending ? '暂无待审申请。' : '暂无' + labels[status] + '的申请。' }}</strong>
@@ -335,6 +421,23 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
 </template>
 
 <style scoped>
+.queue-count { flex: 1; }
+.review-head .filter-trigger { margin-left: auto; }
+.review-panel .review-filters { display: grid; grid-template-columns: minmax(14rem, 2fr) repeat(3, minmax(8.5rem,1fr)) auto;
+  padding-top: 14px; border-top: 1px solid var(--border); }
+.review-filters label { min-width: 0; }
+.applied-filter { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.applied-filter button { flex-shrink: 0; }
+@media (max-width: 1220px) {
+  .review-panel .review-filters { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .review-filters .keyword { grid-column: 1 / -1; }
+  .review-filters .workflow-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .review-panel .review-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .review-filters label:last-of-type { grid-column: 1 / -1; }
+  .review-head .filter-trigger { padding-inline: 9px; }
+}
 .approval-options { display: grid; gap: 12px; min-width: 0; }
 .review-list .workflow-actions { min-width: 0; flex-wrap: wrap; }
 .review-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }

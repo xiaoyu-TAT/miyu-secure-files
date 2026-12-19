@@ -218,6 +218,10 @@ class RolePage {
       assert.equal(this.lastAudit.get('q'),'a0000001-0000-4000-9000-000000000004')
     } else if (role.code === 'ADMIN') {
       // 只保留一个主菜单也能处理和查询历史，菜单过滤器不会将入口全部藏起。
+      await page.getByRole('button',{name:'筛选与排序'}).click()
+      for (const width of [1440,1280,1024,768,390,320]) await this.view('filters',width)
+      await page.setViewportSize({width:1440,height:900})
+      await page.getByRole('button',{name:'收起筛选'}).click()
       await nav.getByLabel('查找菜单').fill('知识库')
       this.menuCodes = ['APPROVALS']
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))

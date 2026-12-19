@@ -31,6 +31,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
   audit.unshift({ ...audit[0], id: 'next-midnight', occurredAt: '2026-12-06T16:00:00.000Z' })
   audit.push({ ...audit[0], id: 'earlier', occurredAt: '2026-12-05T15:59:59.999Z' },
     { ...audit[0], id: 'success', outcome: 'SUCCESS' })
+  const reviewQueries = []
   const decisionIds = []
   const auditQueries = []
   const summary = {
@@ -75,7 +76,10 @@ export async function verifyWorkspaceBoundaries(context, origin) {
       }
       if (path === '/access-requests' && params.get('scope') === 'REVIEW') {
         const state = params.get('status')
-        const rows = [...queue, ...reviewHistory.values()].filter(row => !state || row.status === state)
+        reviewQueries.push(params)
+        const term = params.get('q')
+        const rows = [...queue, ...reviewHistory.values()].filter(row => (!state || row.status === state) &&
+          (!term || row.fileName.includes(term)) && (!params.get('action') || row.permissions.includes(params.get('action'))))
         return json(route, paginate(rows, params))
       }
       if (path === '/access-requests' && params.get('scope') === 'MINE')
@@ -125,6 +129,19 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     const own = page.getByRole('listitem').filter({hasText:'本人申请由其他管理员处理'})
     assert.equal(await own.getByRole('button').count(), 0)
     await page.getByText('第 1–20 条，共 21 条').waitFor()
+    await btn('筛选与排序').click()
+    await page.getByLabel('查找申请').fill('合成记录-1.txt')
+    await page.getByLabel('申请动作').selectOption('VIEW')
+    await page.getByLabel('等待时间').selectOption('24')
+    await page.getByLabel('提交顺序').selectOption('OLDEST')
+    await btn('应用筛选').click()
+    await page.getByText('匹配 2 份').waitFor()
+    const matching = reviewQueries.at(-1)
+    assert.deepEqual(['q','action','sort','waitingHours','page'].map(k => matching.get(k)), ['合成记录-1.txt','VIEW','OLDEST','24','1'])
+    assert(!page.url().includes('1.txt'))
+    await btn('清除筛选').click()
+    await page.getByText('第 1–20 条，共 21 条').waitFor()
+    assert.equal(reviewQueries.at(-1).get('waitingHours'),null)
     const similar = page.getByRole('listitem').filter({hasText:'合成记录-1.txt'})
     assert.equal(await similar.count(), 2)
     for (const [index, id] of [[0, 1], [1, 2]]) {
@@ -160,7 +177,13 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     const rail = page.getByRole('navigation', { name: '可用工作台' })
     await rail.getByRole('link', { name: '已批准', exact: true }).click()
     await page.getByText('合成记录-1.txt', { exact: true }).waitFor()
-    assert.equal(await btn('批准').count(), 0)
+    assert.equal(await page.getByRole('button',{name:/^批准.*，/}).count(), 0)
+    await btn('筛选与排序').click()
+    assert.equal(await page.getByLabel('等待时间').count(), 0)
+    await page.getByLabel('本笔授权到期').selectOption('3')
+    await btn('应用筛选').click()
+    await page.getByText('匹配 1 份').waitFor()
+    assert.equal(reviewQueries.at(-1).get('expiresWithinDays'),'3')
     await rail.getByRole('link', { name: '待审申请' }).click()
     await page.getByText('第 1–19 条，共 19 条').waitFor()
     assert.equal(await rail.locator('[aria-current=page]').innerText(), '待审申请')

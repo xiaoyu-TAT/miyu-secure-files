@@ -3,6 +3,7 @@ package com.miyu.backend.service.impl;
 import com.miyu.backend.enums.AccessScope;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.AccessInput;
+import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.entity.Account;
 import com.miyu.backend.pojo.entity.FileRow;
@@ -103,7 +104,9 @@ public class AccessRequestServiceImpl implements AccessRequestService {
 
     /** 按申请状态和范围读取分页数据。本人记录需要文件功能，审批队列需要审批权限，未知状态返回 400。 */
     @Override
-    public Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file, int page, int size) {
+    @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true)
+    public Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file,
+            ReviewFilter filter, int page, int size) {
         if (status != null && !List.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN", "CLOSED").contains(status)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
@@ -111,7 +114,7 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         access.requirePermission(call, review ? "APPROVE_ACCESS" : "MANAGE_FILES");
         // 先校验队列权限。文件条件只用于查看本人申请，避免参数错误掩盖拒绝结果。
         if (review && file != null) throw new FileWorkflowException(400, "INVALID_INPUT");
-        return requests.requests(call.actorId(), review, status, file, page, size);
+        return requests.requests(call.actorId(), review, status, file, filter.checked(review, status), page, size);
     }
 
     /** 从当前权限推断审批视角。普通用户还须具备文件功能，仓库只返回其本人的申请。 */

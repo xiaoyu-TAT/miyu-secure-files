@@ -2,6 +2,7 @@ package com.miyu.backend.service;
 
 import com.miyu.backend.enums.AccessScope;
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.RequestView;
 import java.util.UUID;
@@ -18,7 +19,8 @@ public interface AccessRequestService {
     UUID request(RequestContext call, UUID fileId, boolean view, boolean download, String reason);
 
     /** 按当前账号权限选择本人或审批队列。 */
-    Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file, int page, int size);
+    Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file,
+            ReviewFilter filter, int page, int size);
 
     /** 申请详情只允许申请人或具备审批权限的账号查看。 */
     RequestView detail(RequestContext call, UUID id);

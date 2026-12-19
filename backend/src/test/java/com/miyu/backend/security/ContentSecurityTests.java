@@ -439,6 +439,62 @@ class ContentSecurityTests {
         assertThat(event.get("outcome").asString()).isEqualTo("DENIED");
     }
 
+    /** 筛选使用业务时间和完整授权区间，队列统计、页面和身份限制都必须在服务器成立。 */
+    @Test
+    void filtersReviewQueueBeforePagingAndHidesInactiveNames() throws Exception {
+        when(clock.instant()).thenReturn(START.minusSeconds(72 * 3600));
+        var early = files.upload(call(owner), "合成报价_9%.txt", BODY, "INTERNAL", reader);
+        var first = accessRequests.request(call(reader), early.id(), true, true, "内部备注不供检索");
+        when(clock.instant()).thenReturn(START.minusSeconds(24 * 3600 - 1));
+        var recent = files.upload(call(owner), "合成报价09A.txt", BODY, "INTERNAL", reader);
+        var second = accessRequests.request(call(reader), recent.id(), true, false, "用途核对");
+        when(clock.instant()).thenReturn(START);
+        var inspector = login(approver);
+        var employee = login(reader);
+        var list = "/api/v1/access-requests";
+        var review = list + "?scope=REVIEW";
+        send(employee, get(review).param("q", "报价"), 403);
+        send(employee, get(list).param("q", "报价"), 400);
+        send(inspector, get(review).param("waitingHours", "24"), 400);
+        send(inspector, get(review).param("status", "PENDING").param("expiresWithinDays", "7"), 400);
+        send(inspector, get(review).param("status", "PENDING").param("waitingHours", "1"), 400);
+        send(inspector, get(review).param("q", "长".repeat(181)), 400);
+        send(inspector, get(review).param("action", "SHARE"), 400);
+        send(inspector, get(review).param("sort", "UNKNOWN"), 400);
+        var oldest = send(inspector, get(review).param("sort","OLDEST").param("size","1").param("q","合成报价"), 200);
+        assertThat(oldest.path("total").asInt()).isEqualTo(2);
+        assertThat(oldest.path("items").get(0).path("id").asString()).isEqualTo(first.toString());
+        var code = oldest.path("items").get(0).path("applicant").path("memberCode").asString();
+        assertThat(code).startsWith("M");
+        var latest = send(inspector, get(review).param("q",code).param("size","1"), 200);
+        assertThat(latest.path("items").get(0).path("id").asString()).isEqualTo(second.toString());
+        for (String q : List.of("_9%", code, first.toString(), "合成验收账号")) {
+            var matches = send(inspector, get(review).param("q",q).param("action","VIEW_DOWNLOAD")
+                    .param("status","PENDING").param("waitingHours","72"), 200);
+            assertThat(matches.path("total").asInt()).isOne();
+        }
+        assertThat(send(inspector, get(review).param("q","_9%"), 200).path("total").asInt()).isOne();
+        assertThat(send(inspector, get(review).param("q","内部备注"), 200).path("total").asInt()).isZero();
+        assertThat(send(inspector, get(review).param("status","PENDING").param("waitingHours","24"), 200)
+                .path("total").asInt()).isOne();
+        assertThat(send(inspector, get(review).param("action","VIEW"), 200).path("total").asInt()).isOne();
+        assertThat(send(inspector, get(review).param("action","DOWNLOAD"), 200).path("total").asInt()).isZero();
+
+        // 恰好达到三天上界时入选。撤销后不再显示为即将到期，历史申请仍能检索。
+        var grant = approvalService.decide(call(approver), first, true, START.plusSeconds(3 * 86400), null);
+        var approved = review + "&status=APPROVED";
+        assertThat(send(inspector, get(approved).param("expiresWithinDays","1"), 200).path("total").asInt()).isZero();
+        assertThat(send(inspector, get(approved).param("expiresWithinDays","3"), 200).path("total").asInt()).isOne();
+        approvalService.revoke(call(owner), early.id(), grant.grantId());
+        assertThat(send(inspector, get(approved).param("expiresWithinDays","3"), 200).path("total").asInt()).isZero();
+        assertThat(send(inspector, get(approved).param("q",first.toString()), 200).path("total").asInt()).isOne();
+        // 已回收文件的旧文件名不可通过命中数还原，已结束的申请仍可用编号核对。
+        http.perform(delete("/api/v1/files/{id}", recent.id()).secure(true)
+                .header("Authorization", login(owner).authorization())).andExpect(status().is(204));
+        assertThat(send(inspector, get(review).param("q","合成报价09A"), 200).path("total").asInt()).isZero();
+        assertThat(send(inspector, get(review).param("q",second.toString()), 200).path("total").asInt()).isOne();
+    }
+
     /** 分次获得查看和下载后，单撤查看。组合选项、补批提示与审计必须基于同一批有效授权。 */
     @Test
     void restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources() throws Exception {

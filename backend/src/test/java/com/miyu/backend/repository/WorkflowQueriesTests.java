@@ -1,5 +1,6 @@
 package com.miyu.backend.repository;
 
+import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.vo.AuditDay;
 import com.miyu.backend.pojo.vo.AuditView;
@@ -122,15 +123,15 @@ class WorkflowQueriesTests {
                 request(first, applicant);
                 request(second, owner);
                 request(third, applicant);
-                assertThat(requests.requests(applicant, false, null, null, 2, 1).total()).isEqualTo(2);
-                var mine = requests.requests(applicant, false, "PENDING", first, 1, 20);
+                assertThat(requests.requests(applicant, false, null, null, ReviewFilter.ALL, 2, 1).total()).isEqualTo(2);
+                var mine = requests.requests(applicant, false, "PENDING", first, ReviewFilter.ALL, 1, 20);
                 assertThat(mine.items()).singleElement().satisfies(item -> {
                     assertThat(item.applicant().id()).isEqualTo(applicant);
                     assertThat(item.fileId()).isEqualTo(first);
                 });
-                assertThat(requests.requests(applicant, false, null, second, 1, 20).items()).isEmpty();
-                assertThat(requests.requests(owner, false, null, first, 1, 20).total()).isZero();
-                assertThat(requests.requests(applicant, false, "REJECTED", first, 1, 20).total()).isZero();
+                assertThat(requests.requests(applicant, false, null, second, ReviewFilter.ALL, 1, 20).items()).isEmpty();
+                assertThat(requests.requests(owner, false, null, first, ReviewFilter.ALL, 1, 20).total()).isZero();
+                assertThat(requests.requests(applicant, false, "REJECTED", first, ReviewFilter.ALL, 1, 20).total()).isZero();
                 tx.setRollbackOnly();
             });
         } finally {

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.15
+  version: 0.2.16
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -1312,7 +1312,7 @@ paths:
       - 权限与申请
       operationId: listAccessRequests
       summary: 查询本人申请或审批队列
-      description: 访问范围为已登录。scope=MINE 仅返回本人申请，可按文件和状态组合筛选。没有本人记录时返回成功空页。scope=REVIEW 需要审批权限，该范围传 fileId 返回 400。
+      description: 访问范围为已登录。scope=MINE 仅返回本人申请，可按文件和状态组合筛选。没有本人记录时返回成功空页。scope=REVIEW 需要审批权限，该范围传 fileId 返回 400。非默认的审批筛选或排序只能用于 REVIEW。按申请时间排序后按编号升序分页。
       responses:
         '200':
           description: 操作成功
@@ -1352,6 +1352,26 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/AccessRequestStatus'
+      - name: q
+        in: query
+        description: 审批范围下按申请人姓名、成员号或可见文件名查字面片段，也可查完整申请编号。
+        schema: {type: string, maxLength: 180}
+      - name: action
+        in: query
+        description: 按原申请的动作组合精确筛选。
+        schema: {type: string, enum: [VIEW, DOWNLOAD, VIEW_DOWNLOAD]}
+      - name: waitingHours
+        in: query
+        description: 仅 PENDING。已等待至少多少小时。
+        schema: {type: integer, enum: [24, 72, 168]}
+      - name: expiresWithinDays
+        in: query
+        description: 仅 APPROVED。未撤销且在未来指定天数内到期的本笔授权。
+        schema: {type: integer, enum: [1, 3, 7]}
+      - name: sort
+        in: query
+        description: 按提交时间从新到旧或从旧到新。
+        schema: {type: string, enum: [NEWEST, OLDEST], default: NEWEST}
   /access-requests/{requestId}:
     get:
       tags:

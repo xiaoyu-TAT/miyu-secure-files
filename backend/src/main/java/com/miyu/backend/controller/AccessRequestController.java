@@ -4,6 +4,7 @@ import com.miyu.backend.config.LocalWebConfiguration;
 import com.miyu.backend.enums.AccessScope;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.AccessInput;
+import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.RequestView;
@@ -50,12 +51,16 @@ public class AccessRequestController {
         return ResponseEntity.status(201).body(requests.submitted(call, submitted));
     }
 
-    /** 按状态分页查询本人的申请或审批队列。默认查本人，只有本人范围可以附加文件编号。 */
+    /** 默认查本人，仅本人可按文件编号查申请。审批筛选由服务层在核验功能权限后按状态检查。 */
     @GetMapping("/access-requests")
     Page<RequestView> requests(@RequestParam(defaultValue = "MINE") String scope,
-            @RequestParam(required = false) String status, @RequestParam(required = false) UUID fileId, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(required = false) String status, @RequestParam(required = false) UUID fileId,
+            @RequestParam(defaultValue = "") String q, @RequestParam(required = false) String action,
+            @RequestParam(required = false) Integer waitingHours, @RequestParam(required = false) Integer expiresWithinDays,
+            @RequestParam(defaultValue = "NEWEST") String sort, @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size, HttpServletRequest request) {
-        return requests.requests(LocalWebConfiguration.call(request), AccessScope.parse(scope), status, fileId, page, size);
+        return requests.requests(LocalWebConfiguration.call(request), AccessScope.parse(scope), status, fileId,
+                new ReviewFilter(q, action, waitingHours, expiresWithinDays, sort), page, size);
     }
 
     /** 撤回不会删除原始申请，也不触碰独立的直接授权。 */

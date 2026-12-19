@@ -2,6 +2,7 @@ package com.miyu.backend.repository;
 
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.entity.RequestRow;
+import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.RequestView;
 import com.miyu.backend.pojo.vo.User;
@@ -121,8 +122,9 @@ public class AccessRequestRepository {
                 .query((r, n) -> requestRow(r, now)).optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
 
-    /** 按可见范围、状态和可选文件编号分页，最新申请排在前面。计数和明细共享同一组条件。 */
-    public Page<RequestView> requests(UUID actor, boolean review, String status, UUID file, int page, int size) {
+    /** 按相同快照和同一时刻计算匹配数、分页明细与当前授权状态。排序仅使用固定片段。 */
+    public Page<RequestView> requests(UUID actor, boolean review, String status, UUID file,
+            ReviewFilter filter, int page, int size) {
         var args = new java.util.HashMap<String, Object>();
         var now = time.now();
         args.put("observedAt", now);
@@ -130,11 +132,36 @@ public class AccessRequestRepository {
         args.put("review", review);
         args.put("status", status);
         args.put("file", file == null ? null : file.toString());
-        return paged(db, REQUEST_COLUMNS, REQUEST_FROM + """
+        var where = new StringBuilder(REQUEST_FROM).append("""
                 WHERE (:review OR r.applicant_id = :actor) AND (:status IS NULL OR r.status = :status)
                     AND (:file IS NULL OR r.file_id = :file)
-                """,
-                "r.created_at DESC, r.id", args, page, size, (r, n) -> requestRow(r, now));
+                """);
+        if (review && !filter.query().isEmpty()) {
+            // 搜索使用字面包含匹配。回收后明细不显示的旧文件名，也不能用来推测搜索结果。
+            // 成员号最少六位。长度超过六位时 LPAD 不可截断，必须与 User.code 的结果一致。
+            where.append("""
+                    AND (LOCATE(:term, a.display_name)>0
+                      OR LOCATE(:term, CONCAT('M', LPAD(a.member_number, GREATEST(6, CHAR_LENGTH(a.member_number)), '0')))>0
+                      OR (f.state='ACTIVE' AND LOCATE(:term, f.name)>0)
+                      OR CAST(r.id AS CHAR CHARACTER SET utf8mb4) = :term)
+                    """);
+            args.put("term", filter.query());
+        }
+        if (review && filter.action() != null) {
+            where.append(" AND r.requested_view=:view AND r.requested_download=:download");
+            args.put("view", !"DOWNLOAD".equals(filter.action()));
+            args.put("download", !"VIEW".equals(filter.action()));
+        }
+        if (review && filter.waitingHours() != null) {
+            where.append(" AND r.created_at<=:waitingSince");
+            args.put("waitingSince", now.minusHours(filter.waitingHours()));
+        }
+        if (review && filter.expiresWithinDays() != null) {
+            where.append(" AND acl.revoked_at IS NULL AND acl.expires_at>:observedAt AND acl.expires_at<=:through");
+            args.put("through", now.plusDays(filter.expiresWithinDays()));
+        }
+        String order = review && "OLDEST".equals(filter.sort()) ? "r.created_at, r.id" : "r.created_at DESC, r.id";
+        return paged(db, REQUEST_COLUMNS, where.toString(), order, args, page, size, (r, n) -> requestRow(r, now));
     }
 
     /** 将两个动作标志还原为权限列表。待审时没有审批人，驳回时没有授权，相关字段保留为空。 */
