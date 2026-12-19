@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.22
+  version: 0.2.23
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -754,7 +754,7 @@ paths:
       - 文件与目录
       operationId: previewFile
       summary: 读取安全预览
-      description: '访问范围为具有 VIEW 权限的用户。预览可为 image/png、image/jpeg 或 text/plain。PDF 在服务端逐页转换为 PNG。DOCX、XLSX、PPTX 和 ZIP 不提供预览，有查看权时返回 415 PREVIEW_UNSUPPORTED。
+      description: '访问范围为具有 VIEW 权限的用户。预览可为 image/png、image/jpeg 或 text/plain。PDF 在服务端逐页转换为 PNG。页面缩放不请求正文，翻页须重新校验。DOCX、XLSX、PPTX 和 ZIP 不提供预览，有查看权时返回 415 PREVIEW_UNSUPPORTED。
         每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为 Cache-Control: private, no-store。撤销和到期不能收回已交付的客户端副本。'
       responses:
         '200':
@@ -1699,7 +1699,7 @@ paths:
       - 安全分享
       operationId: previewSharedFile
       summary: 预览分享文件
-      description: 以服务端生成的 PNG 作为预览。每次读取校验分享凭证、绑定接收身份及其资格、分享撤销、到期、文件状态和分享策略。 已兑换会话在计数耗尽后仍可使用至失效。配置水印时返回有水印的预览产物。不支持预览时返回 415
+      description: 以服务端生成的 PNG 作为预览。仅在本地缩放已返回的页面，不触发兑换。每次读取校验分享凭证、绑定接收身份及其资格、分享撤销、到期、文件状态和分享策略。 已兑换会话在计数耗尽后仍可使用至失效。配置水印时返回有水印的预览产物。不支持预览时返回 415
         PREVIEW_UNSUPPORTED。 再校验创建者当前有效能力及已记载的终止状态。因创建者失权终止返回 410 SHARE_UNAVAILABLE， details.status=REVOKED
         且 details.reasonCode=CREATOR_PERMISSION_LOST。 被单独撤销的受邀账号不能再兑换或使用旧凭证，返回 403 SHARE_INVITATION_REVOKED。
       responses:

@@ -173,8 +173,6 @@ h1, h2, p { margin: 0; }
 .workflow-list small, .table-scroll small { color: var(--muted); font-size: .8rem; }
 .review-list h3 { margin: 0 0 6px; font-size: 1rem; }
 .review-list .workflow-actions { margin-top: 10px; }
-.preview-text { white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); background: var(--field); padding: 14px; border-radius: 8px; }
-.preview-image { max-width: 100%; max-height: 540px; object-fit: contain; }
 /* 审计明细等宽表格仅在自身容器内横向滚动，侧栏和其他面板保留原位。 */
 .table-scroll { overflow-x: auto; }
 .table-scroll table { border-collapse: collapse; width: 100%; text-align: left; }

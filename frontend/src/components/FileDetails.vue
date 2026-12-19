@@ -7,6 +7,7 @@ import ShareForm from './ShareForm.vue'
 import CopyField from './CopyField.vue'
 import FileVersions from './FileVersions.vue'
 import FileItemDialog from './FileItemDialog.vue'
+import DocumentPreview from './DocumentPreview.vue'
 import FileProtection from './FileProtection.vue'
 import type { IntegrityCheck } from '../api/workflow'
 import FileGrants from './FileGrants.vue'
@@ -46,6 +47,7 @@ const loading = ref(true)
 const busy = ref(false)
 const reason = ref('')
 const wanted = ref('VIEW')
+const previewTrigger = ref<HTMLButtonElement>()
 const previewText = ref<string>()
 const previewImage = ref('')
 const currentPage = ref(1)
@@ -285,6 +287,12 @@ function apply() {
   })
 }
 
+/** 仅主动关闭时归还焦点。失权或卸载时不能再聚焦已经失效的入口。 */
+function closePreview() {
+  clearPreview()
+  previewTrigger.value?.focus()
+}
+
 /** 按页请求预览。只按纯文本或受支持图片展示，正文读取期间如切换文件就丢弃旧结果。 */
 function preview(page = 1) {
   return run('preview', async ticket => {
@@ -351,20 +359,15 @@ function download() {
     <p v-if="file.integrityStatus === 'FAILED'" class="notice">此版本已暂停交付，请联系所有者复检。</p>
     <p v-if="!file.previewAvailable" class="muted">此格式不支持在线预览，获准后可下载原件。</p>
     <div class="workflow-actions">
-      <button v-if="file.previewAvailable && file.integrityStatus !== 'FAILED'" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
+      <button v-if="file.previewAvailable && file.integrityStatus !== 'FAILED'" ref="previewTrigger" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
       <button v-if="canDownload && file.integrityStatus !== 'FAILED'" class="primary-button" :disabled="busy || loading" @click="download">下载文件</button>
       <button v-if="!fromKnowledge && (file.permissions.includes('EDIT') || file.permissions.includes('DELETE'))" class="secondary-button"
         :disabled="busy || loading" @click="editing = true">管理文件</button>
       <button class="secondary-button" :disabled="busy || loading" @click="load()">刷新权限</button>
     </div>
     <FileNotice v-if="problem && (problem.action === 'preview' || problem.action === 'download')" :problem="problem" />
-    <pre v-if="previewText !== undefined" class="preview-text">{{ previewText }}</pre>
-    <img v-if="previewImage" :src="previewImage" alt="文件预览" class="preview-image" />
-    <div v-if="pageCount > 1" class="workflow-actions" aria-label="PDF 预览分页">
-      <button class="secondary-button" :disabled="busy || currentPage <= 1" @click="preview(currentPage - 1)">上一页</button>
-      <span>第 {{ currentPage }} / {{ pageCount }} 页</span>
-      <button class="secondary-button" :disabled="busy || currentPage >= pageCount" @click="preview(currentPage + 1)">下一页</button>
-    </div>
+    <DocumentPreview :image="previewImage" :text="previewText" alt="文件预览" :busy="busy || loading"
+      :page="currentPage" :total="pageCount" @turn="preview" @close="closePreview" />
     <template v-if="!fromKnowledge && file.owner.id === accountId">
       <div v-if="file.requestApplicant && file.requestApplicant.id === file.requestApplicantId" class="designated">
         <p>指定申请人　<strong>{{ memberLabel(file.requestApplicant) }}</strong></p>

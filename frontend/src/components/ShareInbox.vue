@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, api, errorMessage, inspectShare, readShare, redeemShare } from '../api/workflow'
+import DocumentPreview from './DocumentPreview.vue'
 import { displayTime } from './workflowLabels'
 import type { Capabilities, ShareAccess, ShareEntry } from '../api/workflow'
 
@@ -13,6 +14,7 @@ const entry = ref<ShareEntry>()
 const access = ref<ShareAccess>()
 const attachmentOnly = ref<string[]>([])
 const password = ref('')
+const previewTrigger = ref<HTMLButtonElement>()
 const preview = ref('')
 const page = ref(1)
 const total = ref(1)
@@ -55,6 +57,11 @@ function checkDeadline() {
 function clearPreview() {
   if (preview.value) URL.revokeObjectURL(preview.value)
   preview.value = ''
+}
+
+function closePreview() {
+  clearPreview()
+  previewTrigger.value?.focus()
 }
 
 onBeforeUnmount(() => {
@@ -138,11 +145,12 @@ function read(mode: 'preview' | 'download', requested = 1) {
   if (!access.value) return
   const { accessTicket, fileName } = access.value
   return run(async () => {
+    // 翻页及手动重新预览时先收起旧图，过期、断线或迟到响应都不能留下上一页。
+    if (mode === 'preview') clearPreview()
     const result = await readShare(props.linkToken, accessTicket, mode, requested)
     checkDeadline()
     if (!active || !access.value || access.value.accessTicket !== accessTicket) return
     if (mode === 'preview') {
-      clearPreview()
       preview.value = URL.createObjectURL(result.blob)
       page.value = result.page
       total.value = result.total
@@ -178,17 +186,13 @@ function read(mode: 'preview' | 'download', requested = 1) {
       <p>{{ access.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }}</p>
       <div class="workflow-actions">
         <button v-if="!attachmentOnly.includes(access.fileName.split('.').at(-1)?.toLowerCase() ?? '')"
-          class="secondary-button" :disabled="busy" @click="read('preview')">预览分享文件</button>
+          ref="previewTrigger" class="secondary-button" :disabled="busy" @click="read('preview')">预览分享文件</button>
         <p v-else class="muted">此格式仅提供附件下载。</p>
         <button v-if="access.permission === 'DOWNLOAD'" class="primary-button" :disabled="busy"
           @click="read('download')">下载分享文件</button>
       </div>
-      <img v-if="preview" :src="preview" class="preview-image" alt="分享文件预览" />
-      <div v-if="preview && total > 1" class="workflow-actions" aria-label="分享预览分页">
-        <button class="secondary-button" :disabled="busy || page <= 1" @click="read('preview', page - 1)">上一页</button>
-        <span>第 {{ page }} / {{ total }} 页</span>
-        <button class="secondary-button" :disabled="busy || page >= total" @click="read('preview', page + 1)">下一页</button>
-      </div>
+      <DocumentPreview :image="preview" alt="分享文件预览" :page="page" :total="total" :busy="busy"
+        @turn="read('preview', $event)" @close="closePreview" />
     </template>
   </section>
 </template>

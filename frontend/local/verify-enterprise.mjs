@@ -150,6 +150,12 @@ async function exerciseFile(owner, reader, approver) {
   await button(reader,'查看正文').click()
   await reader.getByText('合成报价 第1版').waitFor()
   assert.equal(await button(reader,'下载文件').count(),0)
+  stage = 'reader_text'
+  const textBox = reader.getByRole('region', {name:'文件预览内容', exact:true})
+  assert(await textBox.evaluate(el => document.activeElement === el))
+  await textBox.press('Escape')
+  assert.equal(await textBox.count(), 0)
+  assert(await button(reader,'查看正文').evaluate(el => document.activeElement === el))
   stage = 'pending_reminder'
   await button(approver,'协作提醒').click()
   await approver.getByRole('button', {name: /待我审批.*1 份/}).click()
@@ -215,6 +221,46 @@ async function exerciseFile(owner, reader, approver) {
   await reader.setViewportSize({width:320,height:640})
   assert(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
   await reader.setViewportSize({width:1440,height:960})
+  stage = 'revoke_view_only'
+  await link(reader,filename).click()
+  await button(reader,'查看正文').click()
+  await reader.getByText('合成报价 第1版').waitFor()
+  await button(owner,'刷新权限').click()
+  await owner.getByText('下载 · 有效',{exact:true}).waitFor()
+  const viewRow = owner.getByRole('listitem').filter({has:owner.getByText('查看 · 有效',{exact:true})})
+  await button(viewRow,'撤销授权').click()
+  await button(viewRow,'确认撤销授权').click()
+  await owner.getByText(/的这项授权。其他授权/).waitFor()
+  // 下载授权仍在，但查看已撤销。必须拿旧页真正请求一次，不能只检查隐藏的按钮。
+  const rejected = reader.waitForResponse(response => new URL(response.url()).pathname.endsWith('/download'))
+  await button(reader,'下载文件').click()
+  assert.equal((await rejected).status(),403)
+  await reader.getByText(/原下载授权至/).waitFor()
+  assert.equal(await reader.locator('.preview-text').count(),0)
+  assert.equal(await button(reader,'下载文件').count(),0)
+  const choices = reader.getByRole('combobox',{ name:'申请权限' })
+  await choices.waitFor()
+  const currentOptions = await choices.evaluate(el => Array.from(el.options, option => [option.value,option.text]))
+  stage = 'only_view_option'
+  assert.deepEqual(currentOptions, [['VIEW','仅查看']])
+  stage = 'restore_view_safely'
+  await reader.getByLabel('申请理由').fill('复核原报价，下载用于归档')
+  await button(reader,'提交申请').click()
+  await reader.locator('#progress-title').waitFor()
+  await approver.goto(origin + '/admin')
+  await approver.getByText(/批准后可恢复下载/).waitFor()
+  const decision = approver.getByRole('listitem').filter({hasText:filename})
+  assert.equal(await decision.getByRole('button',{name:/^批准 /}).count(),0)
+  await decision.getByRole('button',{name:/^核对批准影响/}).click()
+  await decision.locator('#approval-options select').selectOption('1')
+  await button(decision,'确认批准并恢复下载').click()
+  await approver.locator('.success-notice').waitFor()
+  await reader.reload()
+  // 这次补批 1 天，已有下载期限较长，两项的实际截止现在必须合并为较早的时刻。
+  await access.getByText(/^查看及下载至 /).waitFor()
+  const [again] = await Promise.all([reader.waitForEvent('download'), button(reader,'下载文件').click()])
+  assert.equal(readFileSync(await again.path(), 'utf8'),'合成报价 第1版')
+  await again.delete()
   stage = 'favorite'
   await link(reader,'最近使用').click()
   await title(reader,'最近使用').waitFor()
@@ -288,8 +334,8 @@ async function exerciseAudit(auditor, manager, fileId) {
   await button(auditor,'检索').click()
   const rows = auditor.locator('.audit-table tbody tr')
   await rows.filter({hasText:'下载指定版本'}).waitFor()
-  await rows.filter({hasText:'下载文件'}).waitFor()
-  await rows.filter({hasText:'批准权限申请'}).waitFor()
+  await rows.filter({hasText:'下载文件'}).filter({hasText:'授权已撤销'}).waitFor()
+  assert.equal(await rows.filter({hasText:'批准权限申请'}).count(),2)
   await rows.filter({hasText:'移入回收站'}).waitFor()
   const expected = await rows.count()
   assert(expected > 5 && expected < 50)
@@ -313,6 +359,16 @@ async function exerciseAudit(auditor, manager, fileId) {
   for (const code of ['ACCESS_REQUEST_APPROVED','FILE_DOWNLOAD','FILE_VERSION_DOWNLOAD','FILE_TRASHED','FILE_RESTORED']) {
     assert(records.some(fields => fields[3] === code))
   }
+  // 成功下载沿用原下载授权，查看依据已经换成另一笔。中间的拒绝同样保留，均指向同一版。
+  const delivery = records.filter(fields => fields[3] === 'FILE_DOWNLOAD')
+  assert.equal(delivery.length,3)
+  const permitted = delivery.filter(fields => fields[4] === 'SUCCESS')
+  assert.equal(permitted.length,2)
+  assert.equal(delivery.filter(fields => fields[4] === 'DENIED').length,1)
+  assert(permitted.every(fields => fields[12] && fields[14] && fields[15]))
+  assert.equal(permitted[0][12], permitted[1][12])
+  assert.notEqual(permitted[0][14], permitted[1][14])
+  assert.equal(new Set(delivery.map(fields => fields[15])).size,1)
   assert(!/采购报价|授权主管|协作成员|127\.0\.0\.1/.test(content))
   await auditor.getByText(/已生成 .* 条审计记录/).waitFor()
   stage = 'audit_receipt'
@@ -381,6 +437,29 @@ async function exerciseSharing(owner, member, colleague, visitor) {
     await title(page,name).waitFor()
     await page.getByText('上次核对时剩余 ' + (1 - index) + ' 次领取机会，所有收件人共用。').waitFor()
     await preview(page)
+    if (index === 0) {
+      stage = 'reader_invitation'
+      // 仅检查缩放时的业务读请求，避免后台提醒轮询干扰计数。领取次数已用尽后仍可用原凭证。
+      const reads = []
+      const track = request => {
+        if (new URL(request.url()).pathname.startsWith('/api/v1/public/shares/')) reads.push(request.method())
+      }
+      page.on('request',track)
+      await page.setViewportSize({width:320,height:844})
+      const region = page.getByRole('region',{name:'分享文件预览内容'})
+      const zoom = page.getByLabel('预览缩放')
+      await zoom.selectOption('200')
+      assert(await region.evaluate(el => el.scrollWidth >= 1.95 * el.clientWidth))
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+      await zoom.selectOption('page')
+      assert(await region.evaluate(el => el.scrollWidth <= el.clientWidth+1 && el.scrollHeight <= el.clientHeight+1))
+      await button(page,'关闭预览').click()
+      assert.equal(await region.count(),0)
+      assert(await button(page,'预览分享文件').evaluate(el => document.activeElement === el))
+      assert.deepEqual(reads,[])
+      page.off('request',track)
+      await page.setViewportSize({width:1440,height:960})
+    }
   }
   stage = 'share_acl_revoked'
   await button(owner,'撤销授权').click()
