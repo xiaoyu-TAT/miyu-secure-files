@@ -124,6 +124,73 @@ class FileWorkflowTests {
         }
     }
 
+    /**
+     * 两位主管同时批复同一笔待审申请，每个线程使用独立事务。
+     * 除了返回值，还要核对申请人、授权来源和成功、冲突两次审计。
+     */
+    @Test
+    void concurrentApproversCanIssueOnlyOneGrant() throws Exception {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), applicant = UUID.randomUUID();
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            seed(fixtures, department, owner, applicant, first, UUID.randomUUID());
+            addAccount(fixtures, department, second, "ADMIN");
+            byte[] contents = "synthetic quote".getBytes(StandardCharsets.UTF_8);
+            var file = fileService.upload(call(owner), "并发复核.txt", contents, "INTERNAL", applicant);
+            var request = accessRequests.request(call(applicant), file.id(), true, true, "合成复核");
+            var last = START.plus(Duration.ofDays(30));
+            // 允许恰好 30 天，多一微秒即拒绝，拒绝后仍须可以批复同一申请。
+            for (var invalid : List.of(START.minusSeconds(1), START, last.plusNanos(1000))) {
+                rejected(() -> approvalService.decide(call(first), request, true, invalid, null), 422, "ACL_EXPIRY_INVALID");
+            }
+            assertThat(fixtures.sql("SELECT status FROM access_requests WHERE id=?")
+                    .param(request.toString()).query(String.class).single()).isEqualTo("PENDING");
+
+            var gate = new CountDownLatch(2);
+            var attempts = List.of(first, second).stream().map(actor -> pool.<UUID>submit(() -> {
+                gate.countDown();
+                assertThat(gate.await(5, TimeUnit.SECONDS)).isTrue();
+                try {
+                    var decision = approvalService.decide(call(actor), request, true, last, null);
+                    assertThat(decision.expiresAt()).isEqualTo(last);
+                    return decision.grantId();
+                } catch (FileWorkflowException conflict) {
+                    assertThat(conflict.status()).isEqualTo(409);
+                    assertThat(conflict.code()).isEqualTo("REQUEST_DECIDED");
+                    return null;
+                }
+            })).toList();
+            var left = attempts.get(0).get(10, TimeUnit.SECONDS);
+            var right = attempts.get(1).get(10, TimeUnit.SECONDS);
+            assertThat((left == null) != (right == null)).isTrue();
+            var winner = (left == null ? second : first).toString();
+            var loser = (left == null ? first : second).toString();
+            var grantId = (left == null ? right : left).toString();
+            var issued = fixtures.sql("""
+                    SELECT a.id FROM file_acl a JOIN access_requests r ON r.id=a.source_access_request_id
+                    WHERE a.file_id=? AND r.id=? AND a.subject_id=? AND a.granted_by=?
+                      AND r.decided_by=a.granted_by AND r.status='APPROVED'
+                    """).params(file.id().toString(), request.toString(), applicant.toString(), winner)
+                    .query(String.class).list();
+            assertThat(issued).containsExactly(grantId);
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM file_acl WHERE file_id=?")
+                    .param(file.id().toString()).query(Integer.class).single()).isOne();
+            var events = fixtures.sql("""
+                    SELECT actor_id, action, outcome FROM audit_events WHERE access_request_id=?
+                     AND action IN ('ACCESS_REQUEST_APPROVED','ACCESS_DECISION_DUPLICATE')
+                    """).param(request.toString()).query((row,n) ->
+                            List.of(row.getString("actor_id"), row.getString("action"), row.getString("outcome"))).list();
+            assertThat(events).containsExactlyInAnyOrder(List.of(winner, "ACCESS_REQUEST_APPROVED", "SUCCESS"),
+                    List.of(loser, "ACCESS_DECISION_DUPLICATE", "DENIED"));
+            assertThat(fileService.download(call(applicant), file.id())).isEqualTo(contents);
+        } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
     /** 同一基准版本的并发上传只能成功一次。事务明确回滚时，私有存储不得残留新增对象。 */
     @Test
     void serializesWritersAndCleansUpRollback() throws Exception {

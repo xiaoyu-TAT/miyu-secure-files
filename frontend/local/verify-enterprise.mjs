@@ -8,7 +8,7 @@ import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 
 const { firefox, chromium, webkit } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
-const { port, roles } = JSON.parse(readFileSync(0, 'utf8'))
+const { port, roles, samples } = JSON.parse(readFileSync(0, 'utf8'))
 assert(Number.isSafeInteger(port) && port > 1024 && port <= 65535)
 const origin = 'https://127.0.0.1:' + port
 const folder = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
@@ -660,6 +660,104 @@ async function exerciseUploadQueue(owner, reader) {
   assert.equal(await button(reader,'下载文件').count(),0)
 }
 
+/**
+ * 浏览器实际翻页，核对仅预览的访问边界。两份合成图表来自本次测试的 JVM。
+ * 刻意保持收件人的旧页面打开到换版后，确认下一次翻页会被拒绝且不遗留前一页。
+ */
+async function exercisePdf(owner, reader) {
+  const previous = owner.url()
+  const fileName = '季度明细校样.pdf'
+  const fixtures = samples.map(value => ({ name:fileName, mimeType:'application/pdf', buffer:Buffer.from(value, 'base64') }))
+  assert.equal(fixtures.length, 2)
+  stage = 'pdf_upload'
+  await link(owner,'文件工作台').click()
+  await button(owner,'上传文件').click()
+  await owner.locator('#upload-panel input[type=file]').setInputFiles(fixtures[0])
+  await owner.getByLabel('文件密级',{exact:false}).first().selectOption('INTERNAL')
+  await owner.getByRole('checkbox',{name:'我已确认最终密级'}).check()
+  await button(owner,'上传').click()
+  await title(owner,fileName).waitFor()
+
+  // 监听一次明确触发的翻页或预览。核对可解码的图片及服务返回，不记录原始链接。
+  async function preview(page, action, number) {
+    const wait = page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith('/preview'))
+    await button(page,action).click()
+    const reply = await wait
+    assert.equal(reply.status(),200)
+    await page.getByText('第 ' + number + ' / 2 页',{exact:true}).waitFor()
+    const image = page.locator('.preview-image')
+    await image.evaluate(el => el.decode())
+    assert(await image.evaluate(el => el.naturalHeight > el.naturalWidth && el.naturalWidth > 500))
+    assert.equal(reply.headers()['x-preview-page'], String(number))
+    if (action === '预览分享文件') return // 分享图片允许叠加水印，不按原图柱宽核对。
+    // 以 1 像素对应 1 个 PDF 点读取首根柱的中线。只返回黑色像素数，避免把预览图写出浏览器。
+    // 这也能识别仅页码变化而图片未替换的情况，不依赖引擎能否回读禁用缓存的响应体。
+    return image.evaluate(el => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 595
+      canvas.height = 842
+      const pen = canvas.getContext('2d')
+      pen.drawImage(el, 0, 0, canvas.width, canvas.height)
+      const line = pen.getImageData(0, 144, canvas.width, 1).data
+      let length = 0
+      for (let i = 0; i < line.length; i += 4) if (line[i] < 128 && line[i+3] > 128) length++
+      return length
+    })
+  }
+  stage = 'pdf_first'
+  const first = await preview(owner,'查看正文',1)
+  const zoom = owner.getByLabel('预览缩放')
+  await owner.setViewportSize({width:320,height:844})
+  await zoom.selectOption('200')
+  const viewport = owner.getByRole('region',{name:'文件预览内容',exact:true})
+  assert(await viewport.evaluate(el => el.scrollWidth >= el.clientWidth * 1.95))
+  assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
+  stage = 'pdf_next'
+  const second = await preview(owner,'下一页',2)
+  assert(Math.abs(first - 150) <= 1)
+  assert(Math.abs(second - 225) <= 1)
+  assert.equal(await zoom.inputValue(),'200')
+  assert(await viewport.evaluate(el => el.scrollLeft === 0 && el.scrollTop === 0))
+  assert.equal(await preview(owner,'上一页',1),first)
+  await viewport.press('Escape')
+  assert.equal(await owner.locator('.preview-image').count(),0)
+  assert(await button(owner,'查看正文').evaluate(el => document.activeElement === el))
+  await owner.setViewportSize({width:1440,height:960})
+
+  stage = 'pdf_share'
+  const form = owner.locator('#share-create')
+  await button(form,'设置限时邀请').click()
+  await form.getByRole('checkbox',{name:/^协作成员 · M/}).check()
+  await button(form,'创建分享').click()
+  const invite = new URL(await form.getByLabel('一次性显示的分享链接').inputValue())
+  assert(invite.origin === origin && invite.pathname === '/s')
+  await reader.goto(invite.href)
+  await button(reader,'领取访问权限').click()
+  await preview(reader,'预览分享文件',1)
+  assert.equal(await button(reader,'下载分享文件').count(),0)
+  stage = 'pdf_revision'
+  await button(owner,'上传新版本').click()
+  await owner.locator('.version-form input[type=file]').setInputFiles(fixtures[1])
+  await owner.getByLabel('已核对权限和分享影响').check()
+  await button(owner,'确认上传新版本').click()
+  await owner.getByText(/已生成版本 2/).waitFor()
+  const revised = await preview(owner,'查看正文',1)
+  assert(Math.abs(revised - 175) <= 1)
+  assert.equal(await zoom.inputValue(),'width')
+  stage = 'pdf_old_page'
+  const wait = reader.waitForResponse(reply => new URL(reply.url()).pathname.endsWith('/preview'))
+  await button(reader,'下一页').click()
+  const denial = await wait
+  assert.equal(denial.status(),410)
+  assert.equal((await denial.json()).code,'SHARE_UNAVAILABLE')
+  assert(!denial.headers()['content-type']?.startsWith('image/'))
+  await reader.locator('main [role=alert]').first().waitFor()
+  assert.equal(await reader.locator('.preview-image').count(),0)
+  assert.equal(await button(reader,'下一页').count(),0)
+  await owner.goto(previous)
+  await title(owner,'采购报价复核.txt').waitFor()
+}
+
 async function run() {
   const owner = await workspace('owner','文件工作台')
   stage = 'seed'
@@ -671,6 +769,7 @@ async function run() {
   const fileId = await exerciseFile(owner, pages.applicant, pages.admin)
   await exerciseAudit(pages.auditor, pages.admin, fileId)
   await exerciseSharing(owner, pages.applicant, pages.admin, pages.auditor)
+  await exercisePdf(owner, pages.applicant)
   // 角色调整只在本轮临时数据库中执行。隐藏分享菜单不应导致文件授权消失。
   const manager = pages.superadmin
   stage = 'policy_preview'

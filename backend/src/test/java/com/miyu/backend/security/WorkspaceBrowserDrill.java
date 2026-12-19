@@ -4,6 +4,8 @@ import com.miyu.backend.config.LocalDemoAccounts;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.service.RolePolicyService;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -12,6 +14,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,6 +89,28 @@ class WorkspaceBrowserDrill {
         assertThat(drive(0)).isEqualTo("passed");
     }
 
+    /**
+     * 生成两页清晰可区分的合成图表。每版、每页都有不同的柱长，浏览器可以直接对照
+     * 预览产物的差异。使用 PDF 矢量矩形，不依赖宿主机字体或仓库中的样例附件。
+     */
+    private static byte[] chart(int revision) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var doc = new PDDocument()) {
+            for (int page = 1; page <= 2; page++) {
+                var sheet = new PDPage(PDRectangle.A4);
+                doc.addPage(sheet);
+                try (var pen = new PDPageContentStream(doc, sheet)) {
+                    for (int row = 0; row < 5; row++) {
+                        pen.addRect(60, 680 - row * 110, 50 + row * 35 + page * 75 + revision * 25, 36);
+                        pen.fill();
+                    }
+                }
+            }
+            doc.save(bytes);
+        }
+        return bytes.toByteArray();
+    }
+
     /** 普通演练与可选的分享测量共用一次性浏览器身份。测量只使用文件所有者。 */
     private String drive(int rows) throws Exception {
         // 口令不离开 JVM。每一份刷新凭据仅在子进程标准输入中传递一次，不使用命令行、文件或日志。
@@ -94,6 +122,8 @@ class WorkspaceBrowserDrill {
                     false, UUID.randomUUID(), "127.0.0.1");
             cookies.put(name, login.refreshToken());
         }
+        // 仅功能演练在内存传递两份合成 PDF。分享规模测量不读取或创建任何验收附件。
+        var samples = rows > 0 ? List.<byte[]>of() : List.of(chart(1), chart(2));
         var driver = new ProcessBuilder("node", env.getRequiredProperty("MIYU_WORKSPACE_SCRIPT"));
         driver.environment().clear();
         for (String key : List.of("PATH", "HOME", "LANG", "MIYU_PLAYWRIGHT_DIR",
@@ -104,7 +134,7 @@ class WorkspaceBrowserDrill {
         var browser = driver.start();
         try {
             try (var stdin = browser.getOutputStream()) {
-                stdin.write(json.writeValueAsBytes(Map.of("port", port, "roles", cookies, "rows", rows)));
+                stdin.write(json.writeValueAsBytes(Map.of("port", port, "roles", cookies, "rows", rows, "samples", samples)));
             }
             assertThat(browser.waitFor(rows > 0 ? 900 : 180, TimeUnit.SECONDS)).isTrue();
             var result = new String(browser.getInputStream().readNBytes(256), StandardCharsets.US_ASCII).strip();
