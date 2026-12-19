@@ -53,5 +53,7 @@ public record AuditView(
         // 角色策略。按事件发生时的版本解释权限变化
         String policyRoleId,                         // 本次策略调整涉及的角色代码
         Long policyVersion,                          // 记录事件时的策略版本号，用于区分同一角色的多次调整
-        List<String> policyMenus                     // 当时策略中的工作台菜单代码，普通事件返回空列表
+        List<String> policyMenus,                    // 策略保存时的菜单
+        Integer exportRows,                          // 成功生成 CSV 的数据条数，不含表头
+        List<String> exportFilters                   // 导出时匹配条件的维度，不含实际输入
 ) {}

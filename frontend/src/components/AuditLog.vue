@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AuditExport from './AuditExport.vue'
 import PaginationControls from './PaginationControls.vue'
 import { api, ApiError, errorMessage, securityLevelNames } from '../api/workflow'
 import type { Audit, Page } from '../api/workflow'
@@ -10,6 +11,7 @@ import { actionLabels, auditObjectName, auditSearchIds, outcomeLabels, policyTex
 // 审计页只负责呈现和检索已有事件。编号保留给追踪使用，列表优先展示操作和涉及的业务对象。
 const emit = defineEmits<{ sessionExpired: [] }>()
 const props = defineProps<{
+  canExport?: boolean    // 仅展示可导出入口，服务端检查查阅与导出两项权限
   canOpenEvents?: boolean // 有普通审计入口及权限时允许从拒绝事件查看完整经过
   deniedOnly?: boolean  // 拒绝事件专页固定使用 DENIED，通用检索页允许选择其他结果
 }>()
@@ -36,6 +38,12 @@ const filterDescription = computed(() => {
 })
 const canClear = computed(() => [applied.value, filters.value].some(item =>
   item.q || item.action || item.from || item.to || (!props.deniedOnly && item.outcome)))
+const exportLabels: Record<string,string> = {
+  Q: '关键词', CATEGORY: '类别', ACTION: '动作', OUTCOME: '结果', RISK: '风险',
+  ACTOR: '操作人', FROM: '起始时间', TO: '结束时间',
+}
+const edited = computed(() => (Object.keys(applied.value) as (keyof Filters)[])
+  .some(key => filters.value[key].trim() !== applied.value[key].trim()))
 const size = 50
 const page = ref(1)
 const total = ref(0)
@@ -74,6 +82,17 @@ function boundary(date: string, nextDay = false) {
   return new Date(midnight + (nextDay ? 86_400_000 : 0)).toISOString()
 }
 
+/** 导出复用列表已经提交的范围。独立生成参数，避免把页码带入整批附件。 */
+function selection() {
+  const { action, outcome, from, to, q } = applied.value
+  const params = new URLSearchParams({ q: q.trim() })
+  if (action) params.set('action', action)
+  if (outcome) params.set('outcome', outcome)
+  if (from) params.set('from', boundary(from))
+  if (to) params.set('to', boundary(to, true))
+  return params
+}
+
 /** 取当前筛选条件下的指定页。每轮递增序号，迟到的响应和错误都不得覆盖新结果，页码越界时重查末页。 */
 async function find(at = page.value) {
   const ticket = ++generation
@@ -82,12 +101,9 @@ async function find(at = page.value) {
   entries.value = []
   page.value = at
   try {
-    const { action, outcome, from, to, q } = applied.value
-    const params = new URLSearchParams({ page: String(at), size: String(size), q: q.trim() })
-    if (action) params.set('action', action)
-    if (outcome) params.set('outcome', outcome)
-    if (from) params.set('from', boundary(from))
-    if (to) params.set('to', boundary(to, true))
+    const params = selection()
+    params.set('page', String(at))
+    params.set('size', String(size))
     const result = await api<Page<Audit>>(`/audit-events?${params}`)
     if (ticket !== generation) return
     const last = Math.max(1, Math.ceil(result.total / size))
@@ -217,6 +233,8 @@ watch([() => route.path, () => route.query, () => route.hash, () => props.denied
         <span v-if="filterDescription" class="applied-filters">{{ filterDescription }}</span>
         <button v-if="canClear" type="button" class="reset-filters" :disabled="loading" @click="search(true)">清除筛选</button>
       </template>
+      <AuditExport v-if="canExport && !loading && !message && total > 0" :params="selection().toString()" :total="total"
+        :scope="related ? related.kind + '联查' : filterDescription" :dirty="edited" @session-expired="emit('sessionExpired')" />
     </div>
     <p v-if="message" class="notice" role="alert">审计记录读取失败。{{ message }} <button class="secondary-button" @click="find()">重试</button></p>
     <div v-if="entries.length" class="table-scroll">
@@ -253,6 +271,10 @@ watch([() => route.path, () => route.query, () => route.hash, () => props.denied
                   <button v-if="entry.shareId" class="secondary-button" @click="follow('分享', entry.shareId, entry.id)">查看此分享的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
                 </div>
                 <dl class="audit-details">
+                  <template v-if="entry.action === 'AUDIT_EXPORT'">
+                    <div v-if="entry.exportRows != null"><dt>导出条数</dt><dd>{{ entry.exportRows }}</dd></div>
+                    <div><dt>筛选维度</dt><dd>{{ entry.exportFilters?.map(key => exportLabels[key] ?? key).join('、') || '全部记录' }}</dd></div>
+                  </template>
                   <template v-if="entry.action === 'ROLE_POLICY_UPDATED'">
                     <div v-if="entry.policyRoleId"><dt>角色编号</dt><dd><code>{{ entry.policyRoleId }}</code></dd></div>
                     <div v-if="entry.policyVersion != null"><dt>生效版本</dt><dd>{{ entry.policyVersion }}</dd></div>

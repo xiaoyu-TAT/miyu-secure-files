@@ -4,6 +4,8 @@ import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.entity.Account;
 import com.miyu.backend.pojo.vo.Audit;
+import com.miyu.backend.pojo.dto.AuditFilter;
+import com.miyu.backend.pojo.vo.AuditExport;
 import com.miyu.backend.pojo.vo.AuditSummary;
 import com.miyu.backend.pojo.vo.AuditView;
 import com.miyu.backend.pojo.vo.Page;
@@ -11,7 +13,9 @@ import com.miyu.backend.repository.AuditRepository;
 import com.miyu.backend.repository.UserRepository;
 import com.miyu.backend.security.FileAccessPolicy;
 import com.miyu.backend.service.AuditService;
-import com.miyu.backend.utils.SearchTerm;
+import com.miyu.backend.repository.AuditEventRepository;
+import com.miyu.backend.utils.AuditCsv;
+import com.miyu.backend.utils.BusinessTime;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -31,7 +35,13 @@ public class AuditServiceImpl implements AuditService {
     private final UserRepository users;
     private final FileAccessPolicy access;
 
-    public AuditServiceImpl(AuditRepository audits, UserRepository users, FileAccessPolicy access) {
+    private final AuditEventRepository events;
+    private final BusinessTime time;
+
+    public AuditServiceImpl(AuditRepository audits, UserRepository users, FileAccessPolicy access,
+                            AuditEventRepository events, BusinessTime time) {
+        this.events = events;
+        this.time = time;
         this.audits = audits;
         this.users = users;
         this.access = access;
@@ -52,8 +62,27 @@ public class AuditServiceImpl implements AuditService {
     public Page<AuditView> audit(RequestContext call, String query, String category, String action, String outcome,
                                  String risk, String actor, Instant start, Instant end, int page, int size) {
         access.requirePermission(call, "VIEW_AUDIT");
-        return audits.audit(SearchTerm.normalize(query), category, action, outcome, risk,
-                actor == null ? null : SearchTerm.normalize(actor), start, end, page, size);
+        var filter = new AuditFilter(query, category, action, outcome, risk, actor, start, end).checked();
+        return audits.audit(filter.query(), category, action, outcome, risk, filter.actor(), start, end, page, size);
+    }
+
+    /**
+     * 导出只在内存中编码，查询一次取得完整快照，再写本次事件。
+     * 编码大批数据可能耗时，交付前按 READ_COMMITTED 再查权限。拒绝保留审计，写入失败不能发出附件。
+     */
+    @Override
+    public AuditExport export(RequestContext call, AuditFilter filter) {
+        try {
+            access.requirePermission(call, "VIEW_AUDIT", "EXPORT_AUDIT");
+            var checked = filter.checked();
+            var csv = AuditCsv.encode(audits.exportRows(checked));
+            access.requirePermission(call, "VIEW_AUDIT", "EXPORT_AUDIT");
+            events.appendExport(call, csv.count(), checked.dimensions(), null, time.now());
+            return csv;
+        } catch (FileWorkflowException failure) {
+            events.appendExport(call, null, filter.dimensions(), failure.code(), time.now());
+            throw failure;
+        }
     }
 
     /** 以审计工作台采用的上海日期为统计终点，取得当天指标及包含今天在内的七天趋势。 */

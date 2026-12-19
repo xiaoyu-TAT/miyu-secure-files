@@ -19,6 +19,7 @@ const paths: Record<string, string> = {
   more: 'M4 10h.2M10 10h.2M16 10h.2',
   trash: 'M2.8 5.5h14.4M7 5V3h6v2M5 6l.8 11h8.4L15 6M8 8.5v6M12 8.5v6',
   document: 'M5 2.5h6.5l4 4v11H5z M11 3v4h4 M7.5 10.5h5.5m-5.5 3h4',
+  download: 'M10 3v10m-4-4 4 4 4-4 M3 13v3h14v-3',
   upload: 'M10 13V3.5 M6.2 7.3 10 3.5l3.8 3.8 M3.5 12.5v3.2a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3.2',
   refresh: 'M16.5 8a6.8 6.8 0 1 0-.2 4.7 M16.6 3.5V8h-4.5',
   'chevron-right': 'm8 5 5 5-5 5',

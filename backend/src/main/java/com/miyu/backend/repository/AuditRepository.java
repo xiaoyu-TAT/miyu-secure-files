@@ -1,6 +1,9 @@
 package com.miyu.backend.repository;
 
+import com.miyu.backend.pojo.dto.AuditFilter;
+import com.miyu.backend.pojo.vo.AuditExportRow;
 import com.miyu.backend.pojo.vo.Audit;
+import com.miyu.backend.utils.AuditCsv;
 import com.miyu.backend.pojo.vo.AuditDay;
 import com.miyu.backend.pojo.vo.AuditKnowledgeSource;
 import com.miyu.backend.pojo.vo.AuditSummary;
@@ -86,10 +89,22 @@ public class AuditRepository {
      */
     public Page<AuditView> audit(String query, String category, String action, String outcome, String risk, String actor,
                           Instant start, Instant end, int page, int size) {
+        var selection = select(query, category, action, outcome, risk, actor, start, end);
+        // 只有在线明细需要当前的展示名。导出复用筛选，不复用包含个人资料的列。
+        return paged(db, "SELECT e.*, a.display_name AS actor_name, COALESCE(role_target.name, f.name) AS target_name ",
+                selection.from(), ORDER, selection.args(), page, size, AuditRepository::auditRow);
+    }
+
+    private record Selection(String from, java.util.Map<String, Object> args) {}
+    private static final String ORDER = "e.occurred_at DESC, e.id";
+
+    /** 列表及导出共用匹配范围和顺序，防止同一个关键词在两处返回不同对象。 */
+    private static Selection select(String query, String category, String action, String outcome, String risk,
+                                    String actor, Instant start, Instant end) {
         String from = """
                 FROM audit_events e LEFT JOIN accounts a ON a.id = e.actor_id LEFT JOIN file_entries f ON f.id = e.target_id
                 LEFT JOIN roles role_target ON role_target.id = e.policy_role_id
-                WHERE (:q = '' OR :asciiQuery IN (e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
+                WHERE (:q = '' OR :asciiQuery IN (e.id, e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
                     e.classification_request_id, e.policy_role_id, e.view_acl_id, e.view_request_id, e.version_id, e.source_version_id, e.check_id, e.alert_id)
                     OR LOCATE(:asciiQuery, e.action) > 0 OR LOCATE(:q, a.display_name) > 0 OR LOCATE(:q, f.name) > 0
                     OR LOCATE(:q, role_target.name) > 0)
@@ -111,11 +126,30 @@ public class AuditRepository {
         args.put("asciiActor", asciiTerm(actor));
         args.put("start", start == null ? null : LocalDateTime.ofInstant(start, ZoneOffset.UTC));
         args.put("end", end == null ? null : LocalDateTime.ofInstant(end, ZoneOffset.UTC));
-        // 角色配置事件优先展示角色名称，文件事件展示文件名。名称来自当前关联表，权限列表取事件当时的快照。
-        return paged(db, "SELECT e.*, a.display_name AS actor_name, COALESCE(role_target.name, f.name) AS target_name ", from, "e.occurred_at DESC, e.id",
-                args, page, size, AuditRepository::auditRow);
+        return new Selection(from, args);
     }
 
+    /** 一次查询至多取上限加一行作为超限信号，不分页拼接，也不读取文件名、IP 或问答来源。 */
+    public List<AuditExportRow> exportRows(AuditFilter filter) {
+        var s = select(filter.query(), filter.category(), filter.action(), filter.outcome(), filter.risk(),
+                filter.actor(), filter.start(), filter.end());
+        return db.sql("""
+                SELECT e.id, e.occurred_at, e.category, e.action, e.outcome, e.risk, e.reason_code, e.actor_id,
+                       e.subject_id, e.target_id, e.request_id, e.access_request_id, e.acl_id, e.view_request_id,
+                       e.view_acl_id, e.version_id, e.source_version_id, e.preview_page, e.share_id, e.check_id,
+                       e.alert_id, e.permissions, e.expires_at, e.policy_role_id, e.policy_version,
+                       e.classification_request_id, e.export_rows
+                """ + s.from() + " ORDER BY " + ORDER + " LIMIT :limit")
+                .params(s.args()).param("limit", AuditCsv.MAX_ROWS + 1)
+                .query((r, n) -> new AuditExportRow(id(r,"id"), instant(r,"occurred_at"), r.getString("category"),
+                        r.getString("action"), r.getString("outcome"), r.getString("risk"), r.getString("reason_code"),
+                        id(r,"actor_id"), id(r,"subject_id"), id(r,"target_id"), id(r,"request_id"),
+                        id(r,"access_request_id"), id(r,"acl_id"), id(r,"view_request_id"), id(r,"view_acl_id"),
+                        id(r,"version_id"), id(r,"source_version_id"), r.getObject("preview_page",Integer.class),
+                        id(r,"share_id"), id(r,"check_id"), id(r,"alert_id"), stringArray(r.getString("permissions")),
+                        instant(r,"expires_at"), r.getString("policy_role_id"), r.getObject("policy_version",Long.class),
+                        id(r,"classification_request_id"), r.getObject("export_rows",Integer.class))).list();
+    }
 
     /** 编号与动作只接受 ASCII。遇到中文时跳过这些列的比较，仍允许按中文名称匹配。 */
     private static String asciiTerm(String term) {
@@ -135,7 +169,8 @@ public class AuditRepository {
                 stringArray(r.getString("permissions")), instant(r, "expires_at"), r.getString("classification_status"),
                 r.getString("confirmed_security_level"), id(r, "classification_request_id"),
                 r.getString("knowledge_scope"), knowledgeSources(r.getString("knowledge_sources")),
-                r.getString("policy_role_id"), r.getObject("policy_version", Long.class), stringArray(r.getString("policy_menus")));
+                r.getString("policy_role_id"), r.getObject("policy_version", Long.class), stringArray(r.getString("policy_menus")),
+                r.getObject("export_rows",Integer.class), stringArray(r.getString("export_filters")));
     }
 
     /** 审计快照是写入时的代码列表。保留当时的文件或功能代码，空值对应没有策略菜单的普通事件。 */

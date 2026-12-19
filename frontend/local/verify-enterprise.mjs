@@ -195,6 +195,61 @@ async function exerciseFile(owner, reader, approver) {
   await title(reader,'我的收藏').waitFor()
   await reader.waitForLoadState('networkidle')
   assert.equal(await link(reader, filename).count(),0)
+  return new URL(address).pathname.split('/').at(-1)
+}
+
+/** 在真实业务轨迹上核对列表、导出的附件和导出本身的事件。仅在内存核对合成数据。 */
+async function exerciseAudit(auditor, manager, fileId) {
+  stage = 'audit_search'
+  await link(auditor,'事件检索').click()
+  await title(auditor,'事件检索').waitFor()
+  const query = auditor.getByLabel('检索审计记录')
+  const csv = button(auditor,'导出 CSV')
+  await csv.waitFor()
+  await query.fill(fileId)
+  await auditor.getByText('筛选条件有修改，请先检索。').waitFor()
+  assert(await csv.isDisabled())
+  await button(auditor,'检索').click()
+  const rows = auditor.locator('.audit-table tbody tr')
+  await rows.filter({hasText:'下载指定版本'}).waitFor()
+  await rows.filter({hasText:'批准权限申请'}).waitFor()
+  await rows.filter({hasText:'移入回收站'}).waitFor()
+  const expected = await rows.count()
+  assert(expected > 5 && expected < 50)
+  stage = 'audit_preview'
+  await csv.click()
+  await auditor.getByRole('region',{name:'核对导出范围'}).waitFor()
+  for (const width of [320,390,1440]) {
+    await auditor.setViewportSize({width,height:844})
+    assert(await auditor.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+  }
+  await button(auditor,'取消').click()
+  await csv.click()
+  stage = 'audit_download'
+  const [result] = await Promise.all([auditor.waitForEvent('download'),button(auditor,'确认导出').click()])
+  assert.equal(result.suggestedFilename(),'miyu-audit.csv')
+  const content = readFileSync(await result.path(), 'utf8')
+  await result.delete()
+  const records = content.trimEnd().split('\r\n').slice(1).map(line => line.split(','))
+  assert.equal(records.length, expected)
+  assert(records.every(fields => fields.length === 27 && fields[9] === fileId))
+  for (const code of ['ACCESS_REQUEST_APPROVED','FILE_VERSION_DOWNLOAD','FILE_TRASHED','FILE_RESTORED']) {
+    assert(records.some(fields => fields[3] === code))
+  }
+  assert(!/采购报价|授权主管|协作成员|127\.0\.0\.1/.test(content))
+  await auditor.getByText(/已生成 .* 条审计记录/).waitFor()
+  stage = 'audit_receipt'
+  await query.fill('')
+  await auditor.getByLabel('操作类型').selectOption('AUDIT_EXPORT')
+  await button(auditor,'检索').click()
+  await rows.filter({hasText:'导出审计记录'}).first().waitFor()
+  await rows.first().locator('summary').click()
+  await rows.first().getByText('关键词',{exact:true}).waitFor()
+  await rows.first().getByText(String(expected),{exact:true}).waitFor()
+  stage = 'audit_read_only'
+  await manager.goto(origin + '/auditor')
+  await manager.locator('.audit-table tbody tr').first().waitFor()
+  assert.equal(await button(manager,'导出 CSV').count(),0)
 }
 
 /** 相同问题在授权前后、撤回后和换版后重复提交。检查服务响应本身，不以空白页面代替权限判定。 */
@@ -281,7 +336,8 @@ async function run() {
   await workspace('admin','审批工作台')
   await workspace('auditor','审计概览')
   await workspace('superadmin','角色与权限')
-  await exerciseFile(owner, pages.applicant, pages.admin)
+  const fileId = await exerciseFile(owner, pages.applicant, pages.admin)
+  await exerciseAudit(pages.auditor, pages.admin, fileId)
   // 角色调整只在本轮临时数据库中执行。隐藏分享菜单不应导致文件授权消失。
   const manager = pages.superadmin
   stage = 'policy_preview'

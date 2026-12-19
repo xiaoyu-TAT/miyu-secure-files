@@ -3,6 +3,7 @@ import type { Audit } from '../api/workflow'
 // 列表文案与审计事件码分开维护。历史记录和接口仍使用原码，新增事件漏配时可在追踪详情核对原码。
 export const actionLabels: Readonly<Record<string, string>> = {
   LOGIN: '登录',
+  AUDIT_EXPORT: '导出审计记录',
   ROLE_POLICY_UPDATED: '更新角色权限与菜单',
   FILE_UPLOAD: '上传文件',
   FILE_FOLDER_CREATED: '新建文件夹',
@@ -61,7 +62,7 @@ export const outcomeLabels: Readonly<Record<string, string>> = {
 /** 审计详情使用事件保存时的代码。新版本增加的权限或菜单仍显示原码，便于核查历史记录。 */
 const policyLabels: Readonly<Record<string, string>> = {
   MANAGE_FILES: '文件与分享', UPLOAD_FILES: '上传文件', REQUEST_ACCESS: '提交访问申请',
-  APPROVE_ACCESS: '审批访问申请', VIEW_AUDIT: '查阅审计', USE_KNOWLEDGE: '使用知识库',
+  APPROVE_ACCESS: '审批访问申请', VIEW_AUDIT: '查阅审计', EXPORT_AUDIT: '导出审计记录', USE_KNOWLEDGE: '使用知识库',
   MANAGE_KNOWLEDGE: '管理校园资料库', MANAGE_ROLES: '管理角色配置',
   FILES: '文件工作台', SHARES: '我的分享', APPROVALS: '审批工作台', AUDIT_OVERVIEW: '审计概览',
   AUDIT_EVENTS: '事件检索', AUDIT_DENIED: '拒绝事件', TEAM_KNOWLEDGE: '团队知识库',
@@ -100,6 +101,9 @@ export const reasonLabels: Readonly<Record<string, string>> = {
   ALREADY_AUTHORIZED: '已拥有申请的权限',
   REQUEST_PENDING: '已有同类申请待审批',
   REQUEST_DECIDED: '该申请已审批',
+  EXPORT_LIMIT_EXCEEDED: '匹配记录超过 10,000 条，未生成附件',
+  FORBIDDEN: '当前账号未获该操作授权',
+  INVALID_INPUT: '条件不符合要求',
   SELF_APPROVAL_FORBIDDEN: '无法审批自己的申请',
   SHARE_AUDIENCE_DENIED: '当前账号未受邀',
   SHARE_INVITATION_REVOKED: '收件人邀请已撤销',
@@ -138,6 +142,7 @@ const knowledgeNames: Readonly<Record<string, string>> = {
 
 /** 使用审计接口已返回的文件名和知识库范围。只有编号时显示对象类型，不额外查询资料名称。 */
 export function auditObjectName(entry: Audit): string | undefined {
+  if (entry.action === 'AUDIT_EXPORT') return entry.exportRows != null ? '审计记录 · ' + entry.exportRows + ' 条' : '审计记录'
   if (entry.knowledgeScope) return knowledgeNames[entry.knowledgeScope] ?? '知识库'
   if (entry.targetName) return entry.targetName
   if (entry.targetId) return '文件'
@@ -150,6 +155,7 @@ export function auditObjectName(entry: Audit): string | undefined {
 /** 把可在当前页面检索的编号按类型标清。知识库来源的编号另行展示，它们用途是定位资料和版本。 */
 export function auditSearchIds(entry: Audit): Array<[string, string | null]> {
   return [
+    ['事件编号', entry.id],
     ['请求编号', entry.requestId],
     ['文件编号', entry.targetId],
     ['权限申请编号', entry.accessRequestId],

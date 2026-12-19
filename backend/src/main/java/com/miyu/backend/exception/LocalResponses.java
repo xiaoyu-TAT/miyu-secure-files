@@ -36,6 +36,7 @@ class LocalResponses {
             Map.entry("DOWNLOAD_NOT_GRANTED", "当前只有查看权限。需要下载原件时，请联系文件所有者。"),
             Map.entry("ACL_REVOKED", "这项授权已撤销。"), Map.entry("ACL_EXPIRED", "这项授权已到期。"),
             Map.entry("FILE_TOO_LARGE", "文件超过单件大小限制"),
+            Map.entry("EXPORT_LIMIT_EXCEEDED", "匹配记录超过 10,000 条，请缩小筛选范围后导出"),
             Map.entry("QUOTA_EXCEEDED", "文件超过账号剩余存储配额"), Map.entry("FILE_TYPE_BLOCKED", "文件内容与允许类型不符"),
             Map.entry("REQUEST_PENDING", "相同权限已有待审申请"), Map.entry("ALREADY_AUTHORIZED", "已有该权限"),
             Map.entry("VERSION_CHANGED", "当前版本已更新，请核对最新版本后再继续"),

@@ -27,7 +27,8 @@ public class RolePolicyServiceImpl implements RolePolicyService {
     private static final List<Permission> PERMISSIONS = List.of(
             new Permission("MANAGE_FILES", "文件与分享"), new Permission("UPLOAD_FILES", "上传文件"),
             new Permission("REQUEST_ACCESS", "提交访问申请"), new Permission("APPROVE_ACCESS", "审批访问申请"),
-            new Permission("VIEW_AUDIT", "查阅审计"), new Permission("USE_KNOWLEDGE", "使用知识库"),
+            new Permission("VIEW_AUDIT", "查阅审计"), new Permission("EXPORT_AUDIT", "导出审计记录"),
+            new Permission("USE_KNOWLEDGE", "使用知识库"),
             new Permission("MANAGE_KNOWLEDGE", "管理校园资料库"), new Permission("MANAGE_ROLES", "管理角色配置"));
     private static final List<Menu> MENUS = List.of(
             new Menu("FILES", "文件工作台", "MANAGE_FILES"), new Menu("SHARES", "我的分享", "MANAGE_FILES"),
@@ -131,6 +132,7 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         }
         var permissions = new HashSet<>(update.permissions());
         if (!PERMISSIONS.stream().map(Permission::code).toList().containsAll(permissions) || permissions.contains("MANAGE_ROLES")
+                || (permissions.contains("EXPORT_AUDIT") && !permissions.contains("VIEW_AUDIT"))
                 || (permissions.contains("MANAGE_KNOWLEDGE") && !permissions.contains("USE_KNOWLEDGE"))
                 || (!permissions.contains("MANAGE_FILES")
                     && (permissions.contains("UPLOAD_FILES") || permissions.contains("REQUEST_ACCESS")))) {

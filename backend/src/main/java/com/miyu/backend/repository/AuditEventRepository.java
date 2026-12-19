@@ -15,10 +15,23 @@ import static com.miyu.backend.repository.QuerySupport.text;
 @Profile("mysql")
 public class AuditEventRepository {
 
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final JdbcClient db;
 
     public AuditEventRepository(JdbcClient db) {
         this.db = db;
+    }
+
+    /** 记录生成结果或拒绝。只写维度名称和实际条数，绝不保存搜索条件的值及导出内容。 */
+    public void appendExport(RequestContext call, Integer count, java.util.List<String> filters, String reason,
+                             LocalDateTime now) {
+        db.sql("""
+                INSERT INTO audit_events (id,request_id,category,action,outcome,risk,actor_id,reason_code,
+                    source_ip,permissions,occurred_at,export_rows,export_filters)
+                VALUES (?,?,'ADMIN','AUDIT_EXPORT',?,'MEDIUM',?,?,?,JSON_ARRAY(),?,?,?)
+                """).params(UUID.randomUUID().toString(), call.requestId().toString(),
+                        reason == null ? "SUCCESS" : "DENIED", call.actorId().toString(), reason, call.sourceIp(),
+                        now, count, JSON.writeValueAsString(filters)).update();
     }
 
     /** 从该上传者尚未使用的分级建议审计中取出的信息。 */

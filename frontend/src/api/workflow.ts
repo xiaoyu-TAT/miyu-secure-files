@@ -172,6 +172,8 @@ export interface Audit {
   // 策略变更事件保留生效版本和当时保存的完整配置，历史事件可能省略这些字段。
   policyRoleId?: string | null;         // 被调整的角色代码
   policyVersion?: number | null;        // 本次变更生效后的策略版本
+  exportRows?: number | null;           // 仅成功生成审计导出时非空，不含表头
+  exportFilters?: string[];             // 仅记录筛选维度，不包含实际输入
   policyMenus?: string[];               // 当时启用的菜单代码
   permissions?: string[];               // 事件发生时涉及的角色功能权限或文件权限
 }
@@ -462,6 +464,17 @@ export async function previewPage(id: string, page: number, version?: string, fr
   const response = await request('/files/' + id + '/preview' + readQuery(version, fromKnowledge, page))
   return { blob: await response.blob(), page: Number(response.headers.get('X-Preview-Page') ?? '1'),
     total: Number(response.headers.get('X-Preview-Pages') ?? '1') }
+}
+
+/** 审计导出使用当前会话，服务端再次核权。只接受声明为 CSV 且带合法行数的附件。 */
+export async function exportAudit(params: string, signal: AbortSignal) {
+  const response = await request('/audit-events/export?' + params, { signal })
+  const count = response.headers.get('X-Export-Count')
+  if (!/^text\/csv(?:;|$)/i.test(response.headers.get('Content-Type') ?? '') ||
+      !count || !/^\d{1,5}$/.test(count) || Number(count) > 10000) {
+    throw new Error('未收到完整的 CSV 附件，请重新检索后再试。')
+  }
+  return { blob: await response.blob(), count: Number(count) }
 }
 
 /** 通过普通文件授权请求原件。返回二进制对象，由页面选择下载文件名。 */

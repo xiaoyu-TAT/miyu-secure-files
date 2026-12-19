@@ -29,8 +29,8 @@ curl --fail --cacert backend/.local/https/ca.pem https://localhost:8443/actuator
 | `MIYU_DEMO_OWNER` | `owner` | `jw` | 上传、管理版本、分享、直接授权 |
 | `MIYU_DEMO_APPLICANT` | `applicant` | `js` | 发起申请、查进度、核对取件 |
 | `MIYU_DEMO_ADMIN` | `admin` | `sp` | 查看待审队列并处理申请 |
-| `MIYU_DEMO_AUDITOR` | `auditor` | `sj` | 查看操作记录和告警 |
-| `MIYU_DEMO_SUPERADMIN` | `superadmin` | `gl` | 配置角色和菜单、处理告警 |
+| `MIYU_DEMO_AUDITOR` | `auditor` | `sj` | 查看操作记录和告警、按条件导出 CSV |
+| `MIYU_DEMO_SUPERADMIN` | `superadmin` | `gl` | 配置角色和菜单、处理告警、导出审计记录 |
 
 角色可合并，业务权限以当前配置为准。审批和审计身份不会自动获得文件正文。企业示例首启生成 24 份 TXT，分配给不同所有者，实际可见数随账号和有效授权而异。校园新库只创建账号，已有库继续使用原资料。资料准备见[本地知识库说明](local-knowledge-retrieval.md)。
 

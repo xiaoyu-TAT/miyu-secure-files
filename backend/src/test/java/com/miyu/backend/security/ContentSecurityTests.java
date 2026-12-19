@@ -439,6 +439,91 @@ class ContentSecurityTests {
         assertThat(event.get("outcome").asString()).isEqualTo("DENIED");
     }
 
+    /** 真实 CSV 响应与查询必须对应。文件名、身份、原始条件和不规范的旧事件代码都不可写进表格。 */
+    @Test
+    void exportsOnlyPermittedAuditColumnsWithAnIndependentCapability() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var observer = login(auditor);
+        var manager = login(approver);
+        var path = "/api/v1/audit-events/export";
+        file = files.upload(call(owner), "合成复核文件.txt", BODY, "INTERNAL", reader);
+        String key = file.id().toString();
+        http.perform(get(path).secure(true)).andExpect(status().is(401));
+        send(manager, get("/api/v1/audit-events").param("q", key), 200);
+        send(manager, get(path).param("q", key), 403);
+        send(login(reader), get(path), 403);
+        send(observer, get(path).param("from",START.toString()).param("to",START.toString()), 400);
+        send(observer, get(path).param("action","非法"),400);
+        var entries = send(observer, get("/api/v1/audit-events").param("q", key).param("action","FILE_UPLOAD"),200);
+        var event = entries.get("items").get(0);
+        assertThat(send(observer, get("/api/v1/audit-events").param("q",event.path("id").asString()),200)
+                .get("total").asInt()).isOne();
+        var response = http.perform(get(path).secure(true).header("Authorization", observer.authorization())
+                        .param("q","合成复核文件").param("action", "FILE_UPLOAD").param("actor",owner.toString())
+                        .param("outcome","SUCCESS").param("from",START.toString()).param("to",START.plusSeconds(1).toString()))
+                .andExpect(status().is(200)).andReturn().getResponse();
+        assertThat(response.getContentType()).startsWith("text/csv");
+        assertThat(response.getHeader("Content-Disposition")).contains("attachment","miyu-audit.csv");
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        assertThat(response.getHeader("X-Export-Count")).isEqualTo("1");
+        String csv = new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
+        assertThat(csv).startsWith("\ufeff事件编号,发生时间（上海）").endsWith("\r\n")
+                .contains(key, "FILE_UPLOAD", event.get("id").asString(), event.get("requestId").asString())
+                .doesNotContain("合成复核文件", "合成验收账号", IP, MARKER, password);
+        assertThat(csv.lines().count()).isEqualTo(2);
+        var trace = send(observer, get("/api/v1/audit-events").param("action","AUDIT_EXPORT").param("outcome","SUCCESS"),200);
+        assertThat(trace.path("total").asInt()).isOne();
+        assertThat(trace.path("items").get(0).path("exportRows").asInt()).isOne();
+        assertThat(trace.path("items").get(0).path("exportFilters").toString())
+                .contains("ACTION","Q","FROM","TO","ACTOR","OUTCOME").doesNotContain("合成复核文件",owner.toString());
+        var empty = http.perform(get(path).secure(true).header("Authorization",observer.authorization())
+                .param("q",key).param("to", START.toString())).andExpect(status().is(200)).andReturn().getResponse();
+        assertThat(empty.getHeader("X-Export-Count")).isEqualTo("0");
+        assertThat(new String(empty.getContentAsByteArray(),StandardCharsets.UTF_8).lines().count()).isOne();
+
+        // 即使将旧格式的异常代码加入受信数据库，也不得在导出中产生公式或额外的列和行。
+        UUID legacy = UUID.randomUUID();
+        db.sql("""
+                INSERT INTO audit_events (id, request_id, category, action, outcome, reason_code, permissions, occurred_at)
+                VALUES (?,?,'FILE',?,'FAILURE',?,JSON_ARRAY('VIEW',?),?)
+                """).params(legacy.toString(), UUID.randomUUID().toString(), "=1+1", "A,B\r\nC", "+2",
+                        LocalDateTime.ofInstant(START,ZoneOffset.UTC)).update();
+        var old = http.perform(get(path).secure(true).header("Authorization", observer.authorization())
+                        .param("q",legacy.toString())).andExpect(status().is(200)).andReturn().getResponse();
+        String[] lines = new String(old.getContentAsByteArray(), StandardCharsets.UTF_8).split("\r\n");
+        assertThat(lines).hasSize(2);
+        assertThat(lines[1]).contains("VIEW").doesNotContain("=1+1", "A,B", "+2");
+        assertThat(lines[1].split(",",-1)).hasSameSizeAs(lines[0].split(",",-1));
+    }
+
+    /** 生成恰好一万条独立的合成事件，核验导出上下界。不把首次导出事件算进同一目标的结果。 */
+    @Test
+    void limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var observer = login(auditor);
+        var path = "/api/v1/audit-events/export";
+        var target = UUID.randomUUID().toString();
+        String values = "(SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4"
+                + " UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+        String insert = """
+                INSERT INTO audit_events (id,request_id,category,action,outcome,target_id,permissions,occurred_at)
+                SELECT UUID(),UUID(),'FILE','FILE_DETAIL','SUCCESS',?,JSON_ARRAY(),UTC_TIMESTAMP(6)
+                """;
+        db.sql(insert + " FROM " + values + " a CROSS JOIN " + values + " b CROSS JOIN " + values + " c CROSS JOIN "
+                + values + " d").param(target).update();
+        var full = http.perform(get(path).secure(true).header("Authorization", observer.authorization())
+                .param("q", target)).andExpect(status().is(200)).andReturn().getResponse();
+        assertThat(full.getHeader("X-Export-Count")).isEqualTo("10000");
+        assertThat(new String(full.getContentAsByteArray(), StandardCharsets.UTF_8).lines().count()).isEqualTo(10001);
+        db.sql(insert).param(target).update();
+        var denied = http.perform(get(path).secure(true).header("Authorization", observer.authorization())
+                .param("q",target)).andExpect(status().is(422)).andReturn().getResponse();
+        assertThat(denied.getHeader("Content-Disposition")).isNull();
+        assertThat(json.readTree(denied.getContentAsByteArray()).path("code").asString()).isEqualTo("EXPORT_LIMIT_EXCEEDED");
+        var events = send(observer, get("/api/v1/audit-events").param("action","AUDIT_EXPORT").param("outcome","DENIED"),200);
+        assertThat(events.path("items").get(0).path("reasonCode").asString()).isEqualTo("EXPORT_LIMIT_EXCEEDED");
+    }
+
     /** 筛选使用业务时间和完整授权区间，队列统计、页面和身份限制都必须在服务器成立。 */
     @Test
     void filtersReviewQueueBeforePagingAndHidesInactiveNames() throws Exception {

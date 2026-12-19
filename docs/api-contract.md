@@ -1,10 +1,10 @@
 # 密屿 · 接口文档
 
-版本 0.2.16。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.17。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 64 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
+下表列出本机 HTTPS 工作台已接入的 65 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
@@ -19,21 +19,21 @@
 | 我的分享 `/shares` | 创建、查询、撤销整条分享或单人邀请 | `createShare`、`listShares`、`getShare`、`revokeShare`、`revokeShareInvitation` |
 | 分享接收页 `/s` | 登录后检查邀请、领取凭证并使用分享 | `inspectShareLink`、`redeemShareLink`、`previewSharedFile`、`downloadSharedFile` |
 | 角色与权限 `/settings/roles` | 对照并维护已有角色的功能权限与菜单 | `listWorkspaceRolePolicies`、`previewWorkspaceRolePolicy`、`saveWorkspaceRolePolicy` |
-| 审计概览与事件检索 | 查七日统计、按条件分页查事件 | `getAuditSummary`、`listAuditEvents` |
+| 审计概览与事件检索 | 查七日统计、按条件分页查事件或导出脱敏 CSV | `getAuditSummary`、`listAuditEvents`、`exportAuditEvents` |
 | 知识库 `/knowledge/{scope}` | 查询授权范围、可读目录，提交单轮问题 | `listKnowledgeBases`、`listReadableKnowledgeTopics`、`askKnowledgeQuestion` |
 | 校园公开问答 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
 | 校园资料管理 | 查看状态、同步资料、管理发布版本及阅读成员 | `listHutbManagement`、`syncHutbCorpus`、`publishHutbSourceVersion`、`changeHutbReadMembership` |
 
 ### 规划中的操作
 
-其余 24 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
+其余 23 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
 
 | 设计范围 | 规划中的 operationId |
 | --- | --- |
 | 登录、工作台与个人设置 | `requestPasswordReset`、`confirmPasswordReset`、`getDashboard`、`updateProfile`、`listMyActivity` |
 | 文件复制、永久清理 | `copyFile`、`purgeTrash` |
 | 组织账号、部门与角色管理 | `listUsers`、`createUser`、`getUser`、`updateUser`、`resetUserPassword`、`listDepartments`、`createDepartment`、`updateDepartment`、`deleteDepartment`、`listRoles`、`createRole`、`updateRole`、`listPermissionCatalog` |
-| 安全策略、审计详情接口与导出 | `getSecurityPolicy`、`saveSecurityPolicy`、`getAuditEvent`、`exportAuditEvents` |
+| 安全策略、审计详情接口 | `getSecurityPolicy`、`saveSecurityPolicy`、`getAuditEvent` |
 
 ## 通用约定
 
@@ -191,7 +191,13 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 普通入口和分享入口的预览、下载均提供 `Cache-Control: private, no-store` 并重新判定服务端角色、文件及动作。拒绝返回结构化 JSON。普通文件入口尚无查看权限且不具备申请资格时返回 404，分享入口按邀请和凭证状态处理。错误体的 `requestId` 对应单次调用，`details.accessRequestId` 对应业务申请。只有具备申请资格时才返回 `requestablePermissions`。
 
-`GET /audit-events` 需要 `VIEW_AUDIT`。用 `q` 查文件名、操作人显示名、文件、申请、授权、分享编号或请求追踪号。`from` 包含起点，`to` 不含终点。闭环事件记录 `actorId`、`targetId`、`subjectId`、`accessRequestId`、`aclId`、`requestId`、动作、结果、判定原因、权限、截止时间、事件时间及来源。与事件无关的字段可按契约置空，权限置空数组。日志和审计不包含申请自由文本、文件正文、口令和令牌。
+`GET /audit-events` 需要 `VIEW_AUDIT`。用 `q` 查文件名、操作人显示名、事件、文件、申请、授权、分享编号或请求追踪号。`from` 包含起点，`to` 不含终点。闭环事件记录 `actorId`、`targetId`、`subjectId`、`accessRequestId`、`aclId`、`requestId`、动作、结果、判定原因、权限、截止时间、事件时间及来源。与事件无关的字段可按契约置空，权限置空数组。日志和审计不包含申请自由文本、文件正文、口令和令牌。
+
+### 导出审计
+
+`GET /audit-events/export` 使用列表已提交的 `q`、`category`、`action`、`risk`、`outcome`、`actor`、`from`、`to` 条件，不分页。上海日期按次日零点作为排除的上界。区间错误、非法动作代码或超长查询返回 400 `INVALID_INPUT`。缺少 `VIEW_AUDIT` 或 `EXPORT_AUDIT` 返回 403 `FORBIDDEN`，超过 10,000 条返回 422 `EXPORT_LIMIT_EXCEEDED`。
+
+成功返回 200 `text/csv;charset=UTF-8`，带 BOM 和 CRLF，附件为 `miyu-audit.csv`，`X-Export-Count` 是不含表头的行数。零匹配只返回表头。列包括事件与请求编号、上海时间、类别、动作、结果、风险、原因码、操作者与目标编号、申请及授权依据、版本与页码、分享、校验、告警、授权截止与受控权限代码。未输出自由文本。导出后可按 `AUDIT_EXPORT` 查生成与拒绝事件，`exportRows` 为实际行数或空，`exportFilters` 为条件维度名称数组，无原始查询内容。
 
 ### 版本、回收与告警
 

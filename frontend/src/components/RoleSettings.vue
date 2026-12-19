@@ -85,6 +85,7 @@ const descriptions: Record<string, string> = {
   REQUEST_ACCESS: '提交查看或下载申请',
   APPROVE_ACCESS: '处理其他成员提交的访问申请',
   VIEW_AUDIT: '查阅事件、统计和追踪记录',
+  EXPORT_AUDIT: '按筛选条件导出审计编号与结果，须同时具有查阅权限',
   USE_KNOWLEDGE: '使用当前账号可访问的知识库',
   MANAGE_KNOWLEDGE: '维护校园资料、版本及成员',
   MANAGE_ROLES: '设定其他角色的功能和菜单',
@@ -117,6 +118,7 @@ const requiredPermissions = computed(() => {
   const required = new Set(menus.value.filter(menu => draft.value.menus.includes(menu.code)).map(menu => menu.permission))
   for (const code of draft.value.permissions) {
     if (['UPLOAD_FILES', 'REQUEST_ACCESS'].includes(code)) required.add('MANAGE_FILES')
+    if (code === 'EXPORT_AUDIT') required.add('VIEW_AUDIT')
     if (code === 'MANAGE_KNOWLEDGE') required.add('USE_KNOWLEDGE')
   }
   return permissions.value.filter(permission => required.has(permission.code) && !draft.value.permissions.includes(permission.code))
@@ -159,6 +161,7 @@ function togglePermission(code: string, enabled: boolean) {
   if (enabled) next.add(code)
   else next.delete(code)
   if (!enabled) {
+    if (code === 'VIEW_AUDIT') next.delete('EXPORT_AUDIT')
     if (code === 'USE_KNOWLEDGE') next.delete('MANAGE_KNOWLEDGE')
     if (code === 'MANAGE_FILES') { next.delete('UPLOAD_FILES'); next.delete('REQUEST_ACCESS') }
     const dependent = menus.value.filter(menu => menu.permission === code).map(menu => menu.code)

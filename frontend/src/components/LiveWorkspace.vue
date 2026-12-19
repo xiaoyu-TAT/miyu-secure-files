@@ -327,7 +327,9 @@ function focusContent() { document.getElementById('main-content')?.focus() }
             @session-expired="sessionExpired" />
           <AuditOverview v-else-if="route.name === 'audit-overview'" :can-open-events="profile.menus.includes('AUDIT_EVENTS')"
             :can-open-denied="profile.menus.includes('AUDIT_DENIED')" @session-expired="sessionExpired" />
-          <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path" :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
+          <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path"
+            :can-export="profile.permissions.includes('VIEW_AUDIT') && profile.permissions.includes('EXPORT_AUDIT')"
+            :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
           <TrashWorkspace v-else-if="route.name === 'employee' && route.query.tab === 'trash'" :key="profile.id" @session-expired="sessionExpired" />
           <EmployeeFiles v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
         </template>

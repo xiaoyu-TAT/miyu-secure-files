@@ -2,6 +2,8 @@ package com.miyu.backend.service;
 
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.vo.Audit;
+import com.miyu.backend.pojo.dto.AuditFilter;
+import com.miyu.backend.pojo.vo.AuditExport;
 import com.miyu.backend.pojo.vo.AuditSummary;
 import com.miyu.backend.pojo.vo.AuditView;
 import com.miyu.backend.pojo.vo.Page;
@@ -20,6 +22,9 @@ public interface AuditService {
      */
     Page<AuditView> audit(RequestContext call, String query, String category, String action, String outcome,
                                  String risk, String actor, Instant start, Instant end, int page, int size);
+
+    /** 导出已授权的匹配结果。超限拒绝整次操作，事件在同一事务中提交。 */
+    AuditExport export(RequestContext call, AuditFilter filter);
 
     /** 按上海自然日汇总最近七天的操作。 */
     AuditSummary auditSummary(RequestContext call);

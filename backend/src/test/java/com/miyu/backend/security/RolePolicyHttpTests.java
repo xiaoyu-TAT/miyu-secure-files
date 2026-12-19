@@ -105,6 +105,7 @@ class RolePolicyHttpTests {
                 .isGreaterThanOrEqualTo(5);
         send(save("SUPER_ADMIN", 1, List.of(), List.of(), admin), 403);
         send(save(role, 1, List.of("MANAGE_ROLES"), List.of(), admin), 400);
+        send(preview(role, 1, List.of("EXPORT_AUDIT"), List.of(), admin), 400);
         send(save(role, 1, List.of("UPLOAD_FILES"), List.of(), admin), 400);
         send(save(role, 1, List.of("REQUEST_ACCESS"), List.of(), admin), 400);
         send(save(role, 1, List.of("VIEW_AUDIT"), List.of("AUDIT_EVENTS"), user), 403);
