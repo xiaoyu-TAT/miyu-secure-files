@@ -27,10 +27,10 @@ Sales sends a quote to finance for review, first granting a preview and later al
 
 ## Quick start
 
-The local launcher supports **macOS**. Install JDK 21, Maven, Node.js (20.19 or later in the 20.x line, or 22.12+), npm, OpenSSL and Docker Desktop with Compose. Run this command at the repository root.
+The local launcher supports **macOS**. Install JDK 21, Maven, Node.js (20.19 or later in the 20.x line, or 22.12+), npm, OpenSSL and Docker Desktop with Compose. Double-click **`启动企业版.command`** in Finder or run this command from the repository root.
 
 ```sh
-./启动密屿.command --enterprise
+./启动企业版.command
 ```
 
 The launcher prepares MySQL and the local certificate, builds both applications and opens the [enterprise workspace](https://127.0.0.1:9443/) once healthy. On first launch, it creates **five synthetic accounts and 24 sample files**. Each role sees its own subset. No external model key is required. If macOS does not trust the local certificate, the launcher tries to open a dedicated Firefox profile that trusts the project’s local CA.

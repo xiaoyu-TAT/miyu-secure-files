@@ -6,14 +6,14 @@
 
 项目启动器按 macOS 编写。准备 JDK 21、Maven、Node.js 20.19 以上的 20.x 或 22.12 以上版本、npm、OpenSSL、Docker Desktop 和 Docker Compose。首次构建会下载依赖、MySQL 镜像和所需的浏览器工具。自动验收还需要 Python 3.12 和本机 Firefox 测试环境。
 
-从项目根目录运行。以下入口各自有独立的配置和数据库，两个服务均限定本机回环。
+在 Finder 双击对应入口。两个服务只在本机回环地址监听，使用独立配置和数据库。
 
 | 场景 | 打开工作台 | 只启动服务 | 地址 | 私有目录 |
 |---|---|---|---|---|
-| 企业示例 | `./启动密屿.command --enterprise` | `./start.sh enterprise` | [127.0.0.1:9443](https://127.0.0.1:9443/) | `backend/.local/enterprise/` |
+| 企业示例 | 双击 `启动企业版.command` | `./start.sh enterprise` | [127.0.0.1:9443](https://127.0.0.1:9443/) | `backend/.local/enterprise/` |
 | 校园工作台 | 双击 `启动密屿.command` | `./start.sh https` | [localhost:8443](https://localhost:8443/) | `backend/.local/` |
 
-两种启动方式均可在 `.command` 后追加 `--no-open`。启动器等待服务通过健康检查后再开页面。系统未信任本机项目 CA 时，启动器为本实例准备仅导入该 CA 的独立 Firefox 配置。不要关闭证书校验。保留启动终端，用 Control+C 停止对应应用。
+在终端可用 `./启动企业版.command` 或等价的 `./启动密屿.command --enterprise`。校园入口仍是 `./启动密屿.command`。要检查服务且不打开浏览器，在任一命令末尾追加 `--no-open`。启动器等待服务通过健康检查后再开页面。系统未信任本机项目 CA 时，启动器为本实例准备仅导入该 CA 的独立 Firefox 配置。不要关闭证书校验。保留启动终端，用 Control+C 停止对应应用。
 
 ```sh
 curl --fail --cacert backend/.local/enterprise/https/ca.pem https://127.0.0.1:9443/actuator/health

@@ -27,10 +27,10 @@
 
 ## 快速开始
 
-本机启动器支持 **macOS**。准备 JDK 21、Maven、Node.js（20.x 需 20.19 以上，或使用 22.12 及以上版本）、npm、OpenSSL 和带 Compose 的 Docker Desktop。在仓库根目录运行以下命令。
+本机启动器支持 **macOS**。准备 JDK 21、Maven、Node.js（20.x 需 20.19 以上，或使用 22.12 及以上版本）、npm、OpenSSL 和带 Compose 的 Docker Desktop。在 Finder 双击 **`启动企业版.command`**，或在仓库根目录运行以下命令。
 
 ```sh
-./启动密屿.command --enterprise
+./启动企业版.command
 ```
 
 启动器准备 MySQL、证书和前后端，健康检查通过后打开 [企业工作台](https://127.0.0.1:9443/)。首启创建五个合成账号和 **24 份企业示例文件**。不同岗位会看到不同的资料。无需配置外部模型密钥。系统尚未信任本机证书时，启动器会尝试用独立的 Firefox 配置打开。详见[启动说明](docs/local-development.md#启动前)。
