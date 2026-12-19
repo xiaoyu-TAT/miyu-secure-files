@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { dateInput, memberLabel, shanghaiInstant } from './workflowLabels'
+import { useWorkspaceRead } from './workspaceRead'
 import { RouterLink } from 'vue-router'
 import { api, ApiError, createShare, errorMessage } from '../api/workflow'
 import type { Capabilities, FileView, SharePermission, User } from '../api/workflow'
@@ -10,8 +12,9 @@ const props = defineProps<{
   showShares: boolean  // 当前账号是否有分享管理入口
 }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
-const limits = ref<Capabilities>()
-const members = ref<User[]>([])
+const expire = () => emit('sessionExpired')
+const { data: limits, error: policyError, read: readPolicy } = useWorkspaceRead<Capabilities>(expire)
+const { data: members, busy: searching, error: lookupError, read: readMembers } = useWorkspaceRead<User[]>(expire)
 const selected = ref<User[]>([])
 const query = ref('')
 const permission = ref<SharePermission>(props.file.previewAvailable ? 'PREVIEW' : 'DOWNLOAD')
@@ -29,11 +32,6 @@ const error = ref('')
 const status = ref('')
 const busy = ref(false)
 
-/** 将时间点换算成浏览器本地的日期和分钟，供不带时区的日期输入框显示。 */
-function dateInput(date: Date) {
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
-
 /** 防止创建和目录操作重复提交。会话失效通知工作台，其他错误保留在表单旁。 */
 async function run(task: () => Promise<void>) {
   if (busy.value) return
@@ -46,15 +44,14 @@ async function run(task: () => Promise<void>) {
   } finally { busy.value = false }
 }
 
-/** 按关键词加载可选收件人，只替换目录搜索结果，保留已选名单。 */
-async function searchMembers() {
-  members.value = await api<User[]>(`/directory/users?q=${encodeURIComponent(query.value)}`)
+/** 两个资源可独立恢复。目录失败不会丢失已取到的策略，缺少策略时禁止创建。 */
+function searchMembers() {
+  return readMembers(signal => api<User[]>('/directory/users?q=' + encodeURIComponent(query.value.trim()), { signal }))
 }
-
-onMounted(() => run(async () => {
-  const [policy] = await Promise.all([api<Capabilities>('/file-capabilities'), searchMembers()])
-  limits.value = policy
-}))
+function loadPolicy() {
+  return readPolicy(signal => api<Capabilities>('/file-capabilities', { signal }))
+}
+onMounted(() => { void loadPolicy(); void searchMembers() })
 
 /** 按账号编号选择或移除一个收件人，避免姓名相同的账号相互覆盖。 */
 function toggle(member: User) {
@@ -65,13 +62,14 @@ function toggle(member: User) {
 /** 核对收件人和截止时间，再按需要附上领取上限与口令。返回后展示本次邀请的交付信息。 */
 function create() {
   return run(async () => {
-    const deadline = new Date(expiry.value)
+    if (!limits.value || lookupError.value || searching.value) return
+    const deadline = shanghaiInstant(expiry.value)
     if (!selected.value.length || Number.isNaN(deadline.getTime())) {
       error.value = '请选择收件人并填写有效期。'
       return
     }
     // 只在当前视图保存一次性显示的链接。后续管理从服务端读取业务编号和邀请状态。
-    const recipientNames = selected.value.map(member => member.name).join('、')
+    const recipientNames = selected.value.map(memberLabel).join('、')
     const result = await createShare({ fileId: props.file.id, audience: 'INVITED',
       inviteeIds: selected.value.map((member) => member.id), permission: permission.value,
       expiresAt: deadline.toISOString(), watermark: watermark.value,
@@ -102,19 +100,25 @@ async function copyLink() {
     <RouterLink v-if="showShares" :to="{ name: 'shares' }">管理我的分享</RouterLink>
     <p v-if="!file.previewAvailable && !canDownload">此文件需要下载权限才能发起分享。</p>
     <template v-else-if="!url">
-      <form class="inline-form" @submit.prevent="run(searchMembers)">
-        <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名或邮箱" /></label>
+      <form class="inline-form" @submit.prevent="searchMembers">
+        <label>搜索收件人<input v-model="query" maxlength="180" placeholder="姓名、成员号或邮箱" /></label>
         <button class="secondary-button" :disabled="busy">搜索成员</button>
       </form>
+      <div v-if="policyError" role="alert" class="notice">分享规则暂时无法读取。
+        <button type="button" class="secondary-button" @click="loadPolicy">重试分享规则</button>
+      </div>
+      <div v-if="lookupError" role="alert" class="notice">收件人目录暂时无法读取。
+        <button type="button" class="secondary-button" @click="searchMembers">重试收件人目录</button>
+      </div>
       <form @submit.prevent="create">
         <fieldset>
           <legend>选择收件人</legend>
           <label v-for="member in members" :key="member.id" class="share-check">
             <input type="checkbox" :checked="selected.some((item) => item.id === member.id)" @change="toggle(member)" />
-            {{ member.name }}
+            {{ memberLabel(member) }}
           </label>
-          <p v-if="!members.length">{{ busy ? '正在查询成员…' : '没有匹配的企业成员。' }}</p>
-          <p v-if="selected.length">已选 {{ selected.map((member) => member.name).join('、') }}</p>
+          <p v-if="!lookupError && !members?.length">{{ searching ? '正在查询成员…' : '没有匹配的企业成员。' }}</p>
+          <p v-if="selected.length">已选 {{ selected.map(memberLabel).join('、') }}</p>
         </fieldset>
         <label>分享动作
           <select v-model="permission">
@@ -122,12 +126,13 @@ async function copyLink() {
             <option v-if="canDownload" value="DOWNLOAD">允许下载</option>
           </select>
         </label>
-        <label>分享截止时间<input v-model="expiry" type="datetime-local" :max="maximumExpiry" required /></label>
+        <label>分享截止时间（上海时间）<input v-model="expiry" type="datetime-local" :max="maximumExpiry" required /></label>
         <label>最多领取次数<input v-model.number="accessCount" type="number" min="1" max="10000" placeholder="不限次数" /></label>
         <small v-if="accessCount !== ''" class="muted">所有收件人共用次数，成功领取一次计一次。预览和下载不另计。</small>
         <label>分享口令（可选）<input v-model="password" type="password" autocomplete="new-password" minlength="6" maxlength="64" /></label>
         <label v-if="file.previewAvailable" class="share-check"><input v-model="watermark" type="checkbox" />在预览中添加访问者水印</label>
-        <button class="primary-button" :disabled="busy || !limits || !selected.length">创建分享</button>
+        <p v-if="selected.length" class="muted">将向 {{ selected.length }} 位成员开放{{ permission === 'DOWNLOAD' ? '原件下载' : '在线预览' }}。请核对成员号，邀请与文件授权分别管理。</p>
+        <button class="primary-button" :disabled="busy || !limits || searching || !!lookupError || !selected.length">创建分享</button>
       </form>
     </template>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>

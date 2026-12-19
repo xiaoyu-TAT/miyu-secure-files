@@ -4,11 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import PaginationControls from './PaginationControls.vue'
 import { api, ApiError, errorMessage, securityLevelNames } from '../api/workflow'
 import type { Audit, Page } from '../api/workflow'
+import { displayTime, permissionText } from './workflowLabels'
 import { actionLabels, auditObjectName, auditSearchIds, outcomeLabels, policyText, reasonLabels } from './auditLabels'
 
 // 审计页只负责呈现和检索已有事件。编号保留给追踪使用，列表优先展示操作和涉及的业务对象。
 const emit = defineEmits<{ sessionExpired: [] }>()
 const props = defineProps<{
+  canOpenEvents?: boolean // 有普通审计入口及权限时允许从拒绝事件查看完整经过
   deniedOnly?: boolean  // 拒绝事件专页固定使用 DENIED，通用检索页允许选择其他结果
 }>()
 const route = useRoute()
@@ -114,6 +116,7 @@ function applyFilters(next: Filters) {
  */
 async function search(clear = false) {
   const next = clear ? emptyFilters() : { ...filters.value }
+  if (props.deniedOnly) next.outcome = 'DENIED'
   const { action, outcome, from, to } = next
   const query = { action: action || undefined, outcome: props.deniedOnly ? undefined : outcome || undefined,
     from: from || undefined, to: to || undefined }
@@ -127,10 +130,12 @@ async function search(clear = false) {
 }
 
 /** 联查以服务端已给出的业务编号单独检索；保留原结果位置和已展开的行。 */
-async function follow(kind: string, id: string, rowId: string) {
+async function follow(kind: string, id: string, rowId: string, full = false) {
+  if (full && !props.canOpenEvents) return
   original ??= { filters: { ...applied.value }, draft: { ...filters.value }, page: page.value, scroll: window.scrollY, rowId }
   related.value = { kind, id }
   applied.value = { ...emptyFilters(), q: id }
+  if (full) applied.value.outcome = '' 
   filters.value = { ...applied.value }
   await find(1)
   if (active) document.getElementById('audit-title')?.focus()
@@ -181,8 +186,9 @@ watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
 
 <template>
   <header class="page-intro">
-    <h1>{{ deniedOnly ? '拒绝事件' : '事件检索' }}</h1>
-    <p v-if="deniedOnly">按操作者、文件或追踪编号查找被拒绝的操作，展开记录查看原因。</p>
+    <h1>{{ related?.kind === '完整授权过程' ? '完整授权过程' : deniedOnly ? '拒绝事件' : '事件检索' }}</h1>
+    <p v-if="related?.kind === '完整授权过程'">当前展示此文件的全部关联事件，包括成功、拒绝与失败。</p>
+    <p v-else-if="deniedOnly">按操作者、文件或追踪编号查找被拒绝的操作，展开记录查看原因。</p>
     <p v-else-if="applied.action === 'ROLE_POLICY_UPDATED'">权限变更记录按生效时间排列。展开追踪详情，核对角色版本、功能权限和可见菜单。</p>
     <p v-else-if="applied.outcome === 'FAILURE'">当前只显示失败事件。展开追踪详情，核对原因代码和请求编号。</p>
     <p v-else>按操作、处理结果或日期查找记录，展开追踪详情可联查相关事件。</p>
@@ -236,6 +242,8 @@ watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
               <details :id="'trace-' + entry.id">
                 <summary>查看追踪详情</summary>
                 <div class="workflow-actions">
+                  <button v-if="entry.targetId && canOpenEvents && related?.kind !== '完整授权过程'" class="secondary-button"
+                    @click="follow('完整授权过程', entry.targetId, entry.id, true)">查看完整授权过程</button>
                   <button v-if="entry.targetId" class="secondary-button" @click="follow('文件', entry.targetId, entry.id)">查看此文件的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
                   <button v-if="entry.accessRequestId" class="secondary-button" @click="follow('申请', entry.accessRequestId, entry.id)">查看此申请的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
                   <button v-if="entry.shareId" class="secondary-button" @click="follow('分享', entry.shareId, entry.id)">查看此分享的{{ deniedOnly ? '拒绝事件' : '事件' }}</button>
@@ -247,6 +255,13 @@ watch([() => route.path, () => route.query, () => props.deniedOnly], () => {
                     <div v-if="entry.permissions"><dt>保存的功能权限</dt><dd>{{ policyText(entry.permissions) }}</dd></div>
                     <div v-if="entry.policyMenus"><dt>保存的菜单</dt><dd>{{ policyText(entry.policyMenus) }}</dd></div>
                   </template>
+                  <div v-if="entry.permissions?.length && !entry.policyRoleId"><dt>授权动作</dt><dd>{{ permissionText(entry.permissions) }}</dd></div>
+                  <div v-if="entry.expiresAt"><dt>关联截止时间</dt><dd>{{ displayTime(entry.expiresAt) }}</dd></div>
+                  <div v-if="entry.versionId"><dt>版本编号</dt><dd><code>{{ entry.versionId }}</code></dd></div>
+                  <div v-if="entry.previewPage"><dt>预览页码</dt><dd>{{ entry.previewPage }}</dd></div>
+                  <div v-if="entry.viewAclId && entry.viewAclId !== entry.aclId"><dt>同时使用的查看授权</dt><dd><code>{{ entry.viewAclId }}</code></dd></div>
+                  <div v-if="entry.viewAccessRequestId && entry.viewAccessRequestId !== entry.accessRequestId"><dt>查看申请编号</dt><dd><code>{{ entry.viewAccessRequestId }}</code></dd></div>
+                  <div v-if="entry.subjectId"><dt>涉及成员编号</dt><dd><code>{{ entry.subjectId }}</code></dd></div>
                   <template v-for="[label, id] in auditSearchIds(entry)" :key="label">
                     <div v-if="id"><dt>{{ label }}</dt><dd><code>{{ id }}</code></dd></div>
                   </template>

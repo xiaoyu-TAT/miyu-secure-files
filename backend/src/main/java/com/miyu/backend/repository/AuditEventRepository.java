@@ -49,17 +49,25 @@ public class AuditEventRepository {
      */
     public void append(RequestContext call, String action, String outcome, UUID file, UUID subject, UUID request,
                        UUID grant, String reason, ClassificationAudit classification, LocalDateTime occurredAt) {
+        append(call, action, outcome, file, subject, request, grant, reason, classification, occurredAt, null, null, null);
+    }
+
+    /** 成功交付另附实际查看依据，与下载授权同时写入单条事件。不得根据现在的 ACL 倒推历史。 */
+    public void append(RequestContext call, String action, String outcome, UUID file, UUID subject, UUID request,
+                       UUID grant, String reason, ClassificationAudit classification, LocalDateTime occurredAt,
+                       UUID version, Integer page, com.miyu.backend.pojo.entity.Grant view) {
         // 审计只记录结构化业务关联。文件正文、自由文本和凭证永远不作为参数传入。
         String category = action.startsWith("FILE_") || action.startsWith("CLASSIFICATION_") ? "FILE" : "PERMISSION";
         // 以传入的编号构造一行，再左联授权和申请。这样没有申请单的上传或访问拒绝也能写入审计。
         db.sql("""
                 INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, target_id, subject_id,
                     access_request_id, acl_id, reason_code, source_ip, permissions, expires_at, occurred_at,
-                    classification_status, confirmed_security_level, classification_request_id, classification_fixture)
+                    classification_status, confirmed_security_level, classification_request_id, classification_fixture,
+                    version_id, preview_page, view_acl_id, view_request_id)
                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(a.permissions,
                     CASE WHEN r.id IS NULL THEN JSON_ARRAY() WHEN r.requested_view AND r.requested_download THEN JSON_ARRAY('VIEW', 'DOWNLOAD')
                         WHEN r.requested_download THEN JSON_ARRAY('DOWNLOAD') ELSE JSON_ARRAY('VIEW') END),
-                    COALESCE(?, a.expires_at), ?, ?, ?, ?, ?
+                    COALESCE(?, a.expires_at), ?, ?, ?, ?, ?, ?, ?, ?, ?
                 FROM (SELECT ? AS acl_id, ? AS access_request_id) related
                 LEFT JOIN file_acl a ON a.id = related.acl_id
                 LEFT JOIN access_requests r ON r.id = related.access_request_id
@@ -70,6 +78,7 @@ public class AuditEventRepository {
                         classification == null ? null : classification.confirmedLevel(),
                         classification == null ? null : text(classification.suggestionRequest()),
                         classification == null || classification.fixture() == null ? null : classification.fixture().name(),
+                        text(version), page, view == null ? null : text(view.id()), view == null ? null : text(view.request()),
                         text(grant), text(request)).update();
     }
 }

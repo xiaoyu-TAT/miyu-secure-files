@@ -8,6 +8,9 @@ import java.util.UUID;
 
 /** 处理申请资格、并发去重及本人和审批队列的可见范围。 */
 public interface AccessRequestService {
+    /** 只允许申请人撤回尚未批复的本人申请。 */
+    RequestView withdraw(RequestContext call, UUID request);
+
     /**
      * 在文件锁内校验权限与重复申请，返回新申请编号。
      * view、download 分别表示申请查看和下载，至少选择一项。reason 为申请理由，同一动作待审时返回 409。

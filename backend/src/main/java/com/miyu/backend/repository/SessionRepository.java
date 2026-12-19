@@ -152,10 +152,10 @@ public class SessionRepository {
                 WHERE ar.account_id = ? ORDER BY rm.menu_code
                 """).param(account.toString()).query(String.class).list();
         return db.sql("""
-                SELECT a.display_name, a.email, d.id, d.name FROM accounts a JOIN departments d ON d.id = a.department_id
+                SELECT a.display_name, a.member_number, a.email, d.id, d.name FROM accounts a JOIN departments d ON d.id = a.department_id
                 WHERE a.id = ?
                 """).param(account.toString()).query((row, index) -> new ProfileView(account,
-                row.getString("display_name"), row.getString("email"), UUID.fromString(row.getString("id")),
+                row.getString("display_name"), com.miyu.backend.pojo.vo.User.code(row.getLong("member_number")), row.getString("email"), UUID.fromString(row.getString("id")),
                 row.getString("name"), roles, names, permissions, menus, "SYSTEM")).single();
     }
 

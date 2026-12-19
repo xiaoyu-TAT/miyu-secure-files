@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import com.miyu.backend.utils.BusinessTime;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -32,7 +33,10 @@ public class FileRepository {
 
     private final JdbcClient db;
 
-    public FileRepository(JdbcClient db) {
+    private final BusinessTime time;
+
+    public FileRepository(JdbcClient db, BusinessTime time) {
+        this.time = time;
         this.db = db;
     }
 
@@ -45,7 +49,7 @@ public class FileRepository {
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD'))) AS may_download,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('SHARE'))) AS may_share,
                 MAX(JSON_CONTAINS(permissions, JSON_QUOTE('MANAGE_ACL'))) AS may_manage
-                FROM file_acl WHERE subject_id = :actor AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
+                FROM file_acl WHERE subject_id = :actor AND revoked_at IS NULL AND expires_at > :observedAt
                 GROUP BY file_id) access ON access.file_id = f.id
             """;
     // 指定申请人编号只回传给所有者，其他读者不需要知道谁还能发起首次申请。
@@ -119,9 +123,14 @@ public class FileRepository {
 
     /** 仅向所有者或有有效查看权的账号返回文件详情。不可见和不存在均返回 404。 */
     public FileView file(UUID actor, UUID file) {
+        return file(actor, file, time.now());
+    }
+
+    /** 锁内核对权限并构造响应时复用同一时刻，避免跨过截止时间造成两次查询结果相反。 */
+    public FileView file(UUID actor, UUID file, LocalDateTime observedAt) {
         return db.sql(FILE_COLUMNS + FILE_FROM + " WHERE f.id = :file AND f.state = 'ACTIVE' "
                         + "AND (f.owner_id = :actor OR access.may_view = 1)")
-                .param("actor", actor.toString()).param("file", file.toString()).query(FileRepository::fileRow)
+                .param("observedAt", observedAt).param("actor", actor.toString()).param("file", file.toString()).query(FileRepository::fileRow)
                 .optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
 
@@ -155,6 +164,7 @@ public class FileRepository {
                 """ + scopeSql;
         var args = new java.util.HashMap<String, Object>();
         args.put("actor", actor.toString());
+        args.put("observedAt", time.now());
         args.put("search", search);
         args.put("parent", parent == null ? null : parent.toString());
         args.put("department", department == null ? null : department.toString());

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, api, errorMessage, inspectShare, readShare, redeemShare } from '../api/workflow'
+import { displayTime } from './workflowLabels'
 import type { Capabilities, ShareAccess, ShareEntry } from '../api/workflow'
 
 /** 收件页先核验邀请，再由本人领取凭证，最后分别请求预览页或附件。普通文件授权不在此处复用。 */
@@ -19,6 +20,19 @@ const busy = ref(false)
 const message = ref('')
 const status = ref('')
 let active = true
+const retryable = ref(false)
+const claimEnd = ref(0)
+let expiryTimer: number | undefined
+
+/** 到期只清除本次预览与凭证。重新领取会扣次数，永远由用户主动决定。 */
+function checkDeadline() {
+  if (access.value && Date.now() >= claimEnd.value) {
+    clearPreview()
+    access.value = undefined
+    status.value = ''
+    message.value = '本次访问已到期。需要继续时请重新领取。'
+  }
+}
 
 /** 换页、失权和离开时释放临时预览地址，避免继续保留旧图片。 */
 function clearPreview() {
@@ -26,7 +40,12 @@ function clearPreview() {
   preview.value = ''
 }
 
-onBeforeUnmount(() => { active = false; clearPreview() })
+onBeforeUnmount(() => {
+  active = false
+  window.clearTimeout(expiryTimer)
+  document.removeEventListener('visibilitychange', checkDeadline)
+  clearPreview()
+})
 
 /** 区分企业登录失效与短期凭证失效。前者回到登录页，后者由收件人决定是否重新领取。 */
 async function run(task: () => Promise<void>) {
@@ -53,16 +72,38 @@ async function run(task: () => Promise<void>) {
 }
 
 // 打开页面只读邀请状态和格式限制。把正式领取留给用户确认，避免刷新页面消耗领取次数。
-onMounted(() => run(async () => {
-  const [inspected, limits] = await Promise.all([inspectShare(props.linkToken), api<Capabilities>('/file-capabilities')])
-  entry.value = inspected
-  attachmentOnly.value = limits.attachmentOnlyExtensions
-}))
+function inspect() {
+  return run(async () => {
+    retryable.value = false
+    try {
+      const [inspected, limits] = await Promise.all([inspectShare(props.linkToken), api<Capabilities>('/file-capabilities')])
+      if (!active) return
+      entry.value = inspected
+      attachmentOnly.value = limits.attachmentOnlyExtensions
+    } catch (error) {
+      retryable.value = !(error instanceof ApiError) || error.status >= 500
+      throw error
+    }
+  })
+}
+onMounted(() => {
+  document.addEventListener('visibilitychange', checkDeadline)
+  void inspect()
+})
 
 /** 由用户明确发起领取，成功后保存短期凭证。无论结果如何都清空输入的分享口令。 */
 function open() {
   return run(async () => {
-    try { access.value = await redeemShare(props.linkToken, password.value) }
+    try {
+      const claimed = await redeemShare(props.linkToken, password.value)
+      if (!active) return
+      access.value = claimed
+      if (entry.value) entry.value.remainingClaims = claimed.remainingClaims
+      window.clearTimeout(expiryTimer)
+      // 绝对时间只用于展示。本次有效秒数由服务器计算，不受本机时区不同的影响。
+      claimEnd.value = Date.now() + claimed.expiresIn * 1000
+      expiryTimer = window.setTimeout(checkDeadline, claimed.expiresIn * 1000 + 20)
+    }
     finally { password.value = '' }
   })
 }
@@ -73,7 +114,8 @@ function read(mode: 'preview' | 'download', requested = 1) {
   const { accessTicket, fileName } = access.value
   return run(async () => {
     const result = await readShare(props.linkToken, accessTicket, mode, requested)
-    if (!active) return
+    checkDeadline()
+    if (!active || !access.value || access.value.accessTicket !== accessTicket) return
     if (mode === 'preview') {
       clearPreview()
       preview.value = URL.createObjectURL(result.blob)
@@ -98,12 +140,16 @@ function read(mode: 'preview' | 'download', requested = 1) {
     <p v-if="busy" role="status">正在验证分享…</p>
     <p v-if="message" class="notice" role="alert">{{ message }}</p>
     <p v-if="status" class="success-notice" role="status">{{ status }}</p>
+    <button v-if="retryable" class="secondary-button" :disabled="busy" @click="inspect">重新检查邀请</button>
+    <p v-if="entry?.expiresAt" class="muted">邀请截止 {{ displayTime(entry.expiresAt) }}（上海时间）</p>
+    <p v-if="entry?.remainingClaims != null" class="muted">上次核对时剩余 {{ entry.remainingClaims }} 次领取机会，所有收件人共用。</p>
     <form v-if="entry && !access" @submit.prevent="open">
-      <p>成功领取后即可在此页使用分享。口令错误、预览和下载均不消耗领取次数。</p>
+      <p>每次成功领取占用一次领取机会。口令错误、预览和下载均不消耗领取次数。</p>
       <label v-if="entry.passwordRequired">分享口令<input v-model="password" type="password" autocomplete="off" maxlength="64" required /></label>
-      <button class="primary-button" :disabled="busy">领取访问权限</button>
+      <button class="primary-button" :disabled="busy || entry.remainingClaims === 0">领取访问权限</button>
     </form>
     <template v-if="access">
+      <p v-if="access.validUntil">本次访问可用至 {{ displayTime(access.validUntil) }}（上海时间）。已领取的凭证不受次数用尽影响。</p>
       <p>{{ access.permission === 'DOWNLOAD' ? '允许下载' : '仅预览' }}</p>
       <div class="workflow-actions">
         <button v-if="!attachmentOnly.includes(access.fileName.split('.').at(-1)?.toLowerCase() ?? '')"

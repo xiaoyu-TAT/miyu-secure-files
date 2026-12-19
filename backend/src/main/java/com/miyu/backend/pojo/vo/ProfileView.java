@@ -7,6 +7,7 @@ import java.util.UUID;
 public record ProfileView(
         UUID id,                  // 当前登录账号的 ID
         String name,              // 工作台展示的账号名称
+        String memberCode,         // 供同事核对的本人唯一成员号
         String email,             // 账号邮箱
         UUID departmentId,        // 所属部门编号
         String departmentName,    // 所属部门名称

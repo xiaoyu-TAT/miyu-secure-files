@@ -43,9 +43,9 @@ final class QuerySupport {
     }
 
     /** 根据撤销时间和截止时间计算授权状态。已撤销优先，到达截止时刻即过期。 */
-    static String status(ResultSet r) throws SQLException {
+    static String status(ResultSet r, LocalDateTime observedAt) throws SQLException {
         if (instant(r, "revoked_at") != null) return "REVOKED";
-        return instant(r, "expires_at").isAfter(Instant.now()) ? "ACTIVE" : "EXPIRED";
+        return r.getObject("expires_at", LocalDateTime.class).isAfter(observedAt) ? "ACTIVE" : "EXPIRED";
     }
 
     /** 将业务编号绑定为数据库字符串。没有关联对象时绑定 SQL 空值。 */

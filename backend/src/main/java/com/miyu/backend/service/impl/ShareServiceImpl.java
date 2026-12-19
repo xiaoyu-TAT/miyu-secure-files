@@ -184,7 +184,9 @@ public class ShareServiceImpl implements ShareService {
     public Entry inspect(RequestContext call, String link) {
         var locked = linked(link);
         checkRecipient(call, locked, "SHARE_INSPECT", time.now(), true);
-        return new Entry("ACTIVE", "INVITED", locked.share().passwordHash() != null);
+        var share = locked.share();
+        return new Entry("ACTIVE", "INVITED", instant(share.expiry()),
+                share.max() == null ? null : share.max() - share.used(), share.passwordHash() != null);
     }
 
     /** 整条分享锁内完成身份与口令确认、签发及计数，失败的兑换没有计数副作用。 */
@@ -207,6 +209,7 @@ public class ShareServiceImpl implements ShareService {
         shares.issueTicket(share.id(), call.actorId(), loginSession, digest(ticket), checkedAt, expiry);
         audit(call, share, "SHARE_REDEEM", "SUCCESS", call.actorId(), null, checkedAt);
         return new Access(ticket, Math.max(1, Duration.between(checkedAt, expiry).toSeconds()),
+                instant(expiry), share.max() == null ? null : share.max() - share.used() - 1,
                 locked.file().info().name(), share.permission(), share.watermark());
     }
 

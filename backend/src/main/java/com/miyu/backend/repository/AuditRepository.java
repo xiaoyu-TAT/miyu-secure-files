@@ -90,7 +90,7 @@ public class AuditRepository {
                 FROM audit_events e LEFT JOIN accounts a ON a.id = e.actor_id LEFT JOIN file_entries f ON f.id = e.target_id
                 LEFT JOIN roles role_target ON role_target.id = e.policy_role_id
                 WHERE (:q = '' OR :asciiQuery IN (e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
-                    e.classification_request_id, e.policy_role_id)
+                    e.classification_request_id, e.policy_role_id, e.view_acl_id, e.view_request_id, e.version_id)
                     OR LOCATE(:asciiQuery, e.action) > 0 OR LOCATE(:q, a.display_name) > 0 OR LOCATE(:q, f.name) > 0
                     OR LOCATE(:q, role_target.name) > 0)
                   AND (:category IS NULL OR e.category = :category) AND (:action IS NULL OR e.action = :action)
@@ -130,7 +130,8 @@ public class AuditRepository {
         return new AuditView(id(r, "id"), r.getString("category"), r.getString("action"), r.getString("actor_name"),
                 r.getString("target_name"), r.getString("source_ip"), instant(r, "occurred_at"), r.getString("outcome"),
                 r.getString("risk"), id(r, "request_id"), "", id(r, "actor_id"), id(r, "target_id"),
-                id(r, "access_request_id"), id(r, "acl_id"), id(r, "share_id"), id(r, "subject_id"), r.getString("reason_code"),
+                id(r, "access_request_id"), id(r, "acl_id"), id(r, "version_id"), r.getObject("preview_page", Integer.class),
+                id(r, "view_acl_id"), id(r, "view_request_id"), id(r, "share_id"), id(r, "subject_id"), r.getString("reason_code"),
                 stringArray(r.getString("permissions")), instant(r, "expires_at"), r.getString("classification_status"),
                 r.getString("confirmed_security_level"), id(r, "classification_request_id"),
                 r.getString("knowledge_scope"), knowledgeSources(r.getString("knowledge_sources")),

@@ -23,7 +23,7 @@ public interface FileService {
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId, UUID suggestionRequest);
 
     /** 核验查看权并写审计，返回当前版本信息。 */
-    FileInfo view(RequestContext call, UUID fileId);
+    FileView view(RequestContext call, UUID fileId);
 
     /** 复核下载权后返回原件字节。 */
     byte[] download(RequestContext call, UUID fileId);

@@ -38,6 +38,8 @@ class LocalResponses {
             Map.entry("FILE_TOO_LARGE", "文件超过单件大小限制"),
             Map.entry("QUOTA_EXCEEDED", "文件超过账号剩余存储配额"), Map.entry("FILE_TYPE_BLOCKED", "文件内容与允许类型不符"),
             Map.entry("REQUEST_PENDING", "相同权限已有待审申请"), Map.entry("ALREADY_AUTHORIZED", "已有该权限"),
+            Map.entry("DELEGATION_LIMIT", "拟授予的动作或期限超出了你的授权范围"),
+            Map.entry("DOWNLOAD_CONFIRMATION_REQUIRED", "查看权恢复后原下载授权将再次可用。请核对最新期限并确认。"),
             Map.entry("REQUEST_DECIDED", "此申请已处理"), Map.entry("STATE_CONFLICT", "申请条件已变化"),
             Map.entry("NAME_CONFLICT", "目录中已有同名文件"),
             Map.entry("PREVIEW_UNSUPPORTED", "这份文件不支持在线预览。有下载权限时，可下载原件打开。"),
@@ -116,6 +118,9 @@ class LocalResponses {
         }
         if ("ACL_EXPIRED".equals(code) || "ACL_REVOKED".equals(code)) {
             message += requestable ? "仍需访问时，可重新申请。" : "仍需访问时，请联系文件所有者。";
+        }
+        if (details.get("requestOptions") instanceof java.util.List<?> options && options.isEmpty()) {
+            message = "相关权限已在审批中，可查看申请进度。";
         }
         if ("SHARE_UNAVAILABLE".equals(code)) {
             message = switch (String.valueOf(details.get("status"))) {

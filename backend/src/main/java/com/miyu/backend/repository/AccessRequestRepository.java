@@ -10,8 +10,10 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Map;
+import com.miyu.backend.storage.UploadPolicy;
 import java.util.Optional;
 import java.util.UUID;
+import com.miyu.backend.utils.BusinessTime;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -27,24 +29,35 @@ public class AccessRequestRepository {
 
     private final JdbcClient db;
 
-    public AccessRequestRepository(JdbcClient db) {
+    private final BusinessTime time;
+
+    public AccessRequestRepository(JdbcClient db, BusinessTime time) {
+        this.time = time;
         this.db = db;
     }
 
     // 申请单始终保留。审批人和授权记录按需关联，不能因尚未审批或审批未通过而丢失申请行。
     private static final String REQUEST_FROM = """
             FROM access_requests r JOIN file_entries f ON f.id = r.file_id JOIN accounts a ON a.id = r.applicant_id
+            LEFT JOIN file_versions v ON v.id = f.current_version_id AND v.file_id = f.id
             LEFT JOIN accounts decider ON decider.id = r.decided_by
             LEFT JOIN file_acl acl ON acl.source_access_request_id = r.id
             """;
     // 能查看申请历史不等于能看到当前文件名。文件状态或账号可见范围已变化时，查询可单独隐藏名称。
     private static final String REQUEST_COLUMNS = """
-            SELECT r.id, r.file_id, r.applicant_id, a.display_name AS applicant_name, r.requested_view,
+            SELECT r.id, r.file_id, r.applicant_id, a.display_name AS applicant_name, a.member_number, r.requested_view,
+                v.media_type,
+                CASE WHEN r.status='PENDING' THEN (SELECT MAX(g.expires_at) FROM file_acl g
+                    WHERE g.file_id=r.file_id AND g.subject_id=r.applicant_id AND g.revoked_at IS NULL
+                    AND g.expires_at>:observedAt AND JSON_CONTAINS(g.permissions, JSON_QUOTE('VIEW'))) END AS view_until,
+                CASE WHEN r.status='PENDING' THEN (SELECT MAX(g.expires_at) FROM file_acl g
+                    WHERE g.file_id=r.file_id AND g.subject_id=r.applicant_id AND g.revoked_at IS NULL
+                    AND g.expires_at>:observedAt AND JSON_CONTAINS(g.permissions, JSON_QUOTE('DOWNLOAD'))) END AS download_until,
                 r.requested_download, r.reason, r.status, r.created_at, r.decided_at, r.decision_reason,
                 r.decided_by, decider.display_name AS decider_name, acl.id AS acl_id, acl.expires_at, acl.revoked_at,
                 CASE WHEN f.state = 'ACTIVE' AND (:review OR f.request_applicant_id = :actor OR f.owner_id = :actor
                     OR EXISTS (SELECT 1 FROM file_acl p WHERE p.file_id = f.id AND p.subject_id = :actor
-                        AND p.revoked_at IS NULL AND p.expires_at > UTC_TIMESTAMP(6)
+                        AND p.revoked_at IS NULL AND p.expires_at > :observedAt
                         AND JSON_CONTAINS(p.permissions, JSON_QUOTE('VIEW')))) THEN f.name ELSE NULL END AS file_name
             """;
 
@@ -74,6 +87,25 @@ public class AccessRequestRepository {
                         row.getString("status"))).optional();
     }
 
+    /** 持有文件锁时查仍受影响的待审单。手工授权只处理目标人，换版和回收则处理该文件全部待审。 */
+    public record Pending(UUID id, UUID applicant, boolean view, boolean download) {}
+    public java.util.List<Pending> pendingFor(UUID file, UUID subject) {
+        return db.sql("""
+                SELECT id, applicant_id, requested_view, requested_download FROM access_requests
+                WHERE file_id = ? AND status = 'PENDING' AND (? IS NULL OR applicant_id = ?)
+                """).params(file.toString(), QuerySupport.text(subject), QuerySupport.text(subject))
+                .query((row, n) -> new Pending(id(row, "id"), id(row, "applicant_id"),
+                        row.getBoolean("requested_view"), row.getBoolean("requested_download"))).list();
+    }
+
+    /** 只处理尚未批复的行，避免审批决定、撤回和业务关闭相互覆盖。 */
+    public boolean finish(UUID id, boolean withdrawn, String reason, LocalDateTime now) {
+        return db.sql("""
+                UPDATE access_requests SET status = ?, decided_at = ?, decision_reason = ?
+                WHERE id = ? AND status = 'PENDING'
+                """).params(withdrawn ? "WITHDRAWN" : "CLOSED", now, reason, id.toString()).update() == 1;
+    }
+
     /** 在审批服务持有文件锁且已确认待审状态后，写入决定、审批人、时间和意见。 */
     public void decide(UUID requestId, String status, UUID admin, LocalDateTime now, String reason) {
         db.sql("""
@@ -83,14 +115,17 @@ public class AccessRequestRepository {
 
     /** 按申请单编号回读详情。未进入审批视角时只允许读取本人记录，范围外和不存在统一返回 404。 */
     public RequestView request(UUID actor, UUID request, boolean review) {
+        var now = time.now();
         return db.sql(REQUEST_COLUMNS + REQUEST_FROM + "WHERE r.id = :id AND (:review OR r.applicant_id = :actor)")
-                .params(Map.of("id", request.toString(), "actor", actor.toString(), "review", review))
-                .query(AccessRequestRepository::requestRow).optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
+                .params(Map.of("observedAt", now, "id", request.toString(), "actor", actor.toString(), "review", review))
+                .query((r, n) -> requestRow(r, now)).optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
     }
 
     /** 按可见范围、状态和可选文件编号分页，最新申请排在前面。计数和明细共享同一组条件。 */
     public Page<RequestView> requests(UUID actor, boolean review, String status, UUID file, int page, int size) {
         var args = new java.util.HashMap<String, Object>();
+        var now = time.now();
+        args.put("observedAt", now);
         args.put("actor", actor.toString());
         args.put("review", review);
         args.put("status", status);
@@ -99,20 +134,26 @@ public class AccessRequestRepository {
                 WHERE (:review OR r.applicant_id = :actor) AND (:status IS NULL OR r.status = :status)
                     AND (:file IS NULL OR r.file_id = :file)
                 """,
-                "r.created_at DESC, r.id", args, page, size, AccessRequestRepository::requestRow);
+                "r.created_at DESC, r.id", args, page, size, (r, n) -> requestRow(r, now));
     }
 
     /** 将两个动作标志还原为权限列表。待审时没有审批人，驳回时没有授权，相关字段保留为空。 */
-    private static RequestView requestRow(ResultSet r, int index) throws SQLException {
+    private static RequestView requestRow(ResultSet r, LocalDateTime now) throws SQLException {
         var actions = new ArrayList<String>();
         if (r.getBoolean("requested_view")) actions.add("VIEW");
         if (r.getBoolean("requested_download")) actions.add("DOWNLOAD");
         UUID decider = id(r, "decided_by");
         UUID acl = id(r, "acl_id");
+        var covered = new ArrayList<String>();
+        var view = instant(r, "view_until");
+        var download = instant(r, "download_until");
+        if (view != null) covered.add("VIEW");
+        if (download != null) covered.add("DOWNLOAD");
         return new RequestView(id(r, "id"), id(r, "file_id"), r.getString("file_name"),
-                new User(id(r, "applicant_id"), r.getString("applicant_name")), actions, r.getString("reason"),
+                new User(id(r, "applicant_id"), r.getString("applicant_name"), User.code(r.getLong("member_number"))), actions, r.getString("reason"),
                 r.getString("status"), instant(r, "created_at"), instant(r, "decided_at"), r.getString("decision_reason"),
                 instant(r, "expires_at"), decider == null ? null : new User(decider, r.getString("decider_name")),
-                acl, acl == null ? null : status(r));
+                acl, r.getString("file_name") == null ? null : UploadPolicy.canPreview(r.getString("media_type")),
+                view == null && actions.contains("VIEW") ? download : null, covered, acl == null ? null : status(r, now));
     }
 }

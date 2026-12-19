@@ -6,7 +6,7 @@ import com.miyu.backend.pojo.dto.AccessInput;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.entity.Account;
 import com.miyu.backend.pojo.entity.FileRow;
-import com.miyu.backend.pojo.entity.Grant;
+import com.miyu.backend.security.GrantCoverage;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.RequestView;
 import com.miyu.backend.repository.AccessRequestRepository;
@@ -56,17 +56,18 @@ public class AccessRequestServiceImpl implements AccessRequestService {
                 null, null, 403, "FORBIDDEN", "NO_GRANT");
         FileRow file = access.lockedFile(call, fileId, "ACCESS_REQUEST_SUBMITTED");
         LocalDateTime observedAt = time.now();
-        List<Grant> current = approvals.grants(fileId, caller.id()).stream().filter(grant -> grant.activeAt(observedAt)).toList();
+        var current = GrantCoverage.at(approvals.grants(fileId, caller.id()), observedAt);
         boolean owns = file.info().owner().equals(caller.id());
-        boolean hasView = owns || current.stream().anyMatch(Grant::view);
-        boolean hasDownload = owns || current.stream().anyMatch(Grant::download);
+        boolean hasView = owns || current.view() != null;
+        boolean hasDownload = owns || current.download() != null;
         // 尚无查看权时，只有文件指定的申请人可以发现该文件。对其他账号隐藏文件是否存在。
         if (!hasView && !FileAccessPolicy.isDesignated(caller, file)) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
         }
         // 申请人可一次申请查看和下载。只申请下载时，则必须已经能查看该文件。
         if (!view && !hasView) {
-            throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 403, "ACCESS_REQUESTABLE", "NO_GRANT");
+            access.audit(call, "ACCESS_REQUEST_SUBMITTED", "DENIED", fileId, caller.id(), null, null, "NO_GRANT");
+            throw access.requestable(caller, file, current, "ACCESS_REQUESTABLE", "NO_GRANT");
         }
         if ((view && hasView) || (download && hasDownload)) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 409, "ALREADY_AUTHORIZED", "ALREADY_AUTHORIZED");
@@ -84,10 +85,26 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         return request;
     }
 
+    /** 已提交申请允许撤回。即使新申请资格被关闭，仍可处理本人旧单。 */
+    @Override
+    public RequestView withdraw(RequestContext call, UUID id) {
+        access.requirePermission(call, "MANAGE_FILES");
+        var request = requests.findRequest(id).filter(row -> row.applicant().equals(call.actorId()))
+                .orElseThrow(() -> access.deny(call, "ACCESS_REQUEST_WITHDRAWN", null, call.actorId(), null,
+                        null, 404, "NOT_FOUND", "NOT_FOUND"));
+        access.lockedFile(call, request.file(), "ACCESS_REQUEST_WITHDRAWN");
+        if (!requests.finish(id, true, "申请人已撤回", time.now())) {
+            throw access.deny(call, "ACCESS_REQUEST_WITHDRAWN", request.file(), call.actorId(), id,
+                    null, 409, "REQUEST_DECIDED", "REQUEST_DECIDED");
+        }
+        access.audit(call, "ACCESS_REQUEST_WITHDRAWN", "SUCCESS", request.file(), call.actorId(), id, null, null);
+        return requests.request(call.actorId(), id, false);
+    }
+
     /** 按申请状态和范围读取分页数据。本人记录需要文件功能，审批队列需要审批权限，未知状态返回 400。 */
     @Override
     public Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file, int page, int size) {
-        if (status != null && !List.of("PENDING", "APPROVED", "REJECTED").contains(status)) {
+        if (status != null && !List.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN", "CLOSED").contains(status)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
         boolean review = scope == AccessScope.REVIEW;

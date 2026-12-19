@@ -105,7 +105,7 @@ class ContentSecurityTests {
 
     /** 枚举名同时是审计动作。分母只包含本轮预先列明的四个正文入口。 */
     private enum Route {
-        FILE_VIEW("/files/{id}/preview", "text/plain"),
+        FILE_PREVIEW("/files/{id}/preview", "text/plain"),
         FILE_DOWNLOAD("/files/{id}/download", "application/octet-stream"),
         SHARE_PREVIEW("/public/shares/{id}/preview", "image/png"),
         SHARE_DOWNLOAD("/public/shares/{id}/download", "application/octet-stream");
@@ -178,7 +178,7 @@ class ContentSecurityTests {
                     401, "UNAUTHENTICATED", null);
         }
         // 审计职责与正文权限相互独立。被指定可申请、受邀但尚未兑换，也都不能交付正文。
-        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
             verify(route, observer, null, null, 404, "NOT_FOUND", "NOT_FOUND");
             verify(route, recipient, null, null, 403, "ACCESS_REQUESTABLE", "NO_GRANT");
         }
@@ -188,7 +188,7 @@ class ContentSecurityTests {
         }
 
         var viewGrant = approve("VIEW");
-        verify(Route.FILE_VIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
+        verify(Route.FILE_PREVIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
         verify(Route.FILE_DOWNLOAD, recipient, null, null, 403, "DOWNLOAD_NOT_GRANTED", "DOWNLOAD_NOT_GRANTED");
         var downloadGrant = approve("DOWNLOAD");
 
@@ -200,13 +200,13 @@ class ContentSecurityTests {
         for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
             verify(route, recipient, preview, null, 403, "SHARE_INVITATION_REVOKED", "SHARE_INVITATION_REVOKED");
         }
-        verify(Route.FILE_VIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
+        verify(Route.FILE_PREVIEW, recipient, null, viewGrant, 200, null, "ACL_ACTIVE");
         verify(Route.FILE_DOWNLOAD, recipient, null, downloadGrant, 200, null, "ACL_ACTIVE");
 
         // 撤销查看权时，即使另有下载 ACL 也不能直接读。先前独立领取的下载分享仍然有效。
         download.redeem(recipient);
         approvalService.revoke(call(owner), file.id(), viewGrant.decision().grantId());
-        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
             verify(route, recipient, null, viewGrant, 403, "ACL_REVOKED", "ACL_REVOKED");
         }
         for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
@@ -219,11 +219,12 @@ class ContentSecurityTests {
 
         // 令新授权创建时间晚于旧授权，精确推进到两条路径共同的截止时间，不靠等待或实际系统时钟。
         when(clock.instant()).thenReturn(START.plusSeconds(1));
-        var renewed = approve("VIEW");
+        UUID additional = accessRequests.request(call(reader), file.id(), true, false, "补回查看");
+        var renewed = new Grant(approvalService.decide(call(approver), additional, true, EXPIRY, null, EXPIRY), "VIEW");
         var expiring = invite("DOWNLOAD");
         expiring.redeem(recipient);
         when(clock.instant()).thenReturn(EXPIRY);
-        for (Route route : List.of(Route.FILE_VIEW, Route.FILE_DOWNLOAD)) {
+        for (Route route : List.of(Route.FILE_PREVIEW, Route.FILE_DOWNLOAD)) {
             verify(route, recipient, null, renewed, 403, "ACL_EXPIRED", "ACL_EXPIRED");
         }
         for (Route route : List.of(Route.SHARE_PREVIEW, Route.SHARE_DOWNLOAD)) {
@@ -292,6 +293,142 @@ class ContentSecurityTests {
         assertThat(event.get("accessRequestId").asString()).isEqualTo(request);
         assertThat(event.get("aclId").asString()).isEqualTo(grant);
         assertThat(event.get("outcome").asString()).isEqualTo("DENIED");
+    }
+
+    /** 分次获得查看和下载后，单撤查看。组合选项、补批提示与审计必须基于同一批有效授权。 */
+    @Test
+    void restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "权限组合演练.txt", BODY, "INTERNAL", reader);
+        var applicant = login(reader);
+        var reviewer = login(approver);
+        var observer = login(auditor);
+        String path = "/api/v1/files/" + file.id();
+        var view = approve("VIEW");
+        var download = approve("DOWNLOAD");
+        for (String suffix : List.of("", "/preview", "/download")) {
+            var response = http.perform(get(path + suffix).secure(true).header("Authorization", applicant.authorization()))
+                    .andExpect(status().is(200)).andReturn().getResponse();
+            var events = send(observer, get("/api/v1/audit-events").param("q", response.getHeader("X-Request-Id")), 200).get("items");
+            assertThat(events.size()).isOne();
+            var event = events.get(0);
+            String expected = switch (suffix) {
+                case "" -> "FILE_DETAIL";
+                case "/preview" -> "FILE_PREVIEW";
+                default -> "FILE_DOWNLOAD";
+            };
+            assertThat(event.path("action").asString()).isEqualTo(expected);
+            assertThat(event.path("versionId").asString()).isEqualTo(file.versionId().toString());
+            assertThat(event.path("viewAclId").asString()).isEqualTo(view.decision().grantId().toString());
+            if (suffix.equals("/download")) assertThat(event.path("aclId").asString()).isEqualTo(download.decision().grantId().toString());
+        }
+        approvalService.revoke(call(owner), file.id(), view.decision().grantId());
+        var denied = send(applicant, get(path), 403).get("details");
+        assertThat(denied.path("requestOptions").toString()).isEqualTo("[[\"VIEW\"]]");
+        assertThat(denied.path("downloadRestoresUntil").asString()).isEqualTo(EXPIRY.toString());
+        send(applicant, get(path + "/download"), 403);
+        send(applicant, post(path + "/access-requests").contentType("application/json")
+                .content("{\"permissions\":[\"VIEW\",\"DOWNLOAD\"],\"reason\":\"合成验证\"}"), 409);
+        var submitted = send(applicant, post(path + "/access-requests").contentType("application/json")
+                .content("{\"permissions\":[\"VIEW\"],\"reason\":\"合成验证\"}"), 201);
+        assertThat(send(applicant, get(path), 403).path("details").path("requestOptions").size()).isZero();
+        assertThat(submitted.path("downloadRestoresUntil").asString()).isEqualTo(EXPIRY.toString());
+        String decision = "/api/v1/access-requests/" + submitted.path("id").asString() + "/decisions";
+        assertThat(send(reviewer, post(decision).contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 409)
+                .path("code").asString()).isEqualTo("DOWNLOAD_CONFIRMATION_REQUIRED");
+        send(reviewer, post(decision).contentType("application/json")
+                .content("{\"decision\":\"APPROVE\",\"confirmDownloadUntil\":\"" + EXPIRY + "\"}"), 200);
+        assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
+        when(clock.instant()).thenReturn(EXPIRY);
+        send(applicant, get(path), 200);
+        send(applicant, get(path + "/download"), 403);
+    }
+
+    /** 同一部门同名也要能区分，目录只返回必要的核对信息，不公开登录名和邮箱。 */
+    @Test
+    void directoryDistinguishesDuplicateNamesWithoutContactDetails() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var directory = send(login(approver), get("/api/v1/directory/users").param("q", "合成验收账号"), 200);
+        assertThat(directory.size()).isGreaterThanOrEqualTo(2);
+        var codes = new HashSet<String>();
+        for (var item : directory) {
+            assertThat(item.path("memberCode").asString()).startsWith("M");
+            assertThat(codes.add(item.get("memberCode").asString())).isTrue();
+            assertThat(item.has("email") || item.has("username")).isFalse();
+        }
+    }
+
+    /** 手工给权只满足部分申请时仍待审批。批复只补缺失的下载，不延长早到期的查看。 */
+    @Test
+    void grantsMissingActionsAndWithdrawsOnlyOwnPendingRequests() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "授权试用.txt", BODY, "INTERNAL", reader);
+        String path = "/api/v1/files/" + file.id();
+        var applicant = login(reader);
+        var issuer = login(owner);
+        var reviewer = login(approver);
+        var apply = "{\"permissions\":[\"VIEW\",\"DOWNLOAD\"],\"reason\":\"合成协作\"}";
+        var form = "{\"subjectType\":\"USER\",\"subjectId\":\"" + reader + "\",\"permissions\":[\"VIEW\"]";
+        String requestPath = "/api/v1/access-requests/" + send(applicant, post(path + "/access-requests")
+                .contentType("application/json").content(apply), 201).get("id").asString();
+        send(issuer, post(requestPath + "/withdrawal"), 404);
+        var withdrawn = send(applicant, post(requestPath + "/withdrawal"), 200);
+        assertThat(withdrawn.get("status").asString()).isEqualTo("WITHDRAWN");
+        assertThat(withdrawn.path("decidedBy").isNull()).isTrue();
+        send(applicant, post(requestPath + "/withdrawal"), 409);
+        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 409);
+        requestPath = "/api/v1/access-requests/" + send(applicant, post(path + "/access-requests")
+                .contentType("application/json").content(apply), 201).get("id").asString();
+        send(issuer, post(path + "/acl").contentType("application/json").content(form + ",\"expiresAt\":null}"), 422);
+        send(issuer, post(path + "/acl").contentType("application/json").content(form + ",\"inheritable\":true}"), 400);
+        send(issuer, post(path + "/acl").contentType("application/json").content(form.replace("VIEW","MANAGE_ACL") + "}"), 400);
+        send(applicant, post(path + "/acl").contentType("application/json").content(form + "}"), 403);
+        var grant = send(issuer, post(path + "/acl").contentType("application/json")
+                .content(form + ",\"expiresAt\":\"" + EXPIRY + "\"}"), 201);
+        assertThat(grant.path("accessRequestId").isNull()).isTrue();
+        assertThat(grant.path("grantedBy").path("id").asString()).isEqualTo(owner.toString());
+        assertThat(grant.path("memberCode").asString()).startsWith("M");
+        send(issuer, post(path + "/acl").contentType("application/json").content(form + "}"), 409);
+        var partial = send(reviewer, get(requestPath), 200);
+        assertThat(partial.path("status").asString()).isEqualTo("PENDING");
+        assertThat(partial.path("coveredPermissions").get(0).asString()).isEqualTo("VIEW");
+        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 200);
+        assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
+        when(clock.instant()).thenReturn(EXPIRY);
+        send(applicant, get(path + "/download"), 403);
+        send(issuer, post(path + "/acl").contentType("application/json").content(form + "}"), 409);
+        var until = START.plusSeconds(7 * 86400);
+        send(issuer, post(path + "/acl").contentType("application/json")
+                .content(form + ",\"confirmDownloadUntil\":\"" + until + "\"}"), 201);
+        assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
+    }
+
+    /** 完全覆盖时只关闭原单，无虚构的审批人。撤销手工授权不改变独立邀请。 */
+    @Test
+    void independentGrantClosesOriginalAndKeepsInvitationIndependent() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "交付范围.txt", BODY, "INTERNAL", reader);
+        var subject = login(reader);
+        var issuer = login(owner);
+        var invitation = invite("PREVIEW");
+        invitation.redeem(subject);
+        String path = "/api/v1/files/" + file.id();
+        String request = send(subject, post(path + "/access-requests").contentType("application/json")
+                .content("{\"permissions\":[\"VIEW\"],\"reason\":\"合成协作\"}"), 201).path("id").asString();
+        var grant = send(issuer, post(path + "/acl").contentType("application/json")
+                .content("{\"subjectType\":\"USER\",\"subjectId\":\"" + reader + "\",\"permissions\":[\"VIEW\"]}"), 201);
+        var closed = send(subject, get("/api/v1/access-requests/" + request), 200);
+        assertThat(closed.path("status").asString()).isEqualTo("CLOSED");
+        assertThat(closed.path("decisionReason").asString()).isEqualTo("已另行授权");
+        assertThat(closed.path("decidedBy").isNull()).isTrue();
+        send(login(approver), post("/api/v1/access-requests/" + request + "/decisions").contentType("application/json")
+                .content("{\"decision\":\"APPROVE\"}"), 409);
+        var undo = path + "/acl/" + grant.path("id").asString();
+        for (int i = 0; i < 2; i++) {
+            http.perform(delete(undo).secure(true).header("Authorization", issuer.authorization())).andExpect(status().is(204));
+        }
+        send(subject, get(path + "/preview"), 403);
+        verify(Route.SHARE_PREVIEW, subject, invitation, null, 200, null, null);
     }
 
     /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */
@@ -380,7 +517,8 @@ class ContentSecurityTests {
             var error = json.readTree(bytes);
             assertThat(error.propertyNames()).containsExactlyInAnyOrder("code", "message", "details", "requestId");
             assertThat(error.get("details").isObject()).isTrue();
-            assertThat(error.get("details").propertyNames()).isSubsetOf("reasonCode", "requestablePermissions", "status");
+            assertThat(error.get("details").propertyNames()).isSubsetOf("reasonCode", "requestablePermissions", "status",
+                    "requestOptions", "downloadRestoresUntil", "previewAvailable");
             assertThat(error.get("code").asString()).isEqualTo(code);
             assertThat(error.get("requestId").asString()).isEqualTo(trace);
             if (client != null) denied.add(route);

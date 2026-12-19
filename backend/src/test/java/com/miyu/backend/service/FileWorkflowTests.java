@@ -170,7 +170,7 @@ class FileWorkflowTests {
             assertThat(fixtures.sql("""
                     SELECT CONCAT(action, ':', reason_code) FROM audit_events WHERE target_id = ? AND outcome = 'FAILURE'
                     """).param(file.id().toString()).query(String.class).list()).containsExactlyInAnyOrder(
-                            "FILE_VIEW:FILE_CONTENT_MISSING", "SHARE_DOWNLOAD:FILE_CONTENT_MISSING",
+                            "FILE_PREVIEW:FILE_CONTENT_MISSING", "SHARE_DOWNLOAD:FILE_CONTENT_MISSING",
                             "FILE_DOWNLOAD:FILE_CONTENT_UNREADABLE", "FILE_DOWNLOAD:FILE_INTEGRITY_FAILED",
                             "FILE_DOWNLOAD:FILE_INTEGRITY_FAILED", "SHARE_DOWNLOAD:FILE_INTEGRITY_FAILED");
         } finally {

@@ -16,7 +16,7 @@ const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const owner = { id: uuid(100), name: '合成所有者' }
 const other = { id: uuid(101), name: '合成成员' }
 const capabilities = { allowedExtensions: ['txt', 'docx'], attachmentOnlyExtensions: ['docx'], maxUploadBytes: 10000000,
-  quotaBytes: 250000000, classificationDemoAvailable: true, localClassificationEnabled: false }
+  shareMaxDays: 7, quotaBytes: 250000000, classificationDemoAvailable: true, localClassificationEnabled: false }
 /** 按序号生成稳定的文件编号。更换所有者后用不同数据集检查旧账号内容是否残留。 */
 const makeFile = (i, name, person = owner) => ({
   id: uuid(i), name, owner: person, permissions: ['VIEW', 'DOWNLOAD'], sizeBytes: 20,
@@ -72,6 +72,19 @@ async function prepare(context) {
       const file = url.pathname.startsWith('/assets/') ? url.pathname.slice(1) : 'index.html'
       await route.fulfill({ body: await readFile(resolve(dist, file)), contentType: { '.html':'text/html', '.css':'text/css', '.js':'application/javascript', '.svg':'image/svg+xml' }[extname(file)] })
       return
+    }
+    // 复现两个跨组件场景。这里返回服务器已经计算出的组合，防止页面自行扩展动作。
+    if (state.split && path === '/files/' + memberFile.id) return json({
+      code: 'ACL_REVOKED', message: '这项授权已撤销。', details: { requestablePermissions:['VIEW'],
+        requestOptions:[['VIEW']], downloadRestoresUntil:'2030-01-02T08:00:00Z', previewAvailable:false },
+    },403)
+    if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0], permissions:['VIEW','DOWNLOAD','SHARE'], previewAvailable:true })
+    if (state.sharing && path === '/directory/users' && !state.directoryDown) return json([
+      { ...other, memberCode:'M000032' }, { ...other, id:uuid(333), memberCode:'M000037' },
+    ])
+    if (state.sharing && path === '/shares' && req.method() === 'POST') {
+      state.sent.push(req.postDataJSON().inviteeIds)
+      return json({ url:'https://file-workspace.test/s', id:uuid(310) },201)
     }
     routes.push({ path, query: url.search, method: req.method() })
     if (path === '/auth/refresh' && state.lateRefresh) {
@@ -179,6 +192,38 @@ async function prepare(context) {
   await page.goto(origin + '/employee')
   await page.getByRole('link', { name: files[0].name }).waitFor()
   return { state, page, routes }
+}
+
+/** 仅剩下载时最多补查看。目录加载、策略加载先后失败都必须能独立恢复，同名人员按成员号核对。 */
+async function exerciseGrantAndShare(page, state) {
+  state.split = true
+  await page.goto(origin+'/files/'+memberFile.id)
+  const choices = page.getByRole('combobox',{ name:'申请权限' })
+  await choices.waitFor()
+  assert.deepEqual(await choices.getByRole('option').allTextContents(), ['仅查看'])
+  await page.getByText(/原下载授权至/).waitFor()
+  await page.getByText(/此格式需要下载后阅读/).waitFor()
+  state.split = false
+  state.sharing = true
+  state.sent = []
+  const submit = page.getByRole('button',{name:'创建分享', exact:true})
+  for (const failure of ['directoryDown','policyDown']) {
+    state[failure] = true
+    await page.goto(origin+'/files/'+files[0].id)
+    await page.locator('#share-create').getByRole('alert').waitFor()
+    const otherMember = page.getByRole('checkbox',{name:'合成成员 · M000037'})
+    if (failure === 'policyDown') await otherMember.check()
+    assert(await submit.isDisabled())
+    state[failure] = false
+    await page.getByRole('button',{name:failure === 'directoryDown' ? '搜索成员' : '重试分享规则'}).click()
+    if (failure === 'directoryDown') await otherMember.check()
+    await page.locator('#share-create button.primary-button:enabled').waitFor()
+    await page.getByText('已选 合成成员 · M000037').waitFor()
+  }
+  await submit.click()
+  await page.getByText('指定收件人分享已创建。').waitFor()
+  assert.deepEqual(state.sent, [[uuid(333)]])
+  state.sharing = false
 }
 
 /** 文件目录可读时，按正文请求的实际错误提示；重试成功、切换版本或失权后清除旧提示及正文。 */
@@ -521,6 +566,7 @@ const browser = await firefox.launch()
 try {
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)
+  await exerciseGrantAndShare(page, state)
   await exerciseFileDetails(page, state)
   await exercise(page, state, routes)
   console.log('通过文件及本人申请第 21 项、返回位置与焦点、两条上传恢复路径、局部 503、验证码错误/换图/到期/迟到响应及 401 登录恢复。')

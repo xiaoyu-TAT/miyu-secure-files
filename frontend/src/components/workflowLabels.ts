@@ -2,7 +2,7 @@
 const permissions: Record<string, string> = {
   VIEW: '查看', DOWNLOAD: '下载', MANAGE_ACL: '管理授权', SHARE: '分享', EDIT: '编辑', DELETE: '删除',
 }
-const requestStates: Record<string, string> = { PENDING: '待审批', APPROVED: '已批准', REJECTED: '已驳回' }
+const requestStates: Record<string, string> = { PENDING: '待审批', APPROVED: '已批准', REJECTED: '已驳回', WITHDRAWN: '已撤回', CLOSED: '已关闭' }
 const grantStates: Record<string, string> = { ACTIVE: '有效', REVOKED: '已撤销', EXPIRED: '已到期' }
 
 /** 合并展示同一条授权的操作，暂未配置中文名的权限保留服务端原码。 */
@@ -28,4 +28,31 @@ export function displayRatio(fraction: number) {
   if (fraction > 0 && fraction < .001) return '<0.1%'
   if (fraction > .999 && fraction < 1) return '>99.9%'
   return percent.format(fraction)
+}
+
+/** 人员核对使用非登录成员号，避免同名误选。历史投影可能仅保留姓名。 */
+export function memberLabel(user: { name: string, memberCode?: string | null }) {
+  return user.memberCode ? `${user.name} · ${user.memberCode}` : user.name
+}
+
+/** datetime-local 本身不携带时区。无论浏览器所在地，输入和展示均采用上海时间。 */
+export function dateInput(value: Date) {
+  return new Date(value.getTime() + 8 * 3_600_000).toISOString().slice(0, 16)
+}
+export function shanghaiInstant(input: string) {
+  const instant = new Date(input + '+08:00')
+  if (!Number.isFinite(instant.getTime()) || dateInput(instant) !== input) throw new Error('请核对上海日期和时间。')
+  return instant
+}
+
+/** 默认期限交给服务端决定。自选日期按上海时间提交，快捷天数以连续 24 小时计。 */
+export type Term = 'default' | '1' | '3' | 'custom'
+export function deadlineFor(term: Term, custom: string) {
+  if (term === 'default') return undefined
+  const now = Date.now()
+  const expiry = term === 'custom' ? shanghaiInstant(custom) : new Date(now + Number(term) * 86_400_000)
+  if (expiry.getTime() <= now || expiry.getTime() > now + 30 * 86_400_000) {
+    throw new Error('截止时间须晚于当前且不超过 30 天。')
+  }
+  return expiry.toISOString()
 }

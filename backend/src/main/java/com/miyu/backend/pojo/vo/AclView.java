@@ -10,6 +10,8 @@ public record AclView(
         UUID id,                  // 授权记录 ID，撤权时用于定位具体授权
         String subjectType,       // 授权对象类型，当前查询返回 USER（账号）
         UUID subjectId,           // 获得权限的账号 ID
+        String memberCode,        // 被授权人的成员号，供同名核对
+        User grantedBy,           // 实际经办人，手工记录没有审批单
         String subjectName,       // 被授权人的显示名
         List<String> permissions, // 该条授权包含的动作，例如 VIEW 和 DOWNLOAD
 

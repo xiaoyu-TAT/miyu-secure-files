@@ -6,14 +6,16 @@ import type { AccessRequest, Capabilities, Page } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 import { useWorkspaceRead } from './workspaceRead'
-import { displayRatio, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
+import GrantTerm from './GrantTerm.vue'
+import type { Term } from './workflowLabels'
+import { deadlineFor, memberLabel, displayRatio, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
 /**
  * 审批入口始终使用 REVIEW 范围。概览保留可直接处理的待审队列，
  * 侧栏与图例通过同一组状态参数进入明细。读取历史无需文件内容权限。
  */
-type Status = 'PENDING' | 'APPROVED' | 'REJECTED'
-const labels = { PENDING: '待审申请', APPROVED: '已批准', REJECTED: '已驳回' }
+type Status = keyof typeof labels
+const labels = { PENDING: '待审申请', APPROVED: '已批准', REJECTED: '已驳回', WITHDRAWN: '已撤回', CLOSED: '已关闭' }
 const emit = defineEmits<{ sessionExpired: [] }>()
 const props = defineProps<{
   accountId: string  // 当前审批人的账号编号，用于在页面阻止自审，服务端仍会复核
@@ -21,12 +23,15 @@ const props = defineProps<{
 const route = useRoute()
 const filter = computed(() => {
   const status = route.query.status
-  if (status === 'PENDING' || status === 'APPROVED' || status === 'REJECTED') return status
+  if (status === 'PENDING' || status === 'APPROVED' || status === 'REJECTED' || status === 'WITHDRAWN' || status === 'CLOSED') return status
 })
 const status = computed(() => filter.value ?? 'PENDING')
 const pending = computed(() => status.value === 'PENDING')
 const size = 20
 const page = ref(1)
+const approving = ref('')
+const term = ref<Term>('default')
+const custom = ref('')
 const rejecting = ref('')
 const reason = ref('')
 const message = ref('')
@@ -40,6 +45,8 @@ const { data: queue, busy: loading, error: loadError, read: readQueue } = useWor
 const { data: history, error: chartError, read: readHistory, clear: clearHistory } =
   useWorkspaceRead<{
     approved: number;  // 已批准申请总数，包含授权已到期的历史申请
+    withdrawn: number;
+    closed: number;
     rejected: number   // 已驳回申请总数
   }>(expire)
 
@@ -54,16 +61,18 @@ function requestPage(state: Status, at: number, limit: number, signal: AbortSign
 /** 待审总数直接取自队列。历史只需总数，各取最小分页，不把首屏记录数当成全部申请。 */
 function loadDistribution() {
   return readHistory(async signal => {
-    const [approved, rejected] = await Promise.all([
+    const [approved, rejected, withdrawn, closed] = await Promise.all([
       requestPage('APPROVED', 1, 1, signal), requestPage('REJECTED', 1, 1, signal),
+      requestPage('WITHDRAWN', 1, 1, signal), requestPage('CLOSED', 1, 1, signal),
     ])
-    return { approved: approved.total, rejected: rejected.total }
+    return { approved: approved.total, rejected: rejected.total, withdrawn: withdrawn.total, closed: closed.total }
   })
 }
 const distribution = computed(() => {
   if (filter.value || !queue.value || !history.value) return
-  const counts = { PENDING: queue.value.total, APPROVED: history.value.approved, REJECTED: history.value.rejected }
-  const total = counts.PENDING + counts.APPROVED + counts.REJECTED
+  const counts = { PENDING: queue.value.total, APPROVED: history.value.approved, REJECTED: history.value.rejected,
+    WITHDRAWN: history.value.withdrawn, CLOSED: history.value.closed }
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
   const rows = (Object.keys(labels) as Status[]).map(key => ({
     key, name: labels[key], count: counts[key], ratio: total ? counts[key] / total : 0,
   }))
@@ -110,9 +119,19 @@ onMounted(() => {
 
 /** 将驳回理由绑定到目标申请，切换到另一张或取消时清空上次输入。 */
 function startReject(id: string) {
+  approving.value = ''
   rejecting.value = id
   reason.value = ''
   if (id) void nextTick(() => document.getElementById('review-reason')?.focus())
+}
+
+/** 只有当前选中的这笔可以使用自定期限。切换申请后丢弃上笔的时间与风险确认。 */
+function startApproval(id: string) {
+  startReject('')
+  approving.value = id
+  term.value = 'default'
+  custom.value = ''
+  void nextTick(() => document.querySelector<HTMLSelectElement>('#approval-options select')?.focus())
 }
 
 /** 仅在返回 REQUEST_DECIDED 时回读同一笔决定。保留已提交的回执，即使刷新队列失败也可核对。 */
@@ -120,6 +139,14 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
   // 只对仍在待审队列且由他人提交的申请执行决定。驳回理由必须属于当前正在操作的申请。
   if (busy.value || loading.value || !pending.value || item.status !== 'PENDING' || item.applicant.id === props.accountId) return
   if (decision === 'REJECT' && (rejecting.value !== item.id || !reason.value.trim())) return
+  let expiry: string | undefined
+  if (decision === 'APPROVE') {
+    if (item.downloadRestoresUntil && approving.value !== item.id) { startApproval(item.id); return }
+    if (approving.value === item.id) {
+      try { expiry = deadlineFor(term.value, custom.value) }
+      catch (error) { message.value = error instanceof Error ? error.message : '请检查截止时间。'; return }
+    }
+  }
   busy.value = true
   message.value = ''
   receipt.value = undefined
@@ -129,7 +156,8 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     let already = false
     try {
       final = await submitJson<AccessRequest>(path + '/decisions',
-        decision === 'APPROVE' ? { decision } : { decision, reason: reason.value.trim() })
+        decision === 'APPROVE' ? { decision, expiresAt: expiry,
+          confirmDownloadUntil: item.downloadRestoresUntil ?? undefined } : { decision, reason: reason.value.trim() })
     } catch (error) {
       if (!(error instanceof ApiError && error.code === 'REQUEST_DECIDED') || !active) throw error
       already = true
@@ -146,7 +174,10 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
   } catch (error) {
     if (!active) return
     if (error instanceof ApiError && error.status === 401) expire()
-    else message.value = errorMessage(error)
+    else {
+      if (error instanceof ApiError && error.status === 409) { startReject(''); await refresh() }
+      message.value = errorMessage(error)
+    }
   } finally { if (active) busy.value = false }
 }
 </script>
@@ -159,6 +190,7 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     </button>
     <p v-if="status === 'APPROVED'">批准记录保留原决定。请核对每笔授权的当前状态和截止时间。</p>
     <p v-else-if="status === 'REJECTED'">按申请时间查看驳回理由和处理人。</p>
+    <p v-else-if="!pending">保留原申请和结束原因，已结束的申请无需批复。</p>
     <p v-else>核对申请用途、操作范围和授权期限后，逐笔处理文件访问申请。</p>
   </header>
 
@@ -212,12 +244,15 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     <template v-else-if="queue">
       <ul v-if="queue.items.length" class="review-list">
         <li v-for="item in queue.items" :key="item.id">
-          <div class="application">
+          <div class="application" :id="'review-' + item.id">
             <h3>{{ item.fileName ?? '文件' }}</h3>
-            <p>{{ item.applicant.name }}申请<strong>{{ permissionText(item.permissions) }}</strong>
+            <p>{{ memberLabel(item.applicant) }}申请<strong>{{ permissionText(item.permissions) }}</strong>
               <time v-if="item.createdAt" :datetime="item.createdAt">{{ displayTime(item.createdAt) }}</time>
             </p>
             <p>申请理由 · {{ item.reason }}</p>
+            <small v-if="item.previewAvailable === false">仅可下载附件，仅查看时只能打开详情。</small>
+            <p v-if="item.downloadRestoresUntil" class="notice">批准后可恢复下载，原下载授权至 {{ displayTime(item.downloadRestoresUntil) }}。须同时具备查看权。</p>
+            <small v-if="item.coveredPermissions?.length">已有{{ permissionText(item.coveredPermissions) }}权限，只补未获得的动作。</small>
             <details><summary>核对申请编号与文件编号</summary>
               <p>申请编号 {{ item.id }}</p><p>文件编号 {{ item.fileId }}</p>
             </details>
@@ -226,7 +261,7 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
             <strong :class="item.status">{{ requestStateText(item.status) }}</strong>
             <p v-if="item.grantStatus">此项授权{{ grantStateText(item.grantStatus) }}</p>
             <p v-if="item.expiresAt">授权截止 {{ displayTime(item.expiresAt) }}</p>
-            <p v-if="item.decisionReason">驳回理由 · {{ item.decisionReason }}</p>
+            <p v-if="item.decisionReason">{{ item.status === 'REJECTED' ? '驳回理由' : '处理说明' }} · {{ item.decisionReason }}</p>
             <p v-if="item.decidedBy || item.decidedAt">
               <span v-if="item.decidedBy">审批人 {{ item.decidedBy.name }}</span>
               <time v-if="item.decidedAt" :datetime="item.decidedAt">{{ displayTime(item.decidedAt) }}</time>
@@ -234,14 +269,26 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
           </div>
           <p v-else-if="item.applicant.id === props.accountId">本人申请由其他管理员处理。</p>
           <div v-else-if="pending" class="workflow-actions" :class="{ 'reject-form': rejecting === item.id }">
-            <template v-if="rejecting === item.id">
+            <div v-if="approving === item.id" id="approval-options" class="approval-options">
+              <GrantTerm v-model:term="term" v-model:custom="custom" :days="days" :disabled="busy" />
+              <div class="workflow-actions">
+                <button class="primary-button" :disabled="busy || loading" @click="decide(item, 'APPROVE')">
+                  {{ item.downloadRestoresUntil ? '确认批准并恢复下载' : '确认批准' }}
+                </button>
+                <button class="secondary-button" :disabled="busy" @click="startReject('')">取消</button>
+              </div>
+            </div>
+            <template v-else-if="rejecting === item.id">
               <label>驳回理由<input id="review-reason" v-model="reason" maxlength="500" :disabled="busy" /></label>
               <button class="secondary-button" :disabled="busy || loading || !reason.trim()" @click="decide(item, 'REJECT')">确认驳回</button>
               <button class="secondary-button" :disabled="busy" @click="startReject('')">取消</button>
             </template>
             <template v-else>
               <span v-if="!days">按服务端默认期限授权</span>
-              <button class="primary-button" :disabled="busy || loading" @click="decide(item, 'APPROVE')">{{ days ? `批准 ${days} 天` : '批准' }}</button>
+              <button v-if="!item.downloadRestoresUntil" class="primary-button" :disabled="busy || loading"
+                :aria-describedby="'review-' + item.id" @click="decide(item, 'APPROVE')">{{ days ? '批准 ' + days + ' 天' : '批准' }}</button>
+              <button :class="item.downloadRestoresUntil ? 'primary-button' : 'secondary-button'" :disabled="busy || loading"
+                :aria-describedby="'review-' + item.id" @click="startApproval(item.id)">{{ item.downloadRestoresUntil ? '核对批准影响' : '其他期限' }}</button>
               <button class="secondary-button" :disabled="busy || loading" @click="startReject(item.id)">驳回</button>
             </template>
           </div>
@@ -263,6 +310,8 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
 </template>
 
 <style scoped>
+.approval-options { display: grid; gap: 12px; min-width: 0; }
+.review-list .workflow-actions { min-width: 0; flex-wrap: wrap; }
 .review-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .page-intro.review-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; }
 .page-intro.review-head p { grid-column: 1; }
@@ -272,10 +321,12 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
 .distribution, .review-panel { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .PENDING { --state: var(--amber); }
 .APPROVED { --state: var(--accent, var(--success)); }
+.WITHDRAWN { --state: var(--muted); }
+.CLOSED { --state: var(--link); }
 .REJECTED { --state: var(--danger); }
 .distribution-bar { display: flex; height: 12px; overflow: hidden; border-radius: 4px; }
 .distribution-bar span { flex-basis: 0; background: var(--state); }
-.distribution-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.distribution-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 172px), 1fr)); gap: 12px; }
 .distribution-links a, .legend { display: flex; align-items: center; gap: 8px; }
 .distribution-links a { padding: 8px; border-radius: 7px; min-height: 44px; font-size: .88rem; transition: background-color 150ms ease; }
 .distribution-links a:is(:hover, :focus-visible) { background: var(--raised); }

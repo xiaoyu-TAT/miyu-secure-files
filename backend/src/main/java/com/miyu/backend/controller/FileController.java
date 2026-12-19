@@ -96,12 +96,11 @@ public class FileController {
         return files.files(LocalWebConfiguration.call(request), q, scope, parentId, departmentId, kind, mediaType, securityLevel, sort, page, size);
     }
 
-    /** 先核验查看资格并记一次审计，再获取带展示权限的详情。获得详情后下载仍需独立校验。 */
+    /** 在同一事务核验查看资格、获取详情并记一次审计。获得详情后下载仍需独立校验。 */
     @GetMapping("/files/{fileId}")
     FileView file(@PathVariable UUID fileId, HttpServletRequest request) {
         RequestContext call = LocalWebConfiguration.call(request);
-        files.view(call, fileId);
-        return files.file(call, fileId);
+        return files.view(call, fileId);
     }
 
     /** 按文件编号请求在线预览，页码从 1 开始。服务层核验查看权，格式不支持时返回 415。 */

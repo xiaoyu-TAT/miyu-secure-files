@@ -51,18 +51,20 @@ public class UserRepository {
     }
 
     /**
-     * 按姓名或邮箱查找最多 20 个启用的文件用户，排除操作者本人，仅返回编号和姓名。
+     * 按姓名、成员号或邮箱查找最多 20 个启用的文件用户，排除操作者本人，仅返回编号、姓名和公开成员号。
      * 选择申请人时额外要求具备申请功能，选择分享收件人时不作此要求。
      */
     public List<User> people(UUID actor, String search, boolean applicants) {
         return db.sql("""
-                SELECT a.id, a.display_name FROM accounts a WHERE a.status = 'ACTIVE' AND a.id <> ?
+                SELECT a.id, a.display_name, a.member_number FROM accounts a WHERE a.status = 'ACTIVE' AND a.id <> ?
                     AND EXISTS (SELECT 1 FROM account_roles r JOIN role_permissions p ON p.role_id = r.role_id
                         WHERE r.account_id = a.id AND p.permission_code = 'MANAGE_FILES')
                     AND (NOT ? OR EXISTS (SELECT 1 FROM account_roles r JOIN role_permissions p ON p.role_id = r.role_id
                         WHERE r.account_id = a.id AND p.permission_code = 'REQUEST_ACCESS'))
-                    AND (LOCATE(?, a.display_name) > 0 OR LOCATE(?, a.email) > 0)
+                    AND (LOCATE(?, a.display_name) > 0 OR LOCATE(?, a.email) > 0 OR a.member_number = ?)
                 ORDER BY a.display_name, a.id LIMIT 20
-                """).params(actor.toString(), applicants, search, search).query((r, n) -> new User(id(r, "id"), r.getString("display_name"))).list();
+                """).params(actor.toString(), applicants, search, search,
+                    search.matches("[mM][0-9]{1,18}") ? Long.parseLong(search.substring(1)) : 0L)
+                .query((r, n) -> new User(id(r, "id"), r.getString("display_name"), User.code(r.getLong("member_number")))).list();
     }
 }

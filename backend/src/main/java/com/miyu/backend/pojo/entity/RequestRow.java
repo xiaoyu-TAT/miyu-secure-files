@@ -8,5 +8,5 @@ public record RequestRow(
         UUID applicant,   // 提交申请的账号 ID，审批时据此检查是否本人自批
         boolean view,     // 申请单是否包含查看动作
         boolean download, // 申请单是否包含下载动作
-        String status     // 审批进度，PENDING 待审、APPROVED 已批准、REJECTED 已驳回
+        String status     // 审批进度，PENDING 待审、APPROVED 已批准、REJECTED 已驳回、WITHDRAWN 已撤回、CLOSED 已关闭
 ) {}

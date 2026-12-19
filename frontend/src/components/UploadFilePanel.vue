@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, errorMessage, fetchClassificationFixture, requestClassification, securityLevelNames } from '../api/workflow'
 import type { Capabilities, ClassificationFixture, ClassificationSample, ClassificationSuggestion, FileView, SecurityLevel, User } from '../api/workflow'
+import { memberLabel } from './workflowLabels'
 import { useWorkspaceRead } from './workspaceRead'
 
 /** 上传面板保留本次选择。目录、策略和建议分别读取；只有上传按钮会把文件发送给正式上传接口。 */
@@ -290,7 +291,7 @@ async function upload() {
     <fieldset class="applicant-controls">
       <legend>允许一名成员申请访问（可选）</legend>
       <div class="inline-form">
-        <label>搜索申请人<input v-model="personSearch" placeholder="姓名或邮箱" :disabled="uploading" @keydown.enter.prevent="findPeople" /></label>
+        <label>搜索申请人<input v-model="personSearch" placeholder="姓名、成员号或邮箱" :disabled="uploading" @keydown.enter.prevent="findPeople" /></label>
         <button type="button" class="secondary-button" :disabled="uploading" @click="findPeople">查找成员</button>
       </div>
       <p v-if="loadingPeople" role="status">正在查找成员…</p>
@@ -300,11 +301,12 @@ async function upload() {
       </div>
       <p v-else-if="people && !people.length" role="status">没有匹配的成员。</p>
       <p v-if="personNotice" role="status">{{ personNotice }}</p>
+      <small class="muted">指定后，对方可申请访问。上传完成后请把申请入口交给对方。未指定时无法事后补选。</small>
       <label for="designated-applicant">指定申请人</label>
       <select id="designated-applicant" v-model="applicant" :disabled="uploading" @change="personNotice = ''">
         <option value="">暂不指定</option>
         <option v-if="applicant && !people?.some(person => person.id === applicant)" :value="applicant" disabled>原选择待核实</option>
-        <option v-for="user in people" :key="user.id" :value="user.id">{{ user.name }}</option>
+        <option v-for="user in people" :key="user.id" :value="user.id">{{ memberLabel(user) }}</option>
       </select>
     </fieldset>
     <p v-if="uploadError" class="notice" role="alert">{{ uploadError }}</p>

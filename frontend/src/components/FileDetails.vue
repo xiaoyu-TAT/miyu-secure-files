@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { api, ApiError, downloadFile, previewPage, revoke, securityLevelNames, submitJson } from '../api/workflow'
-import type { AccessRequest, Acl, FileView, Page, SecurityLevel } from '../api/workflow'
+import { api, ApiError, downloadFile, previewPage, securityLevelNames, submitJson } from '../api/workflow'
+import type { AccessRequest, FileView, Page, SecurityLevel } from '../api/workflow'
 import ShareForm from './ShareForm.vue'
+import FileGrants from './FileGrants.vue'
 import FileNotice from './FileNotice.vue'
 import { displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
 
@@ -18,10 +19,9 @@ const props = defineProps<{
 const route = useRoute()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const file = ref<FileView>()
-const acls = ref<Acl[]>([])
-const confirming = ref('')
+const onlyGrants = computed(() => route.query.manage === '1' && !route.query.version)
 const denial = ref<ApiError>()
-type FileAction = 'details' | 'preview' | 'download' | 'apply' | 'revoke' | 'acl' | 'progress' | 'version'
+type FileAction = 'details' | 'preview' | 'download' | 'apply' | 'progress' | 'version'
 interface Problem {
   action: FileAction;  // 出现问题的操作，区分预览、下载和授权等步骤
   text: string;        // 展示给用户的原因或恢复建议
@@ -32,7 +32,6 @@ const feedback = ref('')
 const pending = ref<AccessRequest[]>([])
 const receipt = ref<AccessRequest>()
 const progressError = ref<Problem>()
-const aclError = ref<Problem>()
 const loading = ref(true)
 const busy = ref(false)
 const reason = ref('')
@@ -43,9 +42,26 @@ const currentPage = ref(1)
 const pageCount = ref(1)
 const canDownload = computed(() => file.value?.permissions.includes('DOWNLOAD'))
 // 文件是否可申请由服务端资源规则决定。角色可以失去新建申请的能力，仍能追踪此前的申请。
-const requestableFile = computed(() => Array.isArray(denial.value?.details.requestablePermissions) ||
+const requestableFile = computed(() => Array.isArray(denial.value?.details.requestOptions) ||
+  Array.isArray(denial.value?.details.requestablePermissions) ||
   (file.value?.permissions.includes('VIEW') && !canDownload.value))
-const canRequest = computed(() => props.canRequestAccess && requestableFile.value)
+// 服务端只返回允许提交的组合。兼容旧服务时也不将仅剩的查看权误扩展为组合申请。
+const requestOptions = computed(() => {
+  if (file.value) return canDownload.value ? [] : ['DOWNLOAD']
+  const details = denial.value?.details
+  if (Array.isArray(details?.requestOptions)) {
+    return details.requestOptions.filter(Array.isArray).map(group => group.join(','))
+      .filter(key => key === 'VIEW' || key === 'VIEW,DOWNLOAD')
+  }
+  const allowed = details?.requestablePermissions
+  if (!Array.isArray(allowed) || !allowed.includes('VIEW')) return []
+  return allowed.includes('DOWNLOAD') ? ['VIEW', 'VIEW,DOWNLOAD'] : ['VIEW']
+})
+const restores = computed(() => {
+  const value = denial.value?.details.downloadRestoresUntil
+  return typeof value === 'string' ? displayTime(value) : ''
+})
+const canRequest = computed(() => props.canRequestAccess && requestableFile.value && requestOptions.value.length > 0)
 const denialText = computed(() => {
   const error = denial.value
   if (!error) return ''
@@ -90,18 +106,16 @@ function expired(error: unknown) {
 
 const actionMessages = {
   details: '文件信息未加载。', preview: '预览未打开。', download: '下载未开始。', apply: '未能确认申请结果。',
-  revoke: '未能确认撤销结果。', acl: '授权列表未加载。', progress: '申请进度未加载。',
+  progress: '申请进度未加载。',
 }
 
 /** 显示实际失败的动作。业务原因取自服务端；中断或未知错误不能据此判定权限、文件状态或写入结果。 */
 function describe(action: keyof typeof actionMessages, cause: unknown): Problem {
   const error = cause instanceof ApiError ? cause : undefined
   const confirmed = error && error.status < 500 && error.code !== 'HTTP_ERROR'
-  const prefix = confirmed && action === 'apply' ? '申请未提交。' :
-    confirmed && action === 'revoke' ? '授权未撤销。' : actionMessages[action]
+  const prefix = confirmed && action === 'apply' ? '申请未提交。' : actionMessages[action]
   let detail: string
   if (action === 'apply' && !confirmed) detail = '请先刷新申请进度，再决定是否重新提交。'
-  else if (action === 'revoke' && !confirmed) detail = '请刷新授权列表，核对这项授权是否仍有效。'
   else if (error && error.code !== 'HTTP_ERROR') detail = error.message
   else if (cause instanceof TypeError) detail = '请检查与工作台的连接后再试。'
   else detail = '请再试一次。如果仍有问题，请联系平台管理员。'
@@ -139,12 +153,10 @@ async function load(cause?: Problem) {
   problem.value = cause
   feedback.value = ''
   progressError.value = undefined
-  aclError.value = undefined
   denial.value = undefined
   file.value = undefined
-  acls.value = []
-  confirming.value = ''
   clearPreview()
+  if (onlyGrants.value) { loading.value = false; return }
   try {
     const current = await api<FileView>(`/files/${props.id}`)
     if (ticket !== generation) return
@@ -154,18 +166,12 @@ async function load(cause?: Problem) {
       return
     }
     file.value = current
-    if (current.permissions.includes('MANAGE_ACL')) {
-      try {
-        const rows = await api<Acl[]>(`/files/${props.id}/acl`)
-        if (ticket === generation) acls.value = rows
-      } catch (error) {
-        if (ticket === generation && !expired(error)) aclError.value = describe('acl', error)
-      }
-    }
+
   } catch (error) {
     if (ticket !== generation || expired(error)) return
     if (error instanceof ApiError && [403, 404].includes(error.status)) {
       denial.value = error
+      if (!requestOptions.value.includes(wanted.value)) wanted.value = requestOptions.value[0] ?? 'VIEW' 
       problem.value = undefined // 仅显示服务器当前拒绝原因。
     } else problem.value = describe('details', error)
   } finally {
@@ -186,10 +192,10 @@ function focusShareForm() {
   if (route.hash === '#share-create') document.getElementById('share-create')?.focus()
 }
 watch(() => route.hash, focusShareForm)
-watch(() => route.query.version, () => { void load() })
+watch([() => route.query.version, onlyGrants], () => { void load() })
 
 /** 串行处理用户操作，把当前加载序号传给回调。服务端拒绝后重新读取详情，始终释放提交锁。 */
-async function run(kind: 'preview' | 'download' | 'apply' | 'revoke', action: (ticket: number) => Promise<void>) {
+async function run(kind: 'preview' | 'download' | 'apply', action: (ticket: number) => Promise<void>) {
   if (busy.value || loading.value) return
   busy.value = true
   const ticket = generation
@@ -198,7 +204,7 @@ async function run(kind: 'preview' | 'download' | 'apply' | 'revoke', action: (t
   try { await action(ticket) }
   catch (error) {
     if (ticket !== generation || expired(error)) return
-    if (error instanceof ApiError && [403, 404].includes(error.status)) {
+    if (error instanceof ApiError && ([403, 404].includes(error.status) || error.code === 'ALREADY_AUTHORIZED')) {
       // 正文、下载或授权操作已被拒绝。立即清理旧内容，并用本次详情的权限集合重建操作。
       await load(describe(kind, error))
     } else problem.value = describe(kind, error)
@@ -207,7 +213,7 @@ async function run(kind: 'preview' | 'download' | 'apply' | 'revoke', action: (t
 
 /** 重复待审由服务端返回原编号。回读该笔申请即可继续跟踪，并避免重复提交。 */
 function apply() {
-  if (!canRequest.value) return
+  if (!canRequest.value || overlap.value || !requestOptions.value.includes(actions.value.join(','))) return
   return run('apply', async ticket => {
     let result: AccessRequest
     try {
@@ -256,25 +262,21 @@ function download() {
   })
 }
 
-/** 仅撤销用户选定的授权编号。成功后重新加载详情，核对剩余授权和仍可执行的操作。 */
-function revokeEntry(acl: Acl) {
-  return run('revoke', async ticket => {
-    await revoke(props.id, acl.id)
-    if (ticket !== generation) return
-    await load()
-    feedback.value = `已撤销${acl.subjectName}的这项授权。`
-  })
-}
 </script>
 
 <template>
+  <template v-if="onlyGrants">
+    <header class="page-intro"><h1>管理文件授权</h1><p>文件编号 {{ id }}</p></header>
+    <FileGrants :id="id" :account-id="accountId" @session-expired="emit('sessionExpired')" />
+  </template>
+  <template v-else>
   <header class="page-intro"><h1>{{ file?.name ?? '文件入口' }}</h1></header>
   <p v-if="loading" role="status">正在检查访问权限…</p>
   <p v-if="denial && !(overlap && denial.code === 'ACCESS_REQUESTABLE')" class="notice" role="alert">{{ denialText }}</p>
   <FileNotice v-if="problem && (!file || !['preview','download'].includes(problem.action))" :problem="problem">
     <button v-if="problem.action === 'details'" class="secondary-button" @click="load()">重新检查</button>
-    <button v-if="problem.action === 'apply' || problem.action === 'revoke'" class="secondary-button" :disabled="busy || loading"
-      @click="load()">{{ problem.action === 'apply' ? '刷新申请进度' : '刷新授权列表' }}</button>
+    <button v-if="problem.action === 'apply'" class="secondary-button" :disabled="busy || loading"
+      @click="load()">刷新申请进度</button>
   </FileNotice>
   <p v-if="feedback" class="success-notice" role="status">{{ feedback }}</p>
   <section v-if="file" class="panel workflow-panel" aria-label="文件信息">
@@ -295,7 +297,8 @@ function revokeEntry(acl: Acl) {
     </div>
     <template v-if="file.owner.id === accountId">
       <label v-if="file.requestApplicantId">申请入口链接<input :value="shareUrl" readonly @focus="($event.target as HTMLInputElement).select()" /></label>
-      <p v-else>未指定申请人</p>
+      <p v-if="file.requestApplicantId" class="muted">只有指定成员可以从这个入口申请。复制链接不会授予查看权。</p>
+      <p v-else>未指定申请人。可直接为成员限时授权<span v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'">，或分享给指定收件人</span>。</p>
     </template>
   </section>
 
@@ -315,27 +318,20 @@ function revokeEntry(acl: Acl) {
   <FileNotice v-if="progressError" :problem="progressError"><button class="secondary-button" @click="load()">刷新申请进度</button></FileNotice>
   <section v-if="canRequest && !loading && (!overlap || chooseActions) && !progressError" class="panel workflow-panel" aria-labelledby="request-title">
     <h2 id="request-title">{{ file ? '申请下载权限' : '申请文件权限' }}</h2>
-    <label v-if="chooseActions">申请权限<select v-model="wanted"><option value="VIEW">仅查看</option><option value="VIEW,DOWNLOAD">查看及下载</option></select></label>
+    <label v-if="chooseActions">申请权限
+      <select v-model="wanted">
+        <option v-for="choice in requestOptions" :key="choice" :value="choice">{{ choice === 'VIEW' ? '仅查看' : '查看及下载' }}</option>
+      </select>
+    </label>
+    <p v-if="restores" class="notice">原下载授权至 {{ restores }}。查看获批后，两项权限同时有效时即可下载。</p>
+    <p v-if="denial?.details.previewAvailable === false" class="muted">仅查看可打开文件详情，此格式需要下载后阅读。</p>
     <form v-if="!overlap" @submit.prevent="apply">
       <label>申请理由<textarea v-model="reason" required maxlength="500" rows="3"></textarea></label>
       <button class="primary-button" :disabled="busy || !reason.trim()">提交申请</button>
     </form>
   </section>
 
-  <section v-if="file?.permissions.includes('MANAGE_ACL')" class="panel workflow-panel" aria-labelledby="acl-title">
-    <h2 id="acl-title">文件授权</h2>
-    <FileNotice v-if="aclError" :problem="aclError"><button class="secondary-button" @click="load()">刷新授权列表</button></FileNotice>
-    <ul v-else-if="acls.length" class="workflow-list">
-      <li v-for="acl in acls" :key="acl.id">
-        <span>{{ acl.subjectName }} · {{ permissionText(acl.permissions) }} · {{ grantStateText(acl.status) }} <small v-if="acl.expiresAt">至 {{ displayTime(acl.expiresAt) }}</small></span>
-        <div v-if="confirming === acl.id" class="workflow-actions">
-          <p>撤销{{ acl.subjectName }}对本文件的这项{{ permissionText(acl.permissions) }}授权？其他授权单独生效。</p>
-          <button class="secondary-button" :disabled="busy" @click="confirming = ''">取消</button>
-          <button class="secondary-button" :disabled="busy" @click="revokeEntry(acl)">确认撤销授权</button>
-        </div>
-        <button v-else-if="acl.status === 'ACTIVE'" class="secondary-button" :disabled="busy" @click="confirming = acl.id">撤销授权</button>
-      </li>
-    </ul>
-    <p v-else-if="!loading">暂无直接授权。</p>
-  </section>
+  <FileGrants v-if="file?.permissions.includes('MANAGE_ACL')" :id="id" :account-id="accountId" :file="file"
+    @session-expired="emit('sessionExpired')" @access-changed="load()" />
+  </template>
 </template>

@@ -28,6 +28,10 @@ public record AuditView(
         UUID targetId,                               // 文件相关事件指向的文件 ID，角色策略另用 policyRoleId
         UUID accessRequestId,                        // 访问申请单 ID，提交和审批同一份申请时共用此编号
         UUID aclId,                                  // 直接授权 ID，批准申请时生成，后续撤权可据此追溯
+        UUID versionId,                             // 交付版本，历史未知时为空
+        Integer previewPage,                        // PDF 预览实际页数
+        UUID viewAclId,                             // 与主动作同时命中的查看授权
+        UUID viewAccessRequestId,                   // 查看授权对应的申请
         UUID shareId,                                // 分享记录的内部编号，不包含可访问文件的凭证
         UUID subjectId,                              // 受操作影响的账号 ID，例如审批中的申请人或被撤销邀请的收件人
         String reasonCode,                           // 判定原因代码，例如 ACL_EXPIRED 表示直接授权已过期

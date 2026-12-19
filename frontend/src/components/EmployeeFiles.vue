@@ -17,7 +17,7 @@ const positions = new WeakMap<Profile, WorkspacePosition>()
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, securityLevelNames } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames } from '../api/workflow'
 import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceDistribution from './WorkspaceDistribution.vue'
@@ -50,7 +50,7 @@ const heading = computed(() => tab.value === 'requests' ? '我的申请' : scope
 const level = ref(position.level)
 const status = ref(position.status)
 const order = ref(position.order)
-const requestStates = ['PENDING', 'APPROVED', 'REJECTED']
+const requestStates = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'CLOSED']
 
 /** 根据当前分页区域选择标题，筛选生效后让键盘用户能从新结果开头继续操作。 */
 function focusList() {
@@ -136,6 +136,31 @@ async function findRecord() {
     requests.value = { ...requests.value, items: requests.value.items.map(row => row.id === current.id ? current : row) }
   }
   if (active && tab.value === 'requests' && requests.value) await restorePosition()
+}
+
+// 撤回与批复可能同时发生。无论操作结果如何都回读本人详情和列表，避免误报成功或自动重发。
+const withdrawFor = ref('')
+const withdrawing = ref(false)
+const withdrawProblem = ref('')
+watch(requestId, () => { withdrawFor.value = withdrawProblem.value = '' })
+async function withdraw() {
+  const id = requestId.value
+  if (!id || id !== withdrawFor.value || withdrawing.value || record.value?.status !== 'PENDING') return
+  withdrawing.value = true
+  withdrawProblem.value = ''
+  try {
+    await api<AccessRequest>('/access-requests/' + encodeURIComponent(id) + '/withdrawal', { method: 'POST' })
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) return sessionExpired()
+    if (active && id === requestId.value) withdrawProblem.value = errorMessage(cause) + ' 请核对最新状态。'
+  } finally {
+    withdrawing.value = false
+    if (active && id === requestId.value) {
+      withdrawFor.value = ''
+      await findRecord()
+      if (active && id === requestId.value) await findRequests()
+    }
+  }
 }
 
 /** 将输入区草稿写入本次登录的筛选状态，并从第一页重新检索。 */
@@ -265,12 +290,12 @@ async function checkUpload(name: string) {
 }
 
 /** 从输入中提取格式合法的文件编号，仅导航到本站详情页。文件能否查看交给详情接口判断。 */
-function openFile() {
+function openFile(manage = false) {
   const id = lookup.value.trim().match(/(?:^|\/files\/)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i)?.[1]
   if (id) {
     position.scrollY = window.scrollY
     position.focusId = 'file-lookup'
-    void router.push({ name: 'file', params: { fileId: id } })
+    void router.push({ name: 'file', params: { fileId: id }, query: manage ? { manage: '1' } : undefined })
   } else lookupError.value = '请填写文件编号或密屿文件入口。'
 }
 
@@ -341,7 +366,7 @@ onBeforeUnmount(() => { active = false })
     <section v-else class="workflow-panel request-lookup">
       <h2>通过编号或链接打开文件</h2>
       <p>{{ canRequestAccess ? '打开后可查看已有权限，或向审批员提交申请。' : '查看已获授权的文件。当前账号不能提交新申请。' }}</p>
-      <form class="inline-form" @submit.prevent="openFile">
+      <form class="inline-form" @submit.prevent="openFile()">
         <label><input id="file-lookup" aria-label="文件入口" v-model="lookup" placeholder="文件编号或链接" required /></label>
         <button class="secondary-button">打开文件</button>
       </form>
@@ -372,9 +397,10 @@ onBeforeUnmount(() => { active = false })
     </form>
     <details v-if="tab === 'files'" :open="position.focusId === 'file-lookup' || undefined">
       <summary>通过编号或链接打开文件</summary>
-      <form class="inline-form lookup-form" @submit.prevent="openFile">
+      <form class="inline-form lookup-form" @submit.prevent="openFile()">
         <label>文件入口<input id="file-lookup" v-model="lookup" placeholder="文件编号或链接" required /></label>
         <button class="secondary-button">打开文件</button>
+        <button type="button" class="secondary-button" @click="openFile(true)">管理授权</button>
       </form>
       <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
     </details>
@@ -436,13 +462,22 @@ onBeforeUnmount(() => { active = false })
           <dt>申请权限</dt><dd>{{ permissionText(record.permissions) }}</dd>
           <dt>申请理由</dt><dd>{{ record.reason }}</dd>
           <template v-if="record.createdAt"><dt>提交时间</dt><dd>{{ displayTime(record.createdAt) }}</dd></template>
-          <template v-if="record.decisionReason"><dt>{{ record.status === 'REJECTED' ? '驳回理由' : '批复说明' }}</dt><dd>{{ record.decisionReason }}</dd></template>
+          <template v-if="record.decisionReason"><dt>{{ record.status === 'REJECTED' ? '驳回理由' : '处理说明' }}</dt><dd>{{ record.decisionReason }}</dd></template>
           <template v-if="record.decidedBy"><dt>审批人</dt><dd>{{ record.decidedBy.name }}</dd></template>
           <template v-if="record.decidedAt"><dt>决定时间</dt><dd>{{ displayTime(record.decidedAt) }}</dd></template>
           <template v-if="record.grantStatus"><dt>此项授权</dt><dd>{{ grantStateText(record.grantStatus) }}</dd></template>
           <template v-if="record.expiresAt"><dt>授权截止</dt><dd>{{ displayTime(record.expiresAt) }}</dd></template>
         </dl>
-        <RouterLink :id="'record-file-' + record.id" :to="{ name: 'file', params: { fileId: record.fileId } }" @click="rememberLink">{{
+        <p v-if="withdrawProblem" class="notice" role="alert">{{ withdrawProblem }}</p>
+        <div v-if="record.status === 'PENDING'" class="workflow-actions">
+          <template v-if="withdrawFor === record.id">
+            <p>撤回这笔申请后将停止审批，已有授权不受影响。</p>
+            <button class="secondary-button" :disabled="withdrawing" @click="withdrawFor = ''">取消</button>
+            <button class="secondary-button" :disabled="withdrawing" @click="withdraw">确认撤回</button>
+          </template>
+          <button v-else class="secondary-button" @click="withdrawFor = record.id">撤回申请</button>
+        </div>
+        <RouterLink v-if="record.fileName || record.status !== 'CLOSED'" :id="'record-file-' + record.id" :to="{ name: 'file', params: { fileId: record.fileId } }" @click="rememberLink">{{
           canRequestAccess && (record.status === 'REJECTED' || ['REVOKED', 'EXPIRED'].includes(record.grantStatus ?? '')) ? '前往文件查看能否重新申请' : '前往文件'
         }}</RouterLink>
       </template>
@@ -455,13 +490,20 @@ onBeforeUnmount(() => { active = false })
     <template v-else-if="requests">
       <ul v-if="requests.items.length" class="workflow-list request-list">
         <li v-for="item in requests.items" :key="item.id">
-          <div><strong>{{ item.fileName ?? '文件申请' }}</strong>
+          <div :id="'progress-label-' + item.id"><strong>{{ item.fileName ?? '文件申请' }}</strong>
             <small class="request-summary">{{ permissionText(item.permissions) }}<template v-if="item.createdAt"> · {{ displayTime(item.createdAt) }} 提交</template></small>
           </div>
           <div><span :data-status="item.status">{{ requestStateText(item.status) }}</span>
+            <small v-if="item.status === 'CLOSED' || item.status === 'WITHDRAWN'" class="request-summary">{{ item.decisionReason }}</small>
             <small v-if="item.grantStatus" class="request-summary">此项授权{{ grantStateText(item.grantStatus) }}<template v-if="item.expiresAt && item.grantStatus === 'ACTIVE'"> · 至 {{ displayTime(item.expiresAt) }}</template></small>
           </div>
-          <button class="secondary-button" @click="openProgress(item.id)">查看进度</button>
+          <div class="workflow-actions">
+            <RouterLink v-if="item.status === 'APPROVED' && item.grantStatus === 'ACTIVE'" class="primary-button"
+              :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">打开文件</RouterLink>
+            <RouterLink v-else-if="item.grantStatus === 'EXPIRED' || item.grantStatus === 'REVOKED'" class="secondary-button"
+              :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">核对当前权限</RouterLink>
+            <button class="secondary-button" :aria-describedby="'progress-label-' + item.id" @click="openProgress(item.id)">查看进度</button>
+          </div>
         </li>
       </ul>
       <p v-else-if="status">没有{{ requestStateText(status) }}的申请。<button class="secondary-button" @click="filterRequests('')">查看全部申请</button></p>

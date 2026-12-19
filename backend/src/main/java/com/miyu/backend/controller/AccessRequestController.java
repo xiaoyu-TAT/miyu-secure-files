@@ -58,6 +58,12 @@ public class AccessRequestController {
         return requests.requests(LocalWebConfiguration.call(request), AccessScope.parse(scope), status, fileId, page, size);
     }
 
+    /** 撤回不会删除原始申请，也不触碰独立的直接授权。 */
+    @PostMapping("/access-requests/{requestId}/withdrawal")
+    RequestView withdraw(@PathVariable UUID requestId, HttpServletRequest request) {
+        return requests.withdraw(LocalWebConfiguration.call(request), requestId);
+    }
+
     /** 按申请单编号查详情。服务端同时核对申请人和审批权限，防止凭编号查看他人的申请。 */
     @GetMapping("/access-requests/{requestId}")
     RequestView accessRequest(@PathVariable UUID requestId, HttpServletRequest request) {

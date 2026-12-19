@@ -285,6 +285,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
         <div class="account-details">
           <strong>{{ profile.name }}</strong>
           <span v-if="profile.roleNames.join('、') !== profile.name">{{ profile.roleNames.join('、') }}</span>
+          <span v-if="profile.memberCode" class="account-email">成员号 {{ profile.memberCode }}</span>
           <span class="account-email" :title="profile.email">{{ profile.email }}</span>
         </div>
         <button type="button" class="secondary-button account-exit" aria-label="退出登录" title="退出登录" :disabled="busy" @click="signOut">
@@ -312,7 +313,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
           <ReviewRequests v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />
           <AuditOverview v-else-if="route.name === 'audit-overview'" :can-open-events="profile.menus.includes('AUDIT_EVENTS')"
             :can-open-denied="profile.menus.includes('AUDIT_DENIED')" @session-expired="sessionExpired" />
-          <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
+          <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path" :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
           <EmployeeFiles v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
         </template>
         <p v-else-if="busyAccess" role="status">正在检查工作区权限…</p>

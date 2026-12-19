@@ -61,6 +61,8 @@ public interface ShareService {
     record Entry(
             String status,            // 可领取时返回 ACTIVE，不满足条件时返回业务错误
             String audience,          // 限定为指定账号 INVITED
+            Instant expiresAt,        // 邀请整体截止时间
+            Long remainingClaims,     // 共享领取余量，空值表示无限制
             boolean passwordRequired  // 是否需要展示分享口令输入框
     ) {}
 
@@ -68,6 +70,8 @@ public interface ShareService {
     record Access(
             String accessTicket, // 预览或下载时放入 X-Share-Ticket 请求头的凭证
             long expiresIn,      // 凭证剩余有效秒数，实际使用时服务端会再次核验期限
+            Instant validUntil,   // 本次凭证绝对到期时刻，按上海时区展示
+            Long remainingClaims, // 已扣除本次成功领取的次数
             String fileName,     // 可访问的文件名称
             String permission,   // 允许的分享动作，可据此显示下载入口
             boolean watermark    // 是否为预览图添加水印

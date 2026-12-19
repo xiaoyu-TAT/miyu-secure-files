@@ -42,7 +42,7 @@ const syntheticName = `browser-${randomUUID().slice(0, 8)}.docx`
 const attachment = execFileSync('python3', ['-c',
   'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["archive_fixture"]("docx"))'], { cwd: root })
 
-// 两套本机演示环境可以分别保留校园短账号和合成邮箱。显式开关优先。
+// 两套本机演示环境可以分别保留校园短账号和演示邮箱，显式开关优先。
 const campus = process.env.MIYU_CAMPUS_ACCOUNTS === undefined ? new URL(origin).port === '8443'
   : process.env.MIYU_CAMPUS_ACCOUNTS === 'true'
 const shortAccounts = { OWNER: 'jw', APPLICANT: 'js', ADMIN: 'sp', AUDITOR: 'sj', SUPERADMIN: 'gl' }

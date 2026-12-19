@@ -181,10 +181,13 @@ public class HutbKnowledgeStore {
         return repository.published().stream().map(this::snapshot).toList();
     }
 
-    /** 复用已发布版本的成员读取事务。每条示例问题来自对应版本已核对的校园语料。 */
+    /** 只在成员浏览目录时排除教师个人档案，避免推荐具体教师，同时保留主动提问时的院系匹配。 */
     public List<KnowledgeWorkflow.Topic> topics(KnowledgeWorkflow.Subject subject) {
-        return readable(subject).stream().map(row -> new KnowledgeWorkflow.Topic(row.document().topic(),
-                row.document().title(), row.document().questions().getFirst(), row.id(), row.versionId())).toList();
+        return readable(subject).stream()
+                .filter(row -> !HutbFacultyProfile.isProfile(row.document()))
+                .map(row -> new KnowledgeWorkflow.Topic(row.document().topic(), row.document().title(),
+                        row.document().questions().getFirst(), row.id(), row.versionId()))
+                .toList();
     }
 
     /** 用资料编号和引用版本共同定位。失去成员资格、资料下架或版本已更新时均返回 404。 */

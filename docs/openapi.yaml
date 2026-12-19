@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
   version: 0.2.11
-  description: 密屿企业安全文件管理系统接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
+  description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://localhost:8443/api/v1
   description: 密屿本机 HTTPS 工作台
@@ -1128,7 +1128,7 @@ paths:
       tags:
       - 权限与申请
       operationId: createAcl
-      summary: 授权给用户、部门或角色
+      summary: 为其他有效成员限时授予查看或查看与下载
       description: 文件所有者或显式获授本文件 MANAGE_ACL 的主体可新增直接授权。验证可授予动作、范围和资格。 expiresAt 缺省为 7 天，最长 30 天。重新授权不恢复已终止的分享。
       responses:
         '201':
@@ -1303,6 +1303,31 @@ paths:
         in: path
         required: true
         schema: *id004
+  /access-requests/{requestId}/withdrawal:
+    post:
+      tags: [权限与申请]
+      operationId: withdrawAccessRequest
+      summary: 本人撤回待审批的申请
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema: *id004
+      responses:
+        '200':
+          description: 申请已撤回
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessRequest'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
   /access-requests/{requestId}/decisions:
     post:
       tags:
@@ -2364,7 +2389,7 @@ paths:
     get:
       tags: [团队知识库]
       operationId: listReadableKnowledgeTopics
-      summary: 查看当前有权检索的资料与示例问题
+      summary: 查看当前成员的资料目录与示例问题
       parameters:
       - name: scopeId
         in: path
@@ -2372,7 +2397,7 @@ paths:
         schema: {type: string, enum: [campus-team, hutb-public]}
       responses:
         '200':
-          description: 当前账号可查的来源和版本。
+          description: 当前成员可浏览的来源和版本。校园目录仅列出已发布资料，排除「公开师资」个人档案及其示例问句。
           content:
             application/json:
               schema:
@@ -3398,6 +3423,8 @@ components:
       - PENDING
       - APPROVED
       - REJECTED
+      - CLOSED
+      - WITHDRAWN
     AlertStatus:
       type: string
       enum:
@@ -3439,6 +3466,15 @@ components:
           type: object
           additionalProperties: true
           properties:
+            requestOptions:
+              type: array
+              items:
+                $ref: '#/components/schemas/AccessPermissions'
+            downloadRestoresUntil:
+              type: string
+              format: date-time
+            previewAvailable:
+              type: boolean
             requestablePermissions:
               type: array
               items:
@@ -3465,6 +3501,10 @@ components:
       properties:
         id: *id004
         name: *id007
+        memberCode:
+          type: string
+          nullable: true
+          description: 供内部核对的唯一成员号
     User:
       type: object
       required:
@@ -3480,6 +3520,9 @@ components:
         id: *id004
         username: *id007
         name: *id007
+        memberCode:
+          type: string
+          description: 企业成员核对号
         email:
           type: string
           format: email
@@ -3513,6 +3556,9 @@ components:
       properties:
         id: *id004
         name: *id007
+        memberCode:
+          type: string
+          description: 企业成员核对号
         email:
           type: string
           format: email
@@ -3968,67 +4014,60 @@ components:
           format: date-time
     AclInput:
       type: object
-      required:
-      - subjectType
-      - subjectId
-      - permissions
+      required: [subjectType, subjectId, permissions]
       properties:
         subjectType:
           type: string
-          enum:
-          - USER
-          - DEPARTMENT
-          - ROLE
+          enum: [USER]
         subjectId: *id004
         permissions:
           type: array
+          description: 必须包含 VIEW。已有查看时仅追加缺失的下载。
           items:
-            $ref: '#/components/schemas/FilePermission'
+            type: string
+            enum: [VIEW, DOWNLOAD]
           minItems: 1
+          maxItems: 2
           uniqueItems: true
         expiresAt:
           type: string
           format: date-time
-          description: 省略时以服务端授予时刻起算 7 天。显式值必须晚于授予时刻，且最多 30 天（每 24 小时为一天）。不接受 null 或长期授权。
+          description: 省略时按服务端当前时间起算 7 天。最长 30 天，不接受 null。
+        confirmDownloadUntil:
+          type: string
+          format: date-time
+          description: 补查看会重新启用原下载时，须确认有效下载的最晚截止时刻。
         inheritable:
           type: boolean
+          enum: [false]
           default: false
     AclEntry:
-      allOf:
-      - $ref: '#/components/schemas/AclInput'
-      - type: object
-        required:
-        - id
-        - subjectName
-        - source
-        - sourceFileId
-        - status
-        - accessRequestId
-        - createdAt
-        - revokedAt
-        - expiresAt
-        properties:
-          id: *id004
-          subjectName: *id007
-          source:
-            type: string
-            enum:
-            - DIRECT
-            - INHERITED
-          sourceFileId: *id004
-          status:
-            $ref: '#/components/schemas/AclStatus'
-          accessRequestId:
-            type: string
-            nullable: true
-            description: 系统审批生成时引用申请，否则为空。
-          createdAt:
-            type: string
-            format: date-time
-          revokedAt:
-            type: string
-            format: date-time
-            nullable: true
+      type: object
+      required: [id, subjectId, subjectType, subjectName, memberCode, grantedBy, permissions, source, sourceFileId, status, accessRequestId, createdAt, revokedAt, expiresAt]
+      properties:
+        id: *id004
+        subjectType: { type: string, enum: [USER] }
+        subjectId: *id004
+        subjectName: *id007
+        memberCode: { type: string }
+        grantedBy:
+          $ref: '#/components/schemas/UserSummary'
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/FilePermission'
+        source: { type: string, enum: [DIRECT] }
+        sourceFileId: *id004
+        inheritable: { type: boolean }
+        status:
+          $ref: '#/components/schemas/AclStatus'
+        accessRequestId:
+          type: string
+          nullable: true
+          description: 手工授予时为空。
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time }
     AccessRequestInput:
       type: object
       required:
@@ -4065,6 +4104,18 @@ components:
           type: string
           nullable: true
           description: 不可再披露文件名时为 null，申请历史仍保留。
+        previewAvailable:
+          type: boolean
+          nullable: true
+        downloadRestoresUntil:
+          type: string
+          format: date-time
+          nullable: true
+        coveredPermissions:
+          type: array
+          items:
+            type: string
+            enum: [VIEW, DOWNLOAD]
         applicant:
           $ref: '#/components/schemas/UserSummary'
         permissions:
@@ -4116,6 +4167,10 @@ components:
       required:
       - decision
       properties:
+        confirmDownloadUntil:
+          type: string
+          format: date-time
+          description: 补查看时确认将恢复的下载截止时间
         decision:
           type: string
           enum:
@@ -4256,6 +4311,13 @@ components:
           - INVITED
         passwordRequired:
           type: boolean
+        expiresAt:
+          type: string
+          format: date-time
+        remainingClaims:
+          type: integer
+          nullable: true
+          minimum: 0
     ShareRedeemInput:
       type: object
       properties:
@@ -4274,6 +4336,13 @@ components:
       properties:
         accessTicket:
           type: string
+        validUntil:
+          type: string
+          format: date-time
+        remainingClaims:
+          type: integer
+          nullable: true
+          minimum: 0
         expiresIn:
           type: integer
           minimum: 1
@@ -4297,6 +4366,9 @@ components:
       properties:
         username: *id007
         name: *id007
+        memberCode:
+          type: string
+          description: 企业成员核对号
         email:
           type: string
           format: email
@@ -4311,6 +4383,9 @@ components:
       type: object
       properties:
         name: *id007
+        memberCode:
+          type: string
+          description: 企业成员核对号
         email:
           type: string
           format: email
@@ -4643,7 +4718,7 @@ components:
         action:
           type: string
           example: SHARE_CREATED
-          description: 闭环动作使用 FILE_UPLOAD、FILE_VIEW、FILE_DOWNLOAD、FILE_VERSION_DOWNLOAD、ACCESS_REQUEST_SUBMITTED、ACCESS_REQUEST_DUPLICATE、ACCESS_DECISION_DUPLICATE、ACCESS_REQUEST_APPROVED、ACCESS_REQUEST_REJECTED、ACL_GRANTED、ACL_REVOKED。其他模块可使用独立动作代码。
+          description: 闭环动作使用 FILE_UPLOAD、FILE_DETAIL、FILE_PREVIEW、历史 FILE_VIEW、FILE_DOWNLOAD、FILE_VERSION_DOWNLOAD、ACCESS_REQUEST_SUBMITTED、ACCESS_REQUEST_DUPLICATE、ACCESS_DECISION_DUPLICATE、ACCESS_REQUEST_APPROVED、ACCESS_REQUEST_REJECTED、ACL_GRANTED、ACL_REVOKED。其他模块可使用独立动作代码。
             分享闭环使用 SHARE_CREATED、SHARE_INSPECT、SHARE_REDEEM、SHARE_PREVIEW、SHARE_DOWNLOAD、SHARE_REVOKED。 自审拒绝记录 ACCESS_SELF_APPROVAL_DENIED。
             创建者失权终止和独立撤销邀请分别记录 SHARE_AUTHORITY_LOST、SHARE_INVITATION_REVOKED。
             请求模拟建议时记录 CLASSIFICATION_SUGGESTION，最终确认记录在 FILE_UPLOAD。
@@ -4668,6 +4743,18 @@ components:
         requestId:
           type: string
           description: 单次请求的追踪 ID，与业务申请 accessRequestId 不同。
+        versionId:
+          type: string
+          nullable: true
+        previewPage:
+          type: integer
+          nullable: true
+        viewAclId:
+          type: string
+          nullable: true
+        viewAccessRequestId:
+          type: string
+          nullable: true
         detail:
           type: string
         actorId:

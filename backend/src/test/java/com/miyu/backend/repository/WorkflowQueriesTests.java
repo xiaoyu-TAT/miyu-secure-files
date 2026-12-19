@@ -30,13 +30,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class WorkflowQueriesTests {
     @Autowired JdbcClient db;
+    @Autowired com.miyu.backend.utils.BusinessTime time;
     @Autowired Environment environment;
     @Autowired TransactionTemplate transaction;
 
     /** 带标点的业务名称只能按字面值查找。相同名称出现在两个账号时，查询结果仍限当前所有者。 */
     @Test
     void bindsPunctuationAsTextAndRestrictsQueryOptions() {
-        var queries = new FileRepository(db);
+        var queries = new FileRepository(db, time);
         UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), colleague = UUID.randomUUID();
         var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
                 environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
@@ -74,7 +75,7 @@ class WorkflowQueriesTests {
     @Test
     void auditTextAndIdsUseTheirOwnCharacterSetsAndMineStaysWithinApplicant() {
         var queries = new AuditRepository(db);
-        var requests = new AccessRequestRepository(db);
+        var requests = new AccessRequestRepository(db, time);
         UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), applicant = UUID.randomUUID();
         UUID first = UUID.randomUUID(), second = UUID.randomUUID(), third = UUID.randomUUID();
         String chinese = "合成重名-" + department + ".txt", english = "audit-" + department + ".txt";

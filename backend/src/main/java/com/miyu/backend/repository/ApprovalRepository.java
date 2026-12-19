@@ -3,6 +3,7 @@ package com.miyu.backend.repository;
 import com.miyu.backend.pojo.entity.Grant;
 import com.miyu.backend.pojo.entity.RequestRow;
 import com.miyu.backend.pojo.vo.AclView;
+import com.miyu.backend.pojo.vo.User;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -10,6 +11,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import com.miyu.backend.utils.BusinessTime;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -24,7 +26,10 @@ public class ApprovalRepository {
 
     private final JdbcClient db;
 
-    public ApprovalRepository(JdbcClient db) {
+    private final BusinessTime time;
+
+    public ApprovalRepository(JdbcClient db, BusinessTime time) {
+        this.time = time;
         this.db = db;
     }
 
@@ -34,7 +39,7 @@ public class ApprovalRepository {
                 INSERT INTO file_acl (id, file_id, subject_id, granted_by, source_access_request_id, permissions,
                     created_at, expires_at) VALUES (?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?)
                 """).params(grant.toString(), request.file().toString(), request.applicant().toString(),
-                        admin.toString(), requestId.toString(), permissions(request.view(), request.download()), now,
+                        admin.toString(), QuerySupport.text(requestId), permissions(request.view(), request.download()), now,
                         LocalDateTime.ofInstant(expiry, ZoneOffset.UTC)).update();
     }
 
@@ -75,12 +80,16 @@ public class ApprovalRepository {
 
     /** 管理页按文件查看授权历史，联表取得被授权人姓名，并计算每条授权的当前状态。 */
     public List<AclView> acl(UUID file) {
+        var observedAt = time.now();
         return db.sql("""
-                SELECT g.id, g.subject_id, a.display_name, g.permissions, g.source_access_request_id, g.created_at,
+                SELECT g.id, g.subject_id, a.display_name, a.member_number, g.granted_by,
+                    b.display_name AS grantor, b.member_number AS grantor_number, g.permissions, g.source_access_request_id, g.created_at,
                     g.revoked_at, g.expires_at FROM file_acl g JOIN accounts a ON a.id = g.subject_id
+                JOIN accounts b ON b.id = g.granted_by
                 WHERE g.file_id = ? ORDER BY g.created_at DESC, g.id
                 """).param(file.toString()).query((r, n) -> new AclView(id(r, "id"), "USER", id(r, "subject_id"),
-                r.getString("display_name"), permissions(r.getString("permissions")), "DIRECT", file, false, status(r),
+                User.code(r.getLong("member_number")), new User(id(r, "granted_by"), r.getString("grantor"),
+                        User.code(r.getLong("grantor_number"))), r.getString("display_name"), permissions(r.getString("permissions")), "DIRECT", file, false, status(r, observedAt),
                 id(r, "source_access_request_id"), instant(r, "created_at"), instant(r, "revoked_at"), instant(r, "expires_at"))).list();
     }
 

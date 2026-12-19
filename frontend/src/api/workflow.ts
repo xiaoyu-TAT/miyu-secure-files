@@ -2,6 +2,7 @@
 
 /** 账号摘要，只包含关联记录和展示姓名所需的信息。 */
 export interface User {
+  memberCode?: string | null;  // 人员选择及本人信息的唯一核对号
   id: string;   // 账号编号。重名时也能区分用户
   name: string  // 目录、文件及审批列表中的显示名
 }
@@ -64,12 +65,15 @@ export interface ClassificationSuggestion {
 
 /** 一张访问申请单。批准是历史结论，批准产生的授权日后仍可能过期或被撤销。 */
 export interface AccessRequest {
+  downloadRestoresUntil?: string | null; // 补批查看会重新启用下载时由服务端返回
+  coveredPermissions?: string[]; // 待审期间其他来源已提供的动作
+  previewAvailable?: boolean | null; // 当前允许公开的预览能力
   id: string;                     // 申请单编号，审批与追踪进度都用它
   fileId: string;                 // 本次申请涉及的文件编号
   fileName: string | null;        // 文件显示名，接口未返回时允许为空
   applicant: User;                // 发起申请的账号
   permissions: string[];          // 申请的操作，如查看、下载或两者
-  status: string;                 // 审批状态，待处理 PENDING、已批准 APPROVED、已驳回 REJECTED
+  status: string;                 // 审批状态，待处理 PENDING、已批准 APPROVED、已驳回 REJECTED、已撤回 WITHDRAWN、已关闭 CLOSED
   reason: string;                 // 申请人说明的文件用途
   grantStatus: string | null;     // 对应授权当前是否有效、已到期或已撤销，未授权时可为空
   createdAt: string;              // 申请提交时刻
@@ -82,6 +86,12 @@ export interface AccessRequest {
 
 /** 文件授权管理页读取的访问控制记录。撤销一条记录不会直接改写申请历史。 */
 export interface Acl {
+  subjectId: string;      // 同一个人的不同授权以账号编号关联，不能按姓名合并
+  memberCode?: string;
+  grantedBy?: User;
+  accessRequestId: string | null;
+  createdAt: string;
+  revokedAt: string | null;
   id: string;             // 单条授权编号，用于精确撤销
   subjectName: string;    // 被授权对象的显示名
   permissions: string[];  // 这条记录授予的文件操作
@@ -91,6 +101,12 @@ export interface Acl {
 
 /** 前端实际使用的审计字段。各业务只填写适用的关联编号，空值表示没有该项关联。 */
 export interface Audit {
+  versionId?: string | null;  // 读取时实际采用的版本
+  previewPage?: number | null;
+  viewAclId?: string | null;
+  viewAccessRequestId?: string | null;
+  subjectId?: string | null;
+  expiresAt?: string | null;
   id: string;                           // 审计事件自身的唯一编号
   action: string;                       // 执行的动作代码，由 auditLabels 转换为中文
   actorName: string | null;             // 操作人姓名，身份无法确认时可为空
@@ -212,6 +228,8 @@ export interface Share {
 
 /** 打开链接后先检查入口，只有用户主动领取时才会兑换短期访问凭证。 */
 export interface ShareEntry {
+  expiresAt?: string;
+  remainingClaims?: number | null;
   status: ShareStatus;       // 检查时的分享状态
   audience: 'INVITED';       // 限定已获邀请的账号
   passwordRequired: boolean  // 是否需要收件人在领取时输入口令
@@ -219,6 +237,8 @@ export interface ShareEntry {
 
 /** 领取成功后的临时访问结果，不会为账号增加普通文件授权。 */
 export interface ShareAccess {
+  validUntil?: string;
+  remainingClaims?: number | null;
   accessTicket: string;         // 只在本次收件页内存使用的短期凭证
   expiresIn: number;            // 凭证有效秒数，实际可用性由服务端复核
   fileName: string;             // 附件保存时建议使用的文件名

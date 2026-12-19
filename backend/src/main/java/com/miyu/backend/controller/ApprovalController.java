@@ -49,22 +49,51 @@ public class ApprovalController {
             case "REJECT" -> false;
             default -> throw invalid();
         };
-        Instant expiry = null;
-        // 字段缺失时 get 返回 Java 的 null，沿用默认期限。显式提交 JSON null 会进入下方校验并返回 422。
-        JsonNode expiryNode = input.get("expiresAt");
-        if (expiryNode != null) {
-            if (!approve || !expiryNode.isString()) throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");
-            try {
-                expiry = Instant.parse(expiryNode.asString());
-            } catch (DateTimeParseException exception) {
-                throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");
-            }
-        }
+        if (!approve && input.has("expiresAt")) throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");
+        Instant expiry = optionalInstant(input, "expiresAt");
         JsonNode reason = input.get("reason");
         if (reason != null && !reason.isString()) throw invalid();
         RequestContext call = LocalWebConfiguration.call(request);
-        approvals.decide(call, requestId, approve, expiry, reason == null ? null : reason.asString());
+        if (!approve && input.has("confirmDownloadUntil")) throw invalid();
+        Instant confirmed = optionalInstant(input, "confirmDownloadUntil");
+        approvals.decide(call, requestId, approve, expiry, reason == null ? null : reason.asString(), confirmed);
         return requests.detail(call, requestId);
+    }
+
+    /** 区分字段省略与显式空值。授权默认期限由服务端计算。 */
+    private static Instant optionalInstant(JsonNode input, String name) {
+        if (!input.has(name)) return null;
+        try {
+            if (input.get(name).isString()) return Instant.parse(input.get(name).asString());
+        } catch (DateTimeParseException ignored) {
+            // 解析错误和空值均使用业务错误码，避免原始输入进入错误响应。
+        }
+        if ("expiresAt".equals(name)) throw new FileWorkflowException(422, "ACL_EXPIRY_INVALID");
+        throw invalid();
+    }
+
+    /** 手工授予仅面向个人。下载必须和查看一起选择，服务端会自动省去已有的动作。 */
+    @PostMapping("/files/{fileId}/acl")
+    ResponseEntity<AclView> grant(@PathVariable UUID fileId, @RequestBody JsonNode input, HttpServletRequest request) {
+        if (input == null || !input.isObject() || !"USER".equals(input.path("subjectType").asString(""))
+                || !input.path("subjectId").isString() || !input.path("permissions").isArray()
+                || (input.has("inheritable") && (!input.get("inheritable").isBoolean() || input.get("inheritable").asBoolean()))) {
+            throw invalid();
+        }
+        var selected = new java.util.HashSet<String>();
+        for (JsonNode action : input.get("permissions")) {
+            if (!action.isString() || !selected.add(action.asString())
+                    || !List.of("VIEW", "DOWNLOAD").contains(action.asString())) throw invalid();
+        }
+        if (!selected.contains("VIEW")) throw invalid();
+        UUID subject;
+        try {
+            subject = UUID.fromString(input.get("subjectId").asString());
+            if (!subject.toString().equalsIgnoreCase(input.get("subjectId").asString())) throw invalid();
+        } catch (IllegalArgumentException error) { throw invalid(); }
+        return ResponseEntity.status(201).body(approvals.grant(LocalWebConfiguration.call(request), fileId,
+                subject, selected.contains("DOWNLOAD"), optionalInstant(input, "expiresAt"),
+                optionalInstant(input, "confirmDownloadUntil")));
     }
 
     /** 按文件编号查询直接授权列表。调用者须拥有该文件的授权管理权。 */

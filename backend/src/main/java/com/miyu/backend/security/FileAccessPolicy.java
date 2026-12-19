@@ -7,6 +7,8 @@ import com.miyu.backend.pojo.entity.Account;
 import com.miyu.backend.pojo.entity.FileRow;
 import com.miyu.backend.pojo.entity.Grant;
 import com.miyu.backend.repository.ApprovalRepository;
+import com.miyu.backend.repository.AccessRequestRepository;
+import com.miyu.backend.storage.UploadPolicy;
 import com.miyu.backend.repository.AuditEventRepository;
 import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.repository.UserRepository;
@@ -29,9 +31,11 @@ public class FileAccessPolicy {
     private final ApprovalRepository approvals;
     private final AuditEventRepository events;
     private final BusinessTime time;
+    private final AccessRequestRepository requests;
 
     public FileAccessPolicy(UserRepository users, FileRepository files, ApprovalRepository approvals,
-            AuditEventRepository events, BusinessTime time) {
+            AuditEventRepository events, BusinessTime time, AccessRequestRepository requests) {
+        this.requests = requests;
         this.users = users;
         this.files = files;
         this.approvals = approvals;
@@ -61,49 +65,52 @@ public class FileAccessPolicy {
                 .orElseThrow(() -> deny(call, action, file, call.actorId(), null, null, 404, "NOT_FOUND", "NOT_FOUND"));
     }
 
-    /** 分别检查查看与下载。返回本次使用的授权记录，所有者通过时返回空值。 */
-    public Grant checkRead(RequestContext call, Account caller, FileRow file, boolean download) {
-        // 角色失去文件功能后，旧所有权与 ACL 继续保存，但本次访问与原先无可见范围时同样返回 404。
-        if (!caller.mayWorkWithFiles()) throw deny(call, download ? "FILE_DOWNLOAD" : "FILE_VIEW",
-                file.info().id(), caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
-        if (file.info().owner().equals(caller.id())) return null;
-        LocalDateTime now = time.now();
+    /** 主动作使用的授权与同时需要的查看授权。所有者凭所有关系访问，两项均为空。 */
+    public record ReadAccess(Grant source, Grant view) {}
+
+    /** 所有读取入口先判断可发现性，只有当前可申请的用户才会取得申请提示。 */
+    public ReadAccess checkRead(RequestContext call, Account caller, FileRow file, String action,
+                                boolean download, LocalDateTime now) {
         UUID fileId = file.info().id();
-        String action = download ? "FILE_DOWNLOAD" : "FILE_VIEW";
+        if (!caller.mayWorkWithFiles()) throw deny(call, action, fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
+        if (file.info().owner().equals(caller.id())) return new ReadAccess(null, null);
         List<Grant> grants = approvals.grants(fileId, caller.id());
-        Optional<Grant> view = activeView(grants, now);
-        // 查看和下载可以分两次获批。分别查找有效授权，下载时须两项同时成立，审计关联实际下载授权。
-        Optional<Grant> downloadGrant = grants.stream().filter(grant -> grant.download() && grant.activeAt(now)).findFirst();
-        if (view.isPresent() && (!download || downloadGrant.isPresent())) {
-            return download ? downloadGrant.orElseThrow() : view.get();
+        var coverage = GrantCoverage.at(grants, now);
+        if (coverage.view() != null && (!download || coverage.download() != null)) {
+            return new ReadAccess(download ? coverage.download() : coverage.view(), coverage.view());
         }
-        // 可发现范围来自已获查看权或单人申请资格，审计员和管理员身份本身不扩大该范围。
-        if (view.isEmpty() && !isDesignated(caller, file)) {
+        if (coverage.view() == null && !isDesignated(caller, file)) {
             throw deny(call, action, fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
         }
-        boolean missingDownload = view.isPresent();
-        // 查找缺少的那项权限对应的历史记录，区分从未获准、已经到期和主动撤销。
-        Optional<Grant> historical = grants.stream().filter(grant -> !grant.activeAt(now)
-                && (missingDownload ? grant.download() : grant.view())).findFirst();
-        if (historical.isPresent()) {
-            Grant grant = historical.get();
-            String reason = grant.deniedReason();
-            audit(call, action, "DENIED", fileId, caller.id(), grant.request(), grant.id(), reason);
-            // 保留真实拒绝原因，但只有此刻可申请的账号才会收到可申请动作列表。
-            if (!caller.permissions().contains("REQUEST_ACCESS")) {
-                throw new FileWorkflowException(403, reason, Map.of("reasonCode", reason));
-            }
-            throw new FileWorkflowException(403, reason, Map.of("reasonCode", reason, "requestablePermissions",
-                    missingDownload ? List.of("DOWNLOAD") : List.of("VIEW", "DOWNLOAD")));
+
+        boolean missingDownload = coverage.view() != null;
+        // 保留真实拒绝原因，即使另一项权限仍在生效，这次没有通过的权限也不能从事件中消失。
+        Grant old = grants.stream().filter(g -> !g.activeAt(now) && (missingDownload ? g.download() : g.view()))
+                .findFirst().orElse(null);
+        String code = old != null ? old.deniedReason() : missingDownload ? "DOWNLOAD_NOT_GRANTED" : "ACCESS_REQUESTABLE";
+        String reason = "ACCESS_REQUESTABLE".equals(code) ? "NO_GRANT" : code;
+        events.append(call, action, "DENIED", fileId, caller.id(), old == null ? null : old.request(),
+                old == null ? null : old.id(), reason, null, now, file.info().versionId(), null, coverage.view());
+        if (!caller.permissions().contains("REQUEST_ACCESS")) {
+            throw new FileWorkflowException(403, code, Map.of("reasonCode", reason));
         }
-        if (missingDownload && caller.permissions().contains("REQUEST_ACCESS")) {
-            audit(call, action, "DENIED", fileId, caller.id(), null, null, "DOWNLOAD_NOT_GRANTED");
-            throw new FileWorkflowException(403, "DOWNLOAD_NOT_GRANTED",
-                    Map.of("reasonCode", "DOWNLOAD_NOT_GRANTED", "requestablePermissions", List.of("DOWNLOAD")));
+        throw requestable(caller, file, coverage, code, reason);
+    }
+
+    /** 供详情、失效正文入口和错误申请共用。无资格及 404 路径禁止调用，防止披露额外元信息。 */
+    public FileWorkflowException requestable(Account caller, FileRow file, GrantCoverage current, String code, String reason) {
+        UUID id = file.info().id();
+        var options = current.options(requests.pending(id, caller.id(), true, false).isPresent(),
+                requests.pending(id, caller.id(), false, true).isPresent());
+        var details = new java.util.HashMap<String, Object>();
+        details.put("reasonCode", reason);
+        details.put("requestOptions", options);
+        details.put("requestablePermissions", options.stream().flatMap(List::stream).distinct().toList());
+        if (current.restoredDownload() != null) details.put("downloadRestoresUntil", current.restoredDownload());
+        if (file.info().versionId() != null) {
+            details.put("previewAvailable", UploadPolicy.canPreview(files.contentVersion(id, file.info().versionId()).mediaType()));
         }
-        throw deny(call, action, fileId, caller.id(), null, null, 403,
-                missingDownload ? "DOWNLOAD_NOT_GRANTED" : "ACCESS_REQUESTABLE",
-                missingDownload ? "DOWNLOAD_NOT_GRANTED" : "NO_GRANT");
+        return new FileWorkflowException(403, code, details);
     }
 
     /** 判断是否为文件所有者或持有生效中的 MANAGE_ACL 授权。调用方仍需先检查文件工作台资格。 */
@@ -122,10 +129,12 @@ public class FileAccessPolicy {
         return caller.mayWorkWithFiles() && caller.permissions().contains("REQUEST_ACCESS") && caller.id().equals(file.applicant());
     }
 
-    /** 记录成功交付的依据。所有者走基础权限，其他账号写入实际命中的授权及来源申请编号。 */
-    public void auditRead(RequestContext call, UUID file, Grant grant, String action) {
-        audit(call, action, "SUCCESS", file, call.actorId(), grant == null ? null : grant.request(),
-                grant == null ? null : grant.id(), grant == null ? "BASE_ACCESS" : "ACL_ACTIVE");
+    /** 直接读取成功后，单条事件保留当前版本和两种动作的来源。不能将详情读取视为正文预览。 */
+    public void auditRead(RequestContext call, UUID file, UUID version, Integer page, ReadAccess rights, String action) {
+        Grant grant = rights.source();
+        events.append(call, action, "SUCCESS", file, call.actorId(), grant == null ? null : grant.request(),
+                grant == null ? null : grant.id(), grant == null ? "BASE_ACCESS" : "ACL_ACTIVE",
+                null, time.now(), version, page, rights.view());
     }
 
     /** 已知业务拒绝在抛出前写审计。外层事务保留这条记录，404 响应不附加内部原因。 */
@@ -134,8 +143,6 @@ public class FileAccessPolicy {
         audit(call, action, "DENIED", file, subject, request, grant, reason);
         if ("REQUEST_PENDING".equals(code)) return new FileWorkflowException(status, code,
                 Map.of("accessRequestId", request, "requestStatus", "PENDING"));
-        if ("ACCESS_REQUESTABLE".equals(code)) return new FileWorkflowException(status, code,
-                Map.of("reasonCode", reason, "requestablePermissions", List.of("VIEW", "DOWNLOAD")));
         return new FileWorkflowException(status, code, reason == null || status == 404 ? Map.of() : Map.of("reasonCode", reason));
     }
 

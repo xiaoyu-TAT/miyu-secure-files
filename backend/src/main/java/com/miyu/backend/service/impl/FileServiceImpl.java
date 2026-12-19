@@ -142,12 +142,14 @@ public class FileServiceImpl implements FileService {
 
     /** 查看与下载共享权限判定。下载前重新读锁定的文件记录和有效授权，再访问私有内容。 */
     @Override
-    public FileInfo view(RequestContext call, UUID fileId) {
+    public FileView view(RequestContext call, UUID fileId) {
         Account caller = users.actor(call.actorId());
-        FileRow file = access.lockedFile(call, fileId, "FILE_VIEW");
-        Grant source = access.checkRead(call, caller, file, false);
-        access.auditRead(call, fileId, source, "FILE_VIEW");
-        return file.info();
+        FileRow file = access.lockedFile(call, fileId, "FILE_DETAIL");
+        LocalDateTime now = time.now();
+        var rights = access.checkRead(call, caller, file, "FILE_DETAIL", false, now);
+        FileView detail = files.file(caller.id(), fileId, now);
+        access.auditRead(call, fileId, file.info().versionId(), null, rights, "FILE_DETAIL");
+        return detail;
     }
 
     /** 返回可下载的原件字节。委托带权限检查和审计的正文读取流程，避免直接从磁盘取件。 */
@@ -169,9 +171,10 @@ public class FileServiceImpl implements FileService {
     @Override
     public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page) {
         Account caller = users.actor(call.actorId());
-        String action = download ? "FILE_DOWNLOAD" : "FILE_VIEW";
+        String action = download ? "FILE_DOWNLOAD" : "FILE_PREVIEW";
         FileRow file = access.lockedFile(call, fileId, action);
-        Grant source = access.checkRead(call, caller, file, download);
+        var rights = access.checkRead(call, caller, file, action, download, time.now());
+        Grant source = rights.source();
         ContentVersion version = files.contentVersion(fileId, file.info().versionId());
         if (!download && !UploadPolicy.canPreview(version.mediaType())) {
             // 文件权限先于格式判定。仅查看者能收到格式提示，原件不解密也不从预览路径返回。
@@ -196,7 +199,7 @@ public class FileServiceImpl implements FileService {
             if (page != 1) throw new FileWorkflowException(400, "INVALID_INPUT");
             payload = new FilePayload(file.info().name(), version.mediaType(), content, null, null);
         }
-        access.auditRead(call, fileId, source, action);
+        access.auditRead(call, fileId, file.info().versionId(), payload.previewPage(), rights, action);
         return payload;
     }
 
@@ -233,7 +236,7 @@ public class FileServiceImpl implements FileService {
         return Optional.of(file);
     }
 
-    /** 上传完成后按可见范围回读响应。此处不重复产生 FILE_VIEW 事件。 */
+    /** 上传完成后按可见范围回读响应。此处不重复产生 FILE_DETAIL 事件。 */
     @Override
     public FileView file(RequestContext call, UUID id) {
         return files.file(call.actorId(), id);
