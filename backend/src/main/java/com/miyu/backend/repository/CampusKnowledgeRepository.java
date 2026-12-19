@@ -40,7 +40,10 @@ public class CampusKnowledgeRepository {
     public record MemberRow(
             UUID id,        // 候选人账号编号
             String name,    // 账号显示名称
-            boolean active  // 是否已加入校园知识库
+            String memberCode, // 同名账号以成员号区分
+            boolean active, // 是否已加入校园知识库
+            boolean useEnabled, // 角色并集是否允许使用知识库
+            boolean menuVisible // 角色并集是否配置校园知识库入口
     ) {}
 
     /** 管理目录包含草稿和已移出的资料，成员检索只能使用下面的已发布查询。 */
@@ -51,11 +54,18 @@ public class CampusKnowledgeRepository {
     /** 仅查询传入的两个合成候选账号，保留尚未加入的候选人，便于管理员从同一列表添加或移除。 */
     public List<MemberRow> candidates(UUID owner, UUID applicant) {
         return db.sql("""
-                SELECT a.id, a.display_name, m.account_id IS NOT NULL AS enrolled FROM accounts a
+                SELECT a.id, a.display_name, a.member_number, m.account_id IS NOT NULL AS enrolled,
+                  EXISTS(SELECT 1 FROM account_roles ar JOIN role_permissions rp ON rp.role_id=ar.role_id
+                         WHERE ar.account_id=a.id AND rp.permission_code='USE_KNOWLEDGE') AS use_enabled,
+                  EXISTS(SELECT 1 FROM account_roles ar JOIN role_menus rm ON rm.role_id=ar.role_id
+                         WHERE ar.account_id=a.id AND rm.menu_code='CAMPUS_KNOWLEDGE') AS menu_visible
+                FROM accounts a
                 LEFT JOIN hutb_kb_members m ON m.account_id = a.id
                 WHERE a.id IN (?, ?) AND a.status = 'ACTIVE' ORDER BY a.id
                 """).params(owner.toString(), applicant.toString())
-                .query((row, index) -> new MemberRow(id(row, "id"), row.getString("display_name"), row.getBoolean("enrolled"))).list();
+                .query((row, index) -> new MemberRow(id(row, "id"), row.getString("display_name"),
+                        com.miyu.backend.pojo.vo.User.code(row.getLong("member_number")), row.getBoolean("enrolled"),
+                        row.getBoolean("use_enabled"), row.getBoolean("menu_visible"))).list();
     }
 
     /** 按来源键返回已发布文档的当前版本，读取期间以共享锁保持资料状态稳定。 */
@@ -131,8 +141,8 @@ public class CampusKnowledgeRepository {
     }
 
     /** 按账号移除校园库成员关系，保留账号本身及其他知识库中的资格。 */
-    public void removeMember(UUID account) {
-        db.sql("DELETE FROM hutb_kb_members WHERE account_id = ?").param(account.toString()).update();
+    public int removeMember(UUID account) {
+        return db.sql("DELETE FROM hutb_kb_members WHERE account_id = ?").param(account.toString()).update();
     }
 
     /** 检查账号的角色功能权限，成员资格和资料状态由校园资料服务另行核对。 */

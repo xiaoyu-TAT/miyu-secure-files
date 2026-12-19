@@ -90,6 +90,8 @@ class ContentSecurityTests {
     @Autowired ShareService shares;
     @Autowired com.miyu.backend.service.IntegrityService integrity;
     @Autowired com.miyu.backend.config.IntegrityDispatcher dispatcher;
+    @Autowired com.miyu.backend.repository.CampusKnowledgeRepository campus;
+    @Autowired com.miyu.backend.repository.KnowledgeRepository knowledge;
     @MockitoBean Clock clock;
 
     private final UUID department = UUID.randomUUID();
@@ -164,6 +166,52 @@ class ContentSecurityTests {
                 .param(department.toString()).update();
         fixtures.sql("DELETE FROM accounts WHERE department_id=?").param(department.toString()).update();
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
+    }
+
+    /** 同一人、同一文件，普通请求可读。错误版本、未登记来源及缺版本条件均不得交付正文。 */
+    @Test
+    void previewDownloadAndDetailsRespectPageVersion() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成版本复核.txt", BODY, "INTERNAL", null);
+        var issuer = login(owner);
+        var observer = login(auditor);
+        String base = "/api/v1/files/" + file.id();
+        String current = file.versionId().toString();
+        String before = UUID.randomUUID().toString();
+        for (var suffix : List.of("", "/preview", "/download")) {
+            assertThat(send(issuer, get(base + suffix).param("expectedVersionId", before), 409).path("code").asString())
+                    .isEqualTo("VERSION_CHANGED");
+            send(issuer, get(base + suffix).param("fromKnowledge","true"), 400);
+            send(issuer, get(base + suffix).param("fromKnowledge","true").param("expectedVersionId", current),404);
+            send(observer, get(base + suffix).param("expectedVersionId", before),404);
+            http.perform(get(base + suffix).param("expectedVersionId",current).secure(true)
+                    .header("Authorization", issuer.authorization())).andExpect(status().isOk());
+        }
+        assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND reason_code='VERSION_CHANGED' AND outcome='DENIED'")
+                .param(file.id().toString()).query(Integer.class).single()).isEqualTo(3);
+    }
+
+    /** 使用实际账号、菜单及审计查询验证阅读范围与功能权限独立，变更可以追溯到目标账号。 */
+    @Test
+    void campusCatalogDistinguishesRolesAndRecordsTarget() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        assertThat(campus.addActiveMember(reader)).isOne();
+        assertThat(campus.addActiveMember(reader)).isZero();
+        assertThat(campus.addActiveMember(auditor)).isOne();
+        var members = campus.candidates(reader, auditor);
+        assertThat(members).hasSize(2).allMatch(m -> m.active() && m.memberCode().startsWith("M"));
+        assertThat(members.get(0).memberCode()).isNotEqualTo(members.get(1).memberCode());
+        assertThat(members).anyMatch(m -> m.id().equals(reader) && m.useEnabled() && m.menuVisible())
+                .anyMatch(m -> m.id().equals(auditor) && !m.useEnabled() && !m.menuVisible());
+        assertThat(campus.removeMember(reader)).isOne();
+        assertThat(campus.removeMember(reader)).isZero();
+        var change = call(approver);
+        knowledge.auditMembership(change, "hutb-public", reader, false, LocalDateTime.ofInstant(START, ZoneOffset.UTC));
+        var event = send(login(auditor), get("/api/v1/audit-events").param("q", change.requestId().toString()),200)
+                .path("items").get(0);
+        assertThat(event.path("subjectId").asString()).isEqualTo(reader.toString());
+        assertThat(event.path("actorId").asString()).isEqualTo(approver.toString());
+        assertThat(event.path("reasonCode").asString()).isEqualTo("HUTB_MEMBER_REVOKED");
     }
 
     /** 改角色前后即使分享数量相同，也必须核对具体分享集合。再次授予功能不能恢复旧邀请。 */

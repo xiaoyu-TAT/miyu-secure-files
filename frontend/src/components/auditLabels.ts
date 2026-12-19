@@ -48,7 +48,7 @@ export const actionLabels: Readonly<Record<string, string>> = {
   KNOWLEDGE_QUESTION: '知识库提问',
   HUTB_CORPUS_IMPORT: '同步知识库资料',
   HUTB_SOURCE_STATUS: '更新资料状态',
-  HUTB_MEMBER_STATUS: '更新知识库成员权限',
+  HUTB_MEMBER_STATUS: '调整校园资料阅读范围',
 }
 
 /** 权限拒绝和处理故障分别计数。这里的键同时用于校验审计页面的筛选参数。 */
@@ -125,8 +125,8 @@ export const reasonLabels: Readonly<Record<string, string>> = {
   KNOWLEDGE_SESSION_ENDED: '登录会话已结束',
   KNOWLEDGE_UNAVAILABLE: '知识库暂不可用',
   HUTB_CORPUS_SYNCED: '资料已从本地清单同步',
-  HUTB_MEMBER_GRANTED: '已开通知识库访问权限',
-  HUTB_MEMBER_REVOKED: '已撤销知识库访问权限',
+  HUTB_MEMBER_GRANTED: '已加入校园资料阅读范围',
+  HUTB_MEMBER_REVOKED: '已移出校园资料阅读范围',
   HUTB_PUBLISHED: '资料已上架',
   HUTB_REMOVED: '资料已下架',
 }

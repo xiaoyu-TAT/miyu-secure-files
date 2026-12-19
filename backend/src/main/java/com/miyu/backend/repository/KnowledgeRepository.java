@@ -122,6 +122,17 @@ public class KnowledgeRepository {
                         document == null ? null : document.toString(), version == null ? null : version.toString()).update();
     }
 
+    /** 记录受影响的账号。关系变更不涉及某份资料，保持来源和文件权限为空。 */
+    public void auditMembership(RequestContext call, String scope, UUID member, boolean enabled, LocalDateTime now) {
+        db.sql("""
+                INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, subject_id, reason_code,
+                    source_ip, permissions, occurred_at, knowledge_scope, knowledge_sources)
+                VALUES (?, ?, 'KNOWLEDGE', 'HUTB_MEMBER_STATUS', 'SUCCESS', ?, ?, ?, ?, JSON_ARRAY(), ?, ?, JSON_ARRAY())
+                """).params(UUID.randomUUID().toString(), call.requestId().toString(), call.actorId().toString(),
+                        member.toString(), enabled ? "HUTB_MEMBER_GRANTED" : "HUTB_MEMBER_REVOKED", call.sourceIp(),
+                        now, scope).update();
+    }
+
     /** 合成报销演示的启动检查。校园工作台已由独立清单管理，不自动补充报销资料。 */
     public boolean isCampusWorkspace(String owner) {
         return db.sql("SELECT COUNT(*) FROM accounts WHERE id = ? AND username = 'jw' AND email = 'jw@hutb.example'")

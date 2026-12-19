@@ -57,7 +57,11 @@ public class HutbKnowledgeStore {
     public record Member(
             UUID id, // 被管理账号的编号
             String name, // 账号显示名称
-            boolean active // 是否已加入此知识库，与账号自身的启停状态分开
+            String memberCode, // 用于核对同名账号
+            boolean active, // 是否已加入此知识库，与账号自身的启停状态分开
+            boolean useEnabled, // 角色是否授予知识库功能
+            boolean menuVisible, // 角色是否勾选此菜单，不作为访问依据
+            boolean canRead // 管理页当前快照中能否阅读，访问时仍须重新核对
     ) {}
 
     /** 管理页一次读取资料和成员状态。 */
@@ -107,7 +111,8 @@ public class HutbKnowledgeStore {
         var documents = repository.catalog().stream().map(this::snapshot).map(this::catalogItem).toList();
         // 候选成员限于本机合成员工。不返回企业账号、邮箱和其他个人资料。
         var members = repository.candidates(HutbKnowledgeService.OWNER, HutbKnowledgeService.APPLICANT).stream()
-                .map(row -> new Member(row.id(), row.name(), row.active())).toList();
+                .map(row -> new Member(row.id(), row.name(), row.memberCode(), row.active(), row.useEnabled(),
+                        row.menuVisible(), row.active() && row.useEnabled())).toList();
         return new Catalog(documents, members);
     }
 
@@ -167,11 +172,15 @@ public class HutbKnowledgeStore {
         repository.lockUpdates();
         if (enabled) {
             int inserted = repository.addActiveMember(account);
-            if (inserted == 0 && !repository.activeAccount(account)) throw notFound();
-        } else {
-            repository.removeMember(account);
+            if (inserted == 0) {
+                if (!repository.activeAccount(account)) throw notFound();
+                return;
+            }
+        } else if (repository.removeMember(account) == 0) {
+            return;
         }
-        access.hutbAudit(subject, "HUTB_MEMBER_STATUS", enabled ? "HUTB_MEMBER_GRANTED" : "HUTB_MEMBER_REVOKED", null, null);
+        // PUT 重试只确认目标状态，只有实际发生的范围变更才产生审计。
+        access.hutbMemberAudit(subject, account, enabled);
     }
 
     /** 校园检索的读取入口。确认当前成员身份后只读取已发布版本，返回值仅供本轮候选排序。 */

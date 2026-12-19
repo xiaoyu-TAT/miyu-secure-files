@@ -12,12 +12,37 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 /** 用合成的已发布版本区分成员浏览的目录与主动提问时的检索范围。 */
 class HutbKnowledgeStoreTests {
     private final CampusKnowledgeRepository repository = mock(CampusKnowledgeRepository.class);
     private final HutbCorpus corpus = mock(HutbCorpus.class);
-    private final HutbKnowledgeStore store = new HutbKnowledgeStore(repository, mock(KnowledgeAccess.class), corpus);
+    private final KnowledgeAccess access = mock(KnowledgeAccess.class);
+    private final HutbKnowledgeStore store = new HutbKnowledgeStore(repository, access, corpus);
+
+    /** 同名成员有不同角色。隐藏菜单不剥夺阅读权，单独加入范围也不增加功能。 */
+    @Test
+    void membershipIsIndependentOfMenusAndAuditTracksOnlyChanges() {
+        var actor = UUID.randomUUID();
+        var subject = new KnowledgeWorkflow.Subject(new RequestContext(actor, UUID.randomUUID(), "127.0.0.1"),
+                UUID.randomUUID());
+        when(repository.hasPermission(actor, "MANAGE_KNOWLEDGE")).thenReturn(true);
+        UUID one = HutbKnowledgeService.OWNER;
+        UUID two = HutbKnowledgeService.APPLICANT;
+        when(repository.candidates(one, two)).thenReturn(List.of(
+                new CampusKnowledgeRepository.MemberRow(one, "合成成员", "M000001", true, false, true),
+                new CampusKnowledgeRepository.MemberRow(two, "合成成员", "M000002", true, true, false)));
+        assertThat(store.catalog(subject).members()).containsExactly(
+                new HutbKnowledgeStore.Member(one, "合成成员", "M000001", true, false, true, false),
+                new HutbKnowledgeStore.Member(two, "合成成员", "M000002", true, true, false, true));
+        when(repository.activeAccount(one)).thenReturn(true);
+        when(repository.addActiveMember(one)).thenReturn(1, 0);
+        when(repository.removeMember(one)).thenReturn(1, 0);
+        for (boolean enabled : List.of(true, true, false, false)) store.changeMember(subject, one, enabled);
+        verify(access).hutbMemberAudit(subject, one, true);
+        verify(access).hutbMemberAudit(subject, one, false);
+    }
 
     /** 多份个人档案都不生成目录项或示例。通用教师服务仍展示，主动提问仍可匹配已发布资料。 */
     @Test

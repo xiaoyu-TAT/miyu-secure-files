@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, downloadFile, previewPage, securityLevelNames, submitJson } from '../api/workflow'
+import { api, ApiError, downloadFile, previewPage, readQuery, securityLevelNames, submitJson } from '../api/workflow'
 import type { AccessRequest, FileView, Page, SecurityLevel } from '../api/workflow'
 import ShareForm from './ShareForm.vue'
 import FileVersions from './FileVersions.vue'
@@ -26,7 +26,9 @@ const router = useRouter()
 const editing = ref(false)
 const emit = defineEmits<{ sessionExpired: [] }>()
 const file = ref<FileView>()
-const onlyGrants = computed(() => route.query.manage === '1' && !route.query.version)
+const fromKnowledge = computed(() => 'version' in route.query)
+const onlyGrants = computed(() => route.query.manage === '1' && !fromKnowledge.value)
+const staleReference = '这份团队资料的版本或访问范围已变化，请返回知识库重新查询。'
 const denial = ref<ApiError>()
 type FileAction = 'details' | 'preview' | 'download' | 'apply' | 'progress' | 'version'
 interface Problem {
@@ -68,7 +70,7 @@ const restores = computed(() => {
   const value = denial.value?.details.downloadRestoresUntil
   return typeof value === 'string' ? displayTime(value) : ''
 })
-const canRequest = computed(() => props.canRequestAccess && requestableFile.value && requestOptions.value.length > 0)
+const canRequest = computed(() => !fromKnowledge.value && props.canRequestAccess && requestableFile.value && requestOptions.value.length > 0)
 const denialText = computed(() => {
   const error = denial.value
   if (!error) return ''
@@ -166,7 +168,13 @@ async function load(cause?: Problem) {
   clearPreview()
   if (onlyGrants.value) { loading.value = false; return }
   try {
-    const current = await api<FileView>(`/files/${props.id}`)
+    const version = route.query.version
+    if (fromKnowledge.value && (typeof version !== 'string' || !version)) {
+      problem.value = { action: 'version', text: staleReference }
+      return
+    }
+    const current = await api<FileView>('/files/' + props.id + readQuery(
+      typeof version === 'string' ? version : undefined, fromKnowledge.value))
     if (ticket !== generation) return
     // 知识库引用指向登记的确切版本。原件已更新时，让读者回到知识库重新核对来源。
     if (route.query.version && route.query.version !== current.currentVersionId) {
@@ -177,14 +185,19 @@ async function load(cause?: Problem) {
 
   } catch (error) {
     if (ticket !== generation || expired(error)) return
-    if (error instanceof ApiError && [403, 404].includes(error.status)) {
+    if (fromKnowledge.value && error instanceof ApiError && [400, 403, 404, 409].includes(error.status)) {
+      // 旧来源不显示文件元信息或申请回执。即使有普通文件入口，也不能拿新版冒充原引用。
+      pending.value = []
+      receipt.value = undefined
+      problem.value = { action: 'version', text: staleReference }
+    } else if (error instanceof ApiError && [403, 404].includes(error.status)) {
       denial.value = error
-      if (!requestOptions.value.includes(wanted.value)) wanted.value = requestOptions.value[0] ?? 'VIEW' 
+      if (!requestOptions.value.includes(wanted.value)) wanted.value = requestOptions.value[0] ?? 'VIEW'
       problem.value = undefined // 仅显示服务器当前拒绝原因。
     } else problem.value = describe('details', error)
   } finally {
     if (ticket === generation) {
-      if (requestableFile.value || receipt.value || (denial.value && !props.canRequestAccess)) await loadProgress(ticket)
+      if (!fromKnowledge.value && (requestableFile.value || receipt.value || (denial.value && !props.canRequestAccess))) await loadProgress(ticket)
       if (ticket === generation) {
         loading.value = false
         await nextTick()
@@ -237,7 +250,7 @@ async function run(kind: 'preview' | 'download' | 'apply', action: (ticket: numb
   try { await action(ticket) }
   catch (error) {
     if (ticket !== generation || expired(error)) return
-    if (error instanceof ApiError && ([403, 404].includes(error.status) || error.code === 'ALREADY_AUTHORIZED')) {
+    if (error instanceof ApiError && ([403, 404].includes(error.status) || error.code === 'ALREADY_AUTHORIZED' || error.code === 'VERSION_CHANGED')) {
       // 正文、下载或授权操作已被拒绝。立即清理旧内容，并用本次详情的权限集合重建操作。
       await load(describe(kind, error))
     } else problem.value = describe(kind, error)
@@ -265,7 +278,7 @@ function apply() {
 function preview(page = 1) {
   return run('preview', async ticket => {
     clearPreview()
-    const result = await previewPage(props.id, page)
+    const result = await previewPage(props.id, page, file.value?.currentVersionId, fromKnowledge.value)
     if (ticket !== generation) return
     const { blob } = result
     if (blob.type.startsWith('text/plain')) {
@@ -283,7 +296,7 @@ function preview(page = 1) {
 /** 请求原件成功后用临时地址触发附件保存，延时释放地址。页面仅能确认已发起下载。 */
 function download() {
   return run('download', async ticket => {
-    const blob = await downloadFile(props.id)
+    const blob = await downloadFile(props.id, file.value?.currentVersionId, fromKnowledge.value)
     if (ticket !== generation) return
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -307,6 +320,7 @@ function download() {
   <p v-if="loading" role="status">正在检查访问权限…</p>
   <p v-if="denial && !(overlap && denial.code === 'ACCESS_REQUESTABLE')" class="notice" role="alert">{{ denialText }}</p>
   <FileNotice v-if="problem && (!file || !['preview','download'].includes(problem.action))" :problem="problem">
+    <RouterLink v-if="problem.action === 'version'" class="secondary-button" to="/knowledge/campus-team">返回团队知识库</RouterLink>
     <button v-if="problem.action === 'details'" class="secondary-button" @click="load()">重新检查</button>
     <button v-if="problem.action === 'apply'" class="secondary-button" :disabled="busy || loading"
       @click="load()">刷新申请进度</button>
@@ -314,14 +328,17 @@ function download() {
   <p v-if="feedback" class="success-notice" role="status">{{ feedback }}</p>
   <section v-if="file" class="panel workflow-panel" aria-label="文件信息">
     <p>{{ file.owner.name }} · {{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }} · {{ file.sizeBytes.toLocaleString() }} 字节</p>
-    <FileProtection v-if="file.integrityStatus" :key="file.currentVersionId" :file="file" @changed="onChecked"
+    <p v-if="fromKnowledge" class="muted">此页仅核对引用版本。
+      <RouterLink :to="{ name: 'file', params: { fileId: id } }">打开文件工作区</RouterLink>
+    </p>
+    <FileProtection v-if="file.integrityStatus && !fromKnowledge" :key="file.currentVersionId" :file="file" @changed="onChecked"
       @stale="load()" @session-expired="emit('sessionExpired')" />
     <p v-if="file.integrityStatus === 'FAILED'" class="notice">此版本已暂停交付，请联系所有者复检。</p>
     <p v-if="!file.previewAvailable" class="muted">此格式不支持在线预览，获准后可下载原件。</p>
     <div class="workflow-actions">
       <button v-if="file.previewAvailable && file.integrityStatus !== 'FAILED'" class="secondary-button" :disabled="busy || loading" @click="preview()">查看正文</button>
       <button v-if="canDownload && file.integrityStatus !== 'FAILED'" class="primary-button" :disabled="busy || loading" @click="download">下载文件</button>
-      <button v-if="file.permissions.includes('EDIT') || file.permissions.includes('DELETE')" class="secondary-button"
+      <button v-if="!fromKnowledge && (file.permissions.includes('EDIT') || file.permissions.includes('DELETE'))" class="secondary-button"
         :disabled="busy || loading" @click="editing = true">管理文件</button>
       <button class="secondary-button" :disabled="busy || loading" @click="load()">刷新权限</button>
     </div>
@@ -333,7 +350,7 @@ function download() {
       <span>第 {{ currentPage }} / {{ pageCount }} 页</span>
       <button class="secondary-button" :disabled="busy || currentPage >= pageCount" @click="preview(currentPage + 1)">下一页</button>
     </div>
-    <template v-if="file.owner.id === accountId">
+    <template v-if="!fromKnowledge && file.owner.id === accountId">
       <label v-if="file.requestApplicantId">申请入口链接<input :value="shareUrl" readonly @focus="($event.target as HTMLInputElement).select()" /></label>
       <p v-if="file.requestApplicantId" class="muted">只有指定成员可以从这个入口申请。复制链接不会授予查看权。</p>
       <p v-else>未指定申请人。可直接为成员限时授权<span v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED'">，或分享给指定收件人</span>。</p>
@@ -342,12 +359,12 @@ function download() {
 
   <FileItemDialog v-if="editing && file" :item="file" :parent="file.parentId" @close="editing = false"
     @saved="changed" @session-expired="emit('sessionExpired')" />
-  <FileVersions v-if="file?.currentVersionId" :key="file.currentVersionId" :file="file" :can-upload="canUpload"
+  <FileVersions v-if="!fromKnowledge && file?.currentVersionId" :key="file.currentVersionId" :file="file" :can-upload="canUpload"
     @reload="changed" @session-expired="emit('sessionExpired')" />
-  <ShareForm v-if="file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" 
+  <ShareForm v-if="!fromKnowledge && file?.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'"
     :file="file" :show-shares="showShares" @session-expired="emit('sessionExpired')" />
 
-  <section v-if="progress && !loading" class="panel workflow-panel" aria-labelledby="progress-title">
+  <section v-if="!fromKnowledge && progress && !loading" class="panel workflow-panel" aria-labelledby="progress-title">
     <h2 id="progress-title">申请进度</h2>
     <p role="status">{{ permissionText(progress.permissions) }} · {{ requestStateText(progress.status) }}</p>
     <p v-if="progress.decisionReason">批复理由 · {{ progress.decisionReason }}</p>
@@ -373,7 +390,7 @@ function download() {
     </form>
   </section>
 
-  <FileGrants v-if="file?.permissions.includes('MANAGE_ACL')" :id="id" :account-id="accountId" :file="file"
+  <FileGrants v-if="!fromKnowledge && file?.permissions.includes('MANAGE_ACL')" :id="id" :account-id="accountId" :file="file"
     @session-expired="emit('sessionExpired')" @access-changed="load()" />
   </template>
 </template>

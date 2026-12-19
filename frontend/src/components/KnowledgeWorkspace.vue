@@ -96,10 +96,20 @@ watch(question, value => {
 }, { flush: 'sync' })
 // 从引用标签页切回会重新获取范围对象；仅当范围或可读资格改变时清除本轮结果。
 watch([() => props.scope.id, () => props.scope.canRead], resetAnswer, { flush: 'sync' })
+/** 从别处返回时重新核对团队来源。已撤权、已换版或目录无法核对时清掉旧结果，保留问题且不自动重发。
+ * 校园资料目录有意排除个人档案，不适合用作全部可提问来源的判据。 */
+function verifyReferences(sources: { fileId: string; versionId: string }[]) {
+  if (props.scope.id !== 'campus-team' || !response.value?.citations.length) return
+  if (response.value.citations.every(cite => sources.some(item =>
+      item.fileId === cite.fileId && item.versionId === cite.versionId))) return
+  resetAnswer()
+  message.value = '暂时无法核对上次答复的来源，请重新提问。'
+}
+
 // 上层按账号和知识库范围挂载工作台，切换会话或范围时不保留旧答复。
 onBeforeUnmount(resetAnswer)
 
-/** 登录失效通知上层。校园库拒绝访问或已不可用时清除本轮结果，返回值指示错误是否已处理。 */
+/** 登录失效通知上层。资料库拒绝访问或已不可用时清除本轮结果，返回值指示错误是否已处理。 */
 function handleAccessFailure(error: unknown) {
   if (!(error instanceof ApiError)) return false
   if (error.status === 401) {
@@ -107,7 +117,7 @@ function handleAccessFailure(error: unknown) {
     emit('sessionExpired')
     return true
   }
-  if (campus.value && (error.status === 403 || error.status === 404)) {
+  if (error.status === 403 || error.status === 404) {
     resetAnswer()
     message.value = '当前无法访问此知识库。'
     return true
@@ -255,7 +265,7 @@ async function submit() {
   </section>
   <p v-if="!management && !scope.canRead" class="notice">暂无阅读权限，请联系平台管理员核对成员资格。</p>
   <KnowledgeDirectory v-if="!management && scope.canRead && (campus || scope.id === 'campus-team')" :scope-id="scope.id"
-    @example="useExample" @session-expired="emit('sessionExpired')" />
+    :draft="question" @refreshed="verifyReferences" @example="useExample" @session-expired="emit('sessionExpired')" />
 </template>
 
 <style scoped>

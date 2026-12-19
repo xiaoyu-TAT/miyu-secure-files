@@ -29,8 +29,16 @@ public interface FileService {
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId,
                     UUID suggestionRequest, UUID parent);
 
+    /** 页面可将请求限定到刚核对的版本。来自团队引用时版本必填，且需复查来源。 */
+    record ReadCondition(UUID expectedVersionId, boolean fromKnowledge) {
+        public static final ReadCondition CURRENT = new ReadCondition(null, false);
+    }
+
     /** 核验查看权并写审计，返回当前版本信息。 */
     FileView view(RequestContext call, UUID fileId);
+
+    /** 附带页面版本条件读取详情，过期引用不会返回新版本的文件名或权限。 */
+    FileView view(RequestContext call, UUID fileId, ReadCondition condition);
 
     /** 复核下载权后返回原件字节。 */
     byte[] download(RequestContext call, UUID fileId);
@@ -43,6 +51,9 @@ public interface FileService {
      * download 为 true 时读取原件，否则按预览规则处理。PDF 预览返回选定页的图片，其余格式只接受第一页。
      */
     FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page);
+
+    /** 分页与下载逐次核对版本条件，条件只能进一步缩小可读范围。 */
+    FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page, ReadCondition condition);
 
     /**
      * 在知识库事务中核对版本、权限和密级，必要时读取文本。

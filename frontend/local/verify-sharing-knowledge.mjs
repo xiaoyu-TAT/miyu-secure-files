@@ -26,7 +26,10 @@ const papers = Array.from({ length: 15 }, (_, n) => ({
   id: randomUUID(), versionId: randomUUID(), revision: n + 1, title: '合成资料 ' + (n + 1),
   topic: n % 2 ? '办事' : '校园', status: ['DRAFT', 'PUBLISHED', 'REMOVED'][n % 3],
 }))
-const members = [{ ...employee, active: false }, { id: secondId, name: '合成成员乙', active: true }]
+const members = [
+  { ...employee, memberCode: 'M000037', active: false, canRead: false, useEnabled: false, menuVisible: true },
+  { id: secondId, name: '合成成员乙', memberCode: 'M000039', active: true, canRead: true, useEnabled: true, menuVisible: false },
+]
 const states = ['EXHAUSTED', 'ACTIVE', 'EXPIRED', 'REVOKED']
 const shares = states.map((status, n) => ({
   id: randomUUID(), fileId: source.id, fileName: source.name, status, permission: n === 1 ? 'DOWNLOAD' : 'PREVIEW',
@@ -323,11 +326,15 @@ try {
   await records.filter({ hasText: '合成资料 10' }).getByText('办事 · 第 10 版 · 待发布').waitFor()
   await btn('阅读成员').click()
   const account = page.getByRole('list', { name: '阅读成员' }).getByRole('listitem').filter({ hasText: employee.name })
-  await btn('授予查看权', account).click()
-  await account.getByText('成员编号 ' + employee.id).waitFor()
+  await account.getByText(/未加入阅读范围 · 当前不可阅读/).waitFor()
+  await page.getByText('已加入阅读范围 · 当前可阅读').waitFor()
+  await btn('加入阅读范围', account).click()
+  await account.getByText('加入后仍需启用知识库使用权限。').waitFor()
+  await account.getByText(/将 合成成员甲 · M000037 加入/).waitFor()
   assert.equal(writes.length, 0)
-  await btn('确认授予', account).click()
-  await text('已授予' + employee.name + '的查看权。').waitFor()
+  await btn('确认加入', account).click()
+  await text(employee.name + ' · M000037 已加入阅读范围。').waitFor()
+  await account.getByText('已加入阅读范围 · 当前不可阅读').waitFor()
   assert.deepEqual(writes, [{ id: employee.id, enabled: true }])
   console.log('管理控件通过：15 条合成资料组合筛选、仅管理身份、一步进入成员、核对及提交单人成员变更。')
   await verifyKnowledgePolicy(context, origin)

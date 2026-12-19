@@ -269,3 +269,13 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 1. 具备 `MANAGE_ROLES` 的会话向 `POST /role-policies/{code}/preview` 提交 `version`、`permissions`、`menus`，只读计算多角色合并后的净变化。返回 `accounts`（在用人数）、`changedAccounts`（功能有净变化的人数）、`menuChanges`（菜单变化人数）、`gained` 和 `lost`（各功能净增、减人数，零可省略）、`endingShares`（将终止的未到期分享数）、`impactKey`（本次变更的核对值）。只展示汇总，不写入审计。
 2. `PUT /role-policies/{code}` 的实际变更必须一并提交 `impactKey`。相同配置仍可无副作用地返回当前结果。角色版本冲突为 `409 ROLE_POLICY_CHANGED`，未核对或影响已变化为 `409 ROLE_IMPACT_CHANGED`。后者应保留草稿重新预览。禁止变更固定平台角色，越权 403，输入不合法 400，目标不存在 404。
 3. 预览核对值绑定操作者、角色、提交版本和选项、实际受影响的账号、功能、菜单及分享集合，不能用于认证。保存时锁定角色和相关账号后重算，实际终止的分享与预览不符时整个事务回滚。
+
+### 校园成员和目录筛选
+
+`GET /knowledge-bases/hutb-public/management` 的 `members[]` 返回 `id`、`name`、`memberCode`、`active`（已加入范围）、`useEnabled`（知识库使用能力）、`menuVisible`、`canRead`（已加入且具有使用能力）。候选账号须为启用状态。菜单不参与服务端阅读判定。
+
+`PUT /knowledge-bases/hutb-public/management/members/{accountId}` 幂等设置范围，响应 `enabled` 仅表示范围资格。真实变化时写入 `HUTB_MEMBER_STATUS`，涉及的账号在审计 `subjectId`。不在来源引用中写成员号。无变化不生成事件。目录支持在已返回的标题、主题和示例中本地组合筛选，不向搜索服务发送筛选词。
+
+### 引用与跨页读取
+
+文件详情、预览和下载支持可选查询参数 `expectedVersionId`（UUID）和 `fromKnowledge`（默认 false）。一般文件读取带上已查看的版本号，授权通过但已换版时返回 `409 VERSION_CHANGED`，客户端清除旧预览并刷新详情，禁止自动下载另一版本。省略版本号的普通调用仍读取最新版。团队来源传 `fromKnowledge=true` 时必须指定版本号，否则返回 400。服务还需确认团队启用、角色及成员资格、登记版本、核准密级、完整性状态和来源未暂停。来源检查失败统一返回 404，记录相应文件动作的拒绝。两种方式都要核对直接文件权限。

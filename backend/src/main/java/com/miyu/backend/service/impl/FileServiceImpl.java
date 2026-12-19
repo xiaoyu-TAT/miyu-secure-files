@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -57,10 +58,13 @@ public class FileServiceImpl implements FileService {
     private final UploadPolicy uploadPolicy;
     private final AuditEventRepository events;
     private final BusinessTime time;
+    private final boolean teamEnabled;
 
     public FileServiceImpl(FileRepository files, UserRepository users, ApprovalRepository approvals,
             FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadPolicy uploadPolicy,
-            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy) {
+            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy,
+            @Value("${miyu.https.demo:false}") boolean demo, @Value("${miyu.https.knowledge-demo:false}") boolean knowledge) {
+        this.teamEnabled = demo && knowledge;
         this.workspace = workspace;
         this.policy = policy;
         this.files = files;
@@ -151,10 +155,16 @@ public class FileServiceImpl implements FileService {
     /** 查看与下载共享权限判定。下载前重新读锁定的文件记录和有效授权，再访问私有内容。 */
     @Override
     public FileView view(RequestContext call, UUID fileId) {
+        return view(call, fileId, ReadCondition.CURRENT);
+    }
+
+    @Override
+    public FileView view(RequestContext call, UUID fileId, ReadCondition condition) {
         Account caller = users.actor(call.actorId());
         FileRow file = access.lockedFile(call, fileId, "FILE_DETAIL");
         LocalDateTime now = time.now();
         var rights = access.checkRead(call, caller, file, "FILE_DETAIL", false, now);
+        requireCurrent(call, caller, file.info(), condition, "FILE_DETAIL", rights);
         FileView detail = files.file(caller.id(), fileId, now);
         access.auditRead(call, fileId, file.info().versionId(), null, rights, "FILE_DETAIL");
         return detail;
@@ -178,10 +188,39 @@ public class FileServiceImpl implements FileService {
      */
     @Override
     public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page) {
+        return readContent(call, fileId, download, page, ReadCondition.CURRENT);
+    }
+
+    /** 先判定直接文件权限再比较版本，防止未获授权者利用冲突码探测文件状态。 */
+    private void requireCurrent(RequestContext call, Account actor, FileInfo file, ReadCondition condition,
+                                String action, FileAccessPolicy.ReadAccess rights) {
+        UUID expected = condition.expectedVersionId();
+        if (expected == null) {
+            if (condition.fromKnowledge()) throw new FileWorkflowException(400, "INVALID_INPUT");
+            return;
+        }
+        boolean stale = !expected.equals(file.versionId());
+        if (condition.fromKnowledge()) {
+            // 恢复同一份原件也不能复活旧引用。普通文件访问由当前文件权限独立判断。
+            stale = stale || !teamEnabled || !actor.permissions().contains("USE_KNOWLEDGE")
+                    || !files.activeTeamSource(actor.id(), file.id(), expected, file.securityLevel());
+        }
+        if (!stale) return;
+        Grant source = rights.source();
+        String reason = condition.fromKnowledge() ? "KNOWLEDGE_SOURCE_CHANGED" : "VERSION_CHANGED";
+        events.append(call, action, "DENIED", file.id(), actor.id(), source == null ? null : source.request(),
+                source == null ? null : source.id(), reason, null, time.now(), expected, null, rights.view());
+        throw condition.fromKnowledge() ? new FileWorkflowException(404, "NOT_FOUND")
+                : new FileWorkflowException(409, "VERSION_CHANGED");
+    }
+
+    @Override
+    public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page, ReadCondition condition) {
         Account caller = users.actor(call.actorId());
         String action = download ? "FILE_DOWNLOAD" : "FILE_PREVIEW";
         FileRow file = access.lockedFile(call, fileId, action);
         var rights = access.checkRead(call, caller, file, action, download, time.now());
+        requireCurrent(call, caller, file.info(), condition, action, rights);
         Grant source = rights.source();
         ContentVersion version = files.contentVersion(fileId, file.info().versionId());
         if (!download && !UploadPolicy.canPreview(version.mediaType())) {

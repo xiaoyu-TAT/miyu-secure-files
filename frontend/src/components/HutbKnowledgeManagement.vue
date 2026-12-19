@@ -20,7 +20,11 @@ type Catalog = {
   members: Array<{
     id: string;      // 账号编号
     name: string;    // 成员显示名
-    active: boolean  // 是否已开通校园资料阅读权
+    memberCode: string; // 显示给管理员核对的稳定成员号
+    active: boolean; // 是否加入当前范围
+    useEnabled: boolean; // 角色并集给予知识库使用权
+    menuVisible: boolean; // 角色勾选入口，实际显示还需功能与范围
+    canRead: boolean // 本次查询时的有效阅读能力
   }>
 }
 
@@ -91,7 +95,7 @@ async function setMember(account: Catalog['members'][number]) {
   await perform(async () => {
     await updateJson(base + '/members/' + account.id, { enabled: !account.active })
     confirmingMember.value = undefined
-    message.value = (account.active ? '已撤销' : '已授予') + account.name + '的查看权。'
+    message.value = account.name + ' · ' + account.memberCode + (account.active ? ' 已移出阅读范围。' : ' 已加入阅读范围。')
   })
 }
 
@@ -140,18 +144,23 @@ onBeforeUnmount(() => request.abort())
       <p v-if="!visible.length" class="muted">{{ catalog.documents.length ? '没有符合筛选条件的资料。' : '暂无资料。' }}</p>
     </template>
     <template v-if="catalog && view === 'members'">
+      <p class="muted">账号还需具备知识库使用权限才能阅读。这里仅调整校园资料范围，侧栏入口由角色设置控制。</p>
       <ul class="workflow-list" aria-label="阅读成员">
         <li v-for="account in catalog.members" :key="account.id">
-          <div><strong>{{ account.name }}</strong><br><small>{{ account.active ? '可阅读' : '未获阅读权' }}</small></div>
+          <div class="member-state">
+            <strong>{{ account.name }} · {{ account.memberCode }}</strong>
+            <span>{{ account.active ? '已加入阅读范围' : '未加入阅读范围' }} · {{ account.canRead ? '当前可阅读' : '当前不可阅读' }}</span>
+            <small>{{ account.useEnabled ? '使用权限已启用' : '缺少使用权限' }} · {{ account.menuVisible ? '角色已配置侧栏入口' : '角色未配置侧栏入口' }}</small>
+          </div>
           <button class="secondary-button" type="button" :disabled="busy" @click="confirmingMember = account.id">
-            {{ account.active ? '撤销查看权' : '授予查看权' }}
+            {{ account.active ? '移出阅读范围' : '加入阅读范围' }}
           </button>
           <div v-if="confirmingMember === account.id" class="member-confirm">
-            <p>{{ account.active ? '撤销' : '授予' }}{{ account.name }}的校园知识库查看权？</p>
-            <small>成员编号 {{ account.id }}</small>
+            <p>将 {{ account.name }} · {{ account.memberCode }} {{ account.active ? '移出' : '加入' }}校园资料阅读范围？</p>
+            <small v-if="!account.active && !account.useEnabled">加入后仍需启用知识库使用权限。</small>
             <div class="workflow-actions">
               <button class="secondary-button" type="button" :disabled="busy" @click="confirmingMember = undefined">取消</button>
-              <button class="secondary-button" type="button" :disabled="busy" @click="setMember(account)">确认{{ account.active ? '撤销' : '授予' }}</button>
+              <button class="secondary-button" type="button" :disabled="busy" @click="setMember(account)">确认{{ account.active ? '移出' : '加入' }}</button>
             </div>
           </div>
         </li>
@@ -163,5 +172,6 @@ onBeforeUnmount(() => request.abort())
 
 <style scoped>
 .management-nav button[aria-pressed='true'] { border-color: var(--link); color: var(--link); }
+.member-state { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .member-confirm { display: grid; gap: 6px; width: 100%; overflow-wrap: anywhere; }
 </style>

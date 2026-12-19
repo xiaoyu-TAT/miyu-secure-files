@@ -173,6 +173,8 @@ async function prepare(context) {
         return json({ ...files[0], previewAvailable:true, currentVersionId:uuid(800) })
       }
       if (state.bodyTest && [target + '/preview', target + '/download'].includes(path)) {
+        assert.equal(url.searchParams.get('expectedVersionId'), uuid(800))
+        assert.equal(url.searchParams.get('fromKnowledge'), state.bodyTest.citation ? 'true' : null)
         const mode = path.endsWith('/preview') ? state.bodyTest.preview : state.bodyTest.download
         if (mode === 'missing') return json({code:'FILE_CONTENT_MISSING', message:'工作台找不到这份文件的原件。请联系平台管理员恢复原件。', requestId:uuid(700)}, 503)
         if (mode === 'integrity') return route.fulfill({status:500, headers:{'X-Request-Id':uuid(701)}, json:{code:'FILE_INTEGRITY_FAILED', message:'文件原件未通过完整性校验。请联系平台管理员核对原件。'}})
@@ -228,7 +230,7 @@ async function exerciseGrantAndShare(page, state) {
 
 /** 文件目录可读时，按正文请求的实际错误提示；重试成功、切换版本或失权后清除旧提示及正文。 */
 async function exerciseFileDetails(page, state) {
-  state.bodyTest = { preview:'missing', download:'integrity' }
+  state.bodyTest = { preview:'missing', download:'integrity', citation:true }
   await page.goto(origin + '/files/' + files[0].id + '?version=' + uuid(800))
   const panel = page.getByRole('region', { name:'文件信息', exact:true })
   const open = panel.getByRole('button', {name:'查看正文'})
@@ -249,6 +251,12 @@ async function exerciseFileDetails(page, state) {
   assert.equal(await notice.locator('code').count(), 0)
   assert.equal(await panel.locator('pre').count(), 0)
   state.bodyTest.preview = 'denied'
+  await open.click()
+  await page.getByRole('link',{name:'返回团队知识库'}).waitFor()
+  assert.equal(await panel.count(), 0)
+  state.bodyTest.denied = false
+  state.bodyTest.citation = false
+  await page.goto(origin + '/files/' + files[0].id)
   await open.click()
   await page.getByRole('alert').filter({hasText:'当前账号无权打开这个文件入口。请联系文件所有者核对访问权限。'}).waitFor()
   assert.equal(await panel.count(), 0)

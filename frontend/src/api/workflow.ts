@@ -429,16 +429,25 @@ export async function setFavorite(id: string, favorite: boolean) {
   await request('/files/' + encodeURIComponent(id) + '/favorite', json('PUT', { favorite }))
 }
 
+/** 普通打开沿用原来的直接文件入口。团队引用必须在详情、每页预览与下载都带上来源条件。 */
+export function readQuery(version?: string, fromKnowledge = false, page?: number) {
+  const query = new URLSearchParams()
+  if (version) query.set('expectedVersionId', version)
+  if (fromKnowledge) query.set('fromKnowledge', 'true')
+  if (page !== undefined) query.set('page', String(page))
+  return query.size ? '?' + query.toString() : ''
+}
+
 /** 取指定页的预览内容，页码和总页数以响应头为准，未分页的内容默认一页。 */
-export async function previewPage(id: string, page: number) {
-  const response = await request(`/files/${id}/preview?page=${page}`)
+export async function previewPage(id: string, page: number, version?: string, fromKnowledge = false) {
+  const response = await request('/files/' + id + '/preview' + readQuery(version, fromKnowledge, page))
   return { blob: await response.blob(), page: Number(response.headers.get('X-Preview-Page') ?? '1'),
     total: Number(response.headers.get('X-Preview-Pages') ?? '1') }
 }
 
 /** 通过普通文件授权请求原件。返回二进制对象，由页面选择下载文件名。 */
-export async function downloadFile(id: string): Promise<Blob> {
-  return (await request(`/files/${id}/download`)).blob()
+export async function downloadFile(id: string, version?: string, fromKnowledge = false): Promise<Blob> {
+  return (await request('/files/' + id + '/download' + readQuery(version, fromKnowledge))).blob()
 }
 
 /** 返回创建回执和当前页面可交付的链接，后续查询只能使用内部业务编号。 */

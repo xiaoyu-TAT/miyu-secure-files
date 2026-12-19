@@ -99,23 +99,27 @@ public class FileController {
 
     /** 在同一事务核验查看资格、获取详情并记一次审计。获得详情后下载仍需独立校验。 */
     @GetMapping("/files/{fileId}")
-    FileView file(@PathVariable UUID fileId, HttpServletRequest request) {
-        RequestContext call = LocalWebConfiguration.call(request);
-        return files.view(call, fileId);
+    FileView file(@PathVariable UUID fileId, @RequestParam(required = false) UUID expectedVersionId,
+            @RequestParam(defaultValue = "false") boolean fromKnowledge, HttpServletRequest request) {
+        return files.view(LocalWebConfiguration.call(request), fileId, new FileService.ReadCondition(expectedVersionId, fromKnowledge));
     }
 
     /** 按文件编号请求在线预览，页码从 1 开始。服务层核验查看权，格式不支持时返回 415。 */
     @GetMapping("/files/{fileId}/preview")
     ResponseEntity<byte[]> preview(@PathVariable UUID fileId, @RequestParam(defaultValue = "1") int page,
-                                   HttpServletRequest request) {
+            @RequestParam(required = false) UUID expectedVersionId,
+            @RequestParam(defaultValue = "false") boolean fromKnowledge, HttpServletRequest request) {
         if (page < 1) throw invalid();
-        return content(files.readContent(LocalWebConfiguration.call(request), fileId, false, page), false);
+        return content(files.readContent(LocalWebConfiguration.call(request), fileId, false, page,
+                new FileService.ReadCondition(expectedVersionId, fromKnowledge)), false);
     }
 
     /** 要求服务层按下载动作读取原件，成功后作为附件交付。已有预览权限不代表可以下载。 */
     @GetMapping("/files/{fileId}/download")
-    ResponseEntity<byte[]> download(@PathVariable UUID fileId, HttpServletRequest request) {
-        return content(files.readContent(LocalWebConfiguration.call(request), fileId, true), true);
+    ResponseEntity<byte[]> download(@PathVariable UUID fileId, @RequestParam(required = false) UUID expectedVersionId,
+            @RequestParam(defaultValue = "false") boolean fromKnowledge, HttpServletRequest request) {
+        return content(files.readContent(LocalWebConfiguration.call(request), fileId, true, 1,
+                new FileService.ReadCondition(expectedVersionId, fromKnowledge)), true);
     }
 
     /** 直接读取和受邀领取共用交付响应头。只有下载可以返回附件，预览页数由实际渲染结果提供。 */

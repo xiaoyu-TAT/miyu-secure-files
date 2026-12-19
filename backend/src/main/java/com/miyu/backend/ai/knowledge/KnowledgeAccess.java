@@ -171,6 +171,11 @@ public class KnowledgeAccess {
         audit(subject, KnowledgeWorkflow.CAMPUS_SCOPE, action, "SUCCESS", reason, document, version);
     }
 
+    /** 成员关系与资料版本分开记录，方便按参与账号追溯范围调整。 */
+    public void hutbMemberAudit(KnowledgeWorkflow.Subject subject, UUID member, boolean enabled) {
+        repository.auditMembership(subject.call(), KnowledgeWorkflow.CAMPUS_SCOPE, member, enabled, now());
+    }
+
     private void audit(KnowledgeWorkflow.Subject subject, String scope, String action, String outcome, String reason,
                        UUID document, UUID version) {
         repository.audit(subject.call(), scope, action, outcome, reason, document, version, now());

@@ -170,6 +170,82 @@ async function exerciseFile(owner, reader, approver) {
   assert.equal(await link(reader, filename).count(),0)
 }
 
+/** 相同问题在授权前后、撤回后和换版后重复提交。检查服务响应本身，不以空白页面代替权限判定。 */
+async function exerciseKnowledge(owner, reader) {
+  const name = '采购与供应商 · 供应商准入材料核对.txt'
+  const question = '供应商准入需要收哪些资料？'
+  stage = 'knowledge_original'
+  await link(owner,'团队知识库').click()
+  await owner.getByLabel('查找资料').fill('供应商准入')
+  const original = await link(owner, name).getAttribute('href')
+  const address = new URL(original, origin)
+  const fileId = address.pathname.split('/').at(-1)
+  const versionId = address.searchParams.get('version')
+  assert(fileId && versionId)
+  await owner.goto(origin + address.pathname)
+  await title(owner,name).waitFor()
+  const ask = async allowed => {
+    await reader.goto(origin + '/knowledge/campus-team')
+    await reader.getByLabel('问题',{exact:true}).fill(question)
+    const reply = reader.waitForResponse('**/knowledge-bases/campus-team/questions')
+    await button(reader,'提问').click()
+    const res = await reply
+    assert.equal(res.status(),200)
+    const value = await res.json()
+    if (!allowed) {
+      for (const term of [fileId,versionId,name,'交付能力说明']) assert(!JSON.stringify(value).includes(term))
+      assert.equal(await link(reader,name).count(),0)
+      return
+    }
+    assert.equal(value.status,'ANSWERED')
+    assert(value.citations.some(cite => cite.fileId === fileId && cite.versionId === versionId))
+    const cited = reader.getByRole('list',{name:'来源引用'}).getByRole('link',{ name, exact:true })
+    assert.equal(await cited.getAttribute('href'),original)
+    await reader.goto(address.href)
+    await title(reader,name).waitFor()
+    await button(reader,'查看正文').click()
+    await reader.locator('.preview-text').filter({hasText:'交付能力说明'}).waitFor()
+  }
+  async function grant() {
+    await button(owner,'新增限时授权').click()
+    await owner.getByRole('button',{ name:/^协作成员 · M/ }).click()
+    await button(owner,'确认授权').click()
+    await owner.getByText(/已授予 协作成员/).waitFor()
+  }
+  stage = 'knowledge_before'
+  await ask(false)
+  stage = 'knowledge_grant'
+  await grant()
+  await ask(true)
+  stage = 'knowledge_revoke'
+  await button(owner,'撤销授权').click()
+  await button(owner,'确认撤销授权').click()
+  await owner.getByText(/的这项授权。其他授权/).waitFor()
+  await button(reader,'查看正文').click()
+  await link(reader,'返回团队知识库').waitFor()
+  assert.equal(await reader.locator('.preview-text').count(),0)
+  await ask(false)
+  stage = 'knowledge_regrant'
+  await grant()
+  await ask(true)
+  stage = 'knowledge_version'
+  await button(owner,'上传新版本').click()
+  await owner.locator('.version-form input[type=file]').setInputFiles({ name, mimeType:'text/plain', buffer: Buffer.from('合成修订版，仅文件窗口可读') })
+  await owner.getByLabel('已核对权限和分享影响').check()
+  await button(owner,'确认上传新版本').click()
+  await owner.getByText(/已生成版本 2/).waitFor()
+  // 文件级授权仍保留，但引用页的旧按钮不能交付新版，直接请求旧详情也应拒绝。
+  await button(reader,'查看正文').click()
+  await link(reader,'返回团队知识库').waitFor()
+  assert.equal(await reader.locator('.preview-text').count(),0)
+  await reader.reload()
+  await link(reader,'返回团队知识库').waitFor()
+  await ask(false)
+  await reader.goto(origin + address.pathname)
+  await button(reader,'查看正文').click()
+  await reader.getByText('合成修订版，仅文件窗口可读').waitFor()
+}
+
 async function run() {
   const owner = await workspace('owner','文件工作台')
   stage = 'seed'
@@ -196,6 +272,7 @@ async function run() {
   assert.equal(await link(owner,'我的分享').count(),0)
   await button(owner,'查看正文').click()
   await owner.getByText('合成报价 第1版').waitFor()
+  await exerciseKnowledge(owner, pages.applicant)
   stage = 'uncaught'
   assert.deepEqual(failures, [])
 }

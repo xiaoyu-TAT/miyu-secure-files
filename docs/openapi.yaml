@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.13
+  version: 0.2.14
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -575,12 +575,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FileDetail'
+        '400':
+          $ref: '#/components/responses/Error400'
         '401':
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/FileAccess403'
         '404':
           $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -588,6 +592,14 @@ paths:
         in: path
         required: true
         schema: *id004
+      - name: expectedVersionId
+        in: query
+        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        schema: {type: string, format: uuid}
+      - name: fromKnowledge
+        in: query
+        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
+        schema: {type: boolean, default: false}
     patch:
       tags:
       - 文件与目录
@@ -775,6 +787,8 @@ paths:
           $ref: '#/components/responses/Error415'
         '503':
           $ref: '#/components/responses/FileContent503'
+        '409':
+          $ref: '#/components/responses/Error409'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -782,6 +796,14 @@ paths:
         in: path
         required: true
         schema: *id004
+      - name: expectedVersionId
+        in: query
+        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        schema: {type: string, format: uuid}
+      - name: fromKnowledge
+        in: query
+        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
+        schema: {type: boolean, default: false}
       - name: page
         in: query
         required: false
@@ -816,6 +838,8 @@ paths:
               schema:
                 type: string
                 example: private, no-store
+        '400':
+          $ref: '#/components/responses/Error400'
         '401':
           $ref: '#/components/responses/Error401'
         '403':
@@ -824,6 +848,8 @@ paths:
           $ref: '#/components/responses/Error404'
         '503':
           $ref: '#/components/responses/FileContent503'
+        '409':
+          $ref: '#/components/responses/Error409'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -831,6 +857,14 @@ paths:
         in: path
         required: true
         schema: *id004
+      - name: expectedVersionId
+        in: query
+        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        schema: {type: string, format: uuid}
+      - name: fromKnowledge
+        in: query
+        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
+        schema: {type: boolean, default: false}
   /files/{fileId}/versions:
     get:
       tags:
@@ -2640,11 +2674,15 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, name, active]
+                      required: [id, name, memberCode, active, useEnabled, menuVisible, canRead]
                       properties:
                         id: {type: string, format: uuid}
                         name: {type: string}
-                        active: {type: boolean}
+                        memberCode: {type: string}
+                        active: {type: boolean, description: 已加入阅读范围}
+                        useEnabled: {type: boolean, description: 具备使用权限}
+                        menuVisible: {type: boolean, description: 角色已配置入口}
+                        canRead: {type: boolean, description: 同时具备成员及功能资格}
         '401':
           $ref: '#/components/responses/Error401'
         '403':
@@ -2722,7 +2760,7 @@ paths:
     put:
       tags: [团队知识库]
       operationId: changeHutbReadMembership
-      summary: 授予或撤销校园库查看成员
+      summary: 设置校园阅读范围，重复设置不重复写入变更审计
       parameters:
       - name: accountId
         in: path
@@ -2740,7 +2778,7 @@ paths:
                 enabled: {type: boolean}
       responses:
         '200':
-          description: 当前授予状态
+          description: 当前范围资格，实际可读还需使用权限
           content:
             application/json:
               schema:
