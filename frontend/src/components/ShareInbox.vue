@@ -24,14 +24,31 @@ const retryable = ref(false)
 const claimEnd = ref(0)
 let expiryTimer: number | undefined
 
-/** 到期只清除本次预览与凭证。重新领取会扣次数，永远由用户主动决定。 */
-function checkDeadline() {
-  if (access.value && Date.now() >= claimEnd.value) {
-    clearPreview()
-    access.value = undefined
-    status.value = ''
-    message.value = '本次访问已到期。需要继续时请重新领取。'
+/** 临时凭证与邀请是两个期限。额度为零时不能再领取，提示用户联系分享人，避免死按钮。 */
+function endClaim(endedOnTime: boolean) {
+  const claim = access.value
+  const invitation = entry.value
+  window.clearTimeout(expiryTimer)
+  clearPreview()
+  access.value = undefined
+  status.value = ''
+  password.value = ''
+  if (endedOnTime && invitation?.expiresAt && claim?.validUntil &&
+      Date.parse(claim.validUntil) >= Date.parse(invitation.expiresAt)) {
+    entry.value = undefined
+    message.value = '分享邀请已到期。请联系分享人重新创建邀请。'
+  } else if (invitation?.remainingClaims === 0) {
+    entry.value = undefined
+    message.value = '本次访问已结束，领取次数已用尽。请联系分享人重新创建邀请。'
+  } else {
+    // 异常退出也可能源自会话变动。原邀请是否仍能使用由服务再次验证，不能自动替用户扣次。
+    message.value = endedOnTime ? '本次访问已到期。需要继续时请重新领取。' : '本次访问凭证已失效。需要继续时请重新领取。'
   }
+}
+
+/** 浏览器恢复可见时也核对截止时间。仅清理本地状态，不自动兑换。 */
+function checkDeadline() {
+  if (access.value && Date.now() >= claimEnd.value) endClaim(true)
 }
 
 /** 换页、失权和离开时释放临时预览地址，避免继续保留旧图片。 */
@@ -58,13 +75,16 @@ async function run(task: () => Promise<void>) {
     if (!active) return
     if (error instanceof ApiError && error.status === 401 && error.code !== 'INVALID_SHARE_TICKET') {
       emit('sessionExpired')
+    } else if (error instanceof ApiError && error.code === 'INVALID_SHARE_TICKET') {
+      if (access.value) endClaim(false)
     } else {
       // 失权时清除上一次预览。分享凭证只存在于当前已登录收件页的内存中。
       clearPreview()
-      if (error instanceof ApiError && ['INVALID_SHARE_TICKET', 'SHARE_UNAVAILABLE', 'SHARE_INVITATION_REVOKED',
+      if (error instanceof ApiError && ['SHARE_UNAVAILABLE', 'SHARE_INVITATION_REVOKED',
         'SHARE_AUDIENCE_DENIED'].includes(error.code)) {
         access.value = undefined
-        if (error.code !== 'INVALID_SHARE_TICKET') entry.value = undefined
+        window.clearTimeout(expiryTimer)
+        entry.value = undefined
       }
       message.value = errorMessage(error)
     }
@@ -73,6 +93,10 @@ async function run(task: () => Promise<void>) {
 
 // 打开页面只读邀请状态和格式限制。把正式领取留给用户确认，避免刷新页面消耗领取次数。
 function inspect() {
+  if (!props.linkToken) {
+    message.value = '邀请入口不完整，请使用分享人发送的完整链接。'
+    return
+  }
   return run(async () => {
     retryable.value = false
     try {
@@ -110,6 +134,7 @@ function open() {
 
 /** 指定预览或下载并提交本轮凭证。预览采用接口返回的实际页码，附件下载单独创建并回收临时地址。 */
 function read(mode: 'preview' | 'download', requested = 1) {
+  checkDeadline()
   if (!access.value) return
   const { accessTicket, fileName } = access.value
   return run(async () => {

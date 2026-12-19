@@ -249,7 +249,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 - 申请记录增加 previewAvailable、downloadRestoresUntil、coveredPermissions，用于确认附件格式、已有下载截至时间和当前已被其他授权覆盖的动作。批准可传 expiresAt 及 confirmDownloadUntil。只有补查看会恢复下载时，须回传当前 downloadRestoresUntil，否则返回 409 DOWNLOAD_CONFIRMATION_REQUIRED 并重新确认。
 - 审计新增 FILE_DETAIL、FILE_PREVIEW，保留 FILE_DOWNLOAD 和旧 FILE_VIEW 的原始含义。versionId、previewPage、viewAclId、viewAccessRequestId 分别表示读取的版本、实际预览页、同时采用的查看授权及其申请。aclId、accessRequestId 仍为该动作主要授权。按任一授权或申请编号可追溯。
 
-- 分享检查返回邀请 expiresAt 与剩余领取次数 remainingClaims，领取后返回本次凭证 validUntil、expiresIn 和扣除后的剩余次数。无限次用 null，剩余次数只代表返回时的状态，不替代再次领取的服务端判断。页面不自动领取。
+- 分享检查返回邀请 expiresAt 与剩余领取次数 remainingClaims，领取后返回本次凭证 validUntil、expiresIn 和扣除后的剩余次数。无限次用 null，剩余次数只代表返回时的状态，不替代再次领取的服务端判断。页面不自动领取。凭证到期时清空本次预览与凭证。已确认剩余零次或邀请本身到期时提示联系分享人，其余情况仅允许本人主动再次领取。
 
 ### 个人限时授权与撤回
 

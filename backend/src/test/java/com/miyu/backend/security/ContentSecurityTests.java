@@ -439,6 +439,33 @@ class ContentSecurityTests {
         assertThat(event.get("outcome").asString()).isEqualTo("DENIED");
     }
 
+    /** 一次领取对应一笔额度。旧凭证恰好到期时既不能读，也不能通过重复领取延长当前分享。 */
+    @Test
+    void separatesLastClaimFromTicketExpiryAtTheExactInstant() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var member = login(reader);
+        var session = sessions.identity(member.authorization(), false).session();
+        file = files.upload(call(owner), "限次领取.txt", BODY, "INTERNAL", reader);
+        var share = new Invitation(shares.create(call(owner), new ShareService.Input(file.id(),"INVITED",
+                List.of(reader), "PREVIEW", START.plusSeconds(600), 1, true, null)));
+        assertThat(shares.inspect(call(reader), share.link).remainingClaims()).isOne();
+        var claimed = shares.redeem(call(reader), session, share.link, null);
+        share.ticket = claimed.accessTicket();
+        assertThat(claimed.remainingClaims()).isZero();
+        assertThat(claimed.validUntil()).isEqualTo(START.plusSeconds(300));
+        assertThat(shares.detail(call(owner),share.id).status()).isEqualTo("EXHAUSTED");
+        when(clock.instant()).thenReturn(claimed.validUntil().minusNanos(1000));
+        verify(Route.SHARE_PREVIEW, member, share, null, 200, null, null);
+        when(clock.instant()).thenReturn(claimed.validUntil());
+        verify(Route.SHARE_PREVIEW, member, share, null, 401, "INVALID_SHARE_TICKET", "INVALID_SHARE_TICKET");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> shares.redeem(call(reader), session, share.link, null))
+                .isInstanceOfSatisfying(com.miyu.backend.exception.FileWorkflowException.class, blocked -> {
+                    assertThat(blocked.status()).isEqualTo(410);
+                    assertThat(blocked.details().get("status")).isEqualTo("EXHAUSTED");
+                });
+        assertThat(shares.detail(call(owner),share.id).usedAccessCount()).isOne();
+    }
+
     /** 真实 CSV 响应与查询必须对应。文件名、身份、原始条件和不规范的旧事件代码都不可写进表格。 */
     @Test
     void exportsOnlyPermittedAuditColumnsWithAnIndependentCapability() throws Exception {
@@ -1038,12 +1065,14 @@ class ContentSecurityTests {
     private class Invitation {
         final UUID id;
         final String link;
+        final Instant expiresAt;
         final List<String> permissions;
         String ticket;
 
         Invitation(ShareService.Created created) {
             id = created.share().id();
             link = created.linkToken();
+            expiresAt = created.share().expiresAt();
             permissions = "DOWNLOAD".equals(created.share().permission()) ? List.of("VIEW", "DOWNLOAD") : List.of("VIEW");
         }
 
@@ -1097,6 +1126,8 @@ class ContentSecurityTests {
                 FROM audit_events WHERE request_id = ?
                 """).param(trace).query().singleRow();
         // 明确区分授权本身允许的动作与本次实际请求动作，例如仅预览的邀请被拒下载时仍只记录 VIEW。
+        // 受邀凭证通常短于邀请本身。这里核对业务事件的邀请截止时间，不能替换为当前凭证有效期。
+        Instant deadline = invitation != null ? invitation.expiresAt : grant == null ? null : grant.decision().expiresAt();
         var permissions = invitation != null ? invitation.permissions : grant == null ? List.of() : List.of(grant.permission());
         assertThat(json.readTree((String) event.get("permissions"))).isEqualTo(json.valueToTree(permissions));
         assertThat(event).containsEntry("category", invitation == null ? "FILE" : "SHARE")
@@ -1108,7 +1139,7 @@ class ContentSecurityTests {
                 .containsEntry("acl_id", grant == null ? null : grant.decision().grantId().toString())
                 .containsEntry("source_ip", IP)
                 .containsEntry("occurred_at", LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
-                .containsEntry("expires_at", grant == null && invitation == null ? null : LocalDateTime.ofInstant(EXPIRY, ZoneOffset.UTC));
+                .containsEntry("expires_at", deadline == null ? null : LocalDateTime.ofInstant(deadline, ZoneOffset.UTC));
     }
 
     private void verifyPayload(Route route, MockHttpServletResponse response) throws Exception {

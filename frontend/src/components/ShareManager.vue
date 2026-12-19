@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, ApiError, errorMessage, revokeShare } from '../api/workflow'
 import type { Page, Share, ShareStatus, User } from '../api/workflow'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
-import { displayTime } from './workflowLabels'
+import { displayTime, memberLabel } from './workflowLabels'
 
 /** 只管理本人创建的分享。列表按服务端观察时点筛选，撤销前再取详情，避免用旧状态确认收件人。 */
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -79,7 +79,7 @@ onMounted(() => {
   void run(() => load())
   // 姓名仅作补充，目录故障不阻塞查看已有邀请；退出时取消旧会话的两个请求。
   void api<User[]>('/directory/users', { signal: request.signal }).then(members => {
-    names.value = Object.fromEntries(members.map(member => [member.id, member.name]))
+    names.value = Object.fromEntries(members.map(member => [member.id, memberLabel(member)]))
   }).catch(failure => {
     if (!request.signal.aborted && failure instanceof ApiError && failure.status === 401) emit('sessionExpired')
   })
@@ -184,7 +184,8 @@ function confirmRevocation() {
     <ul class="workflow-list" aria-label="受邀收件人">
       <li v-for="invitee in selected.invitations" :key="invitee.inviteeId">
         <span>{{ recipient(invitee.inviteeId) }} · {{ invitee.revokedAt ? '邀请已撤销' : '受邀' }}</span>
-        <button v-if="!invitee.revokedAt && canRevoke && !pending" class="secondary-button" :disabled="busy"
+        <button v-if="!invitee.revokedAt && canRevoke && !pending" class="secondary-button"
+          :aria-label="'撤销此人邀请，' + recipient(invitee.inviteeId)" :disabled="busy"
           @click="pending = { shareId: selected.id, inviteeId: invitee.inviteeId }">撤销此人邀请</button>
         <div v-if="pending?.inviteeId === invitee.inviteeId" class="revoke-confirm">
           <p>仅收回{{ recipient(invitee.inviteeId) }}通过这条分享领取和访问的权限。其他邀请和文件直接授权仍按各自的权限判断。</p>
@@ -233,7 +234,8 @@ function confirmRevocation() {
           <span>已领取 {{ share.usedAccessCount }} / {{ share.maxAccessCount ?? '不限' }}</span>
           <small>截止 <time :datetime="share.expiresAt">{{ displayTime(share.expiresAt) }}</time>（上海）</small>
         </div>
-        <button :id="'manage-' + share.id" class="secondary-button" :disabled="busy" :aria-expanded="selected?.id === share.id"
+        <button :id="'manage-' + share.id" class="secondary-button"
+          :aria-label="'管理分享，' + share.fileName + '，分享 ' + share.id.slice(-8)" :disabled="busy" :aria-expanded="selected?.id === share.id"
           @click="detail(share)">管理分享</button>
       </li>
     </ul>

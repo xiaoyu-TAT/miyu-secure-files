@@ -252,6 +252,92 @@ async function exerciseAudit(auditor, manager, fileId) {
   assert.equal(await button(manager,'导出 CSV').count(),0)
 }
 
+/**
+ * 两人分享额度用尽后，分别核对仍持有的预览凭证、直接授权和个人邀请。
+ * 真实邀请只经浏览器内存传递，不调用剪贴板、不拍摄接收页，脚本失败也不输出原始地址。
+ */
+async function exerciseSharing(owner, member, colleague, visitor) {
+  const direct = owner.url()
+  const name = '采购报价复核.txt'
+  async function grantView() {
+    await button(owner,'新增限时授权').click()
+    await owner.getByRole('button',{name:/^协作成员 · M/}).click()
+    await button(owner,'确认授权').click()
+    await owner.getByText(/已授予 协作成员/).waitFor()
+  }
+  stage = 'share_grant'
+  await grantView()
+  stage = 'share_create'
+  const form = owner.getByRole('region',{name:'创建指定收件人分享'})
+  for (const who of ['协作成员','授权主管']) {
+    await form.getByRole('checkbox',{name:new RegExp('^' + who + ' · M')}).check()
+  }
+  await form.getByLabel('最多领取次数').fill('2')
+  await button(form,'创建分享').click()
+  await form.getByText('指定收件人分享已创建。',{exact:true}).waitFor()
+  const invite = new URL(await form.getByLabel('一次性显示的分享链接').inputValue())
+  assert(invite.origin === origin && invite.pathname === '/s' && invite.hash.length > 1)
+  async function visit(page) {
+    // 与用户打开完整邀请一致，片段不会进入导航请求。不能先打开空页面再改片段并立即刷新，
+    // 部分浏览器在路由初始化期间会用空入口覆盖尚未完成的片段导航。
+    await page.goto(invite.href)
+    assert.equal(new URL(page.url()).hash.length,invite.hash.length)
+  }
+  async function preview(page) {
+    const done = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/preview'))
+    const [response] = await Promise.all([done, button(page,'预览分享文件').click()])
+    assert.equal(response.status(),200)
+    const image = page.getByRole('img',{name:'分享文件预览'})
+    await image.waitFor()
+    await image.evaluate(el => el.decode())
+    assert.equal(await button(page,'下载分享文件').count(),0)
+  }
+  stage = 'share_outsider'
+  await visit(visitor)
+  await visitor.getByRole('alert').filter({hasText:'当前账号未受邀'}).waitFor()
+  for (const [index, page] of [member, colleague].entries()) {
+    stage = 'share_redeem_' + index
+    await visit(page)
+    await page.getByText('上次核对时剩余 ' + (2 - index) + ' 次领取机会，所有收件人共用。').waitFor()
+    await button(page, '领取访问权限').click()
+    await title(page,name).waitFor()
+    await page.getByText('上次核对时剩余 ' + (1 - index) + ' 次领取机会，所有收件人共用。').waitFor()
+    await preview(page)
+  }
+  stage = 'share_acl_revoked'
+  await button(owner,'撤销授权').click()
+  await button(owner,'确认撤销授权').click()
+  await owner.getByText(/的这项授权。其他授权/).waitFor()
+  await preview(member)
+  await preview(colleague)
+  stage = 'share_acl_restored'
+  await grantView()
+  await link(owner,'我的分享').click()
+  const row = owner.getByRole('listitem').filter({hasText:name})
+  await row.getByText('已领取 2 / 2').waitFor()
+  await row.getByRole('button',{name:/^管理分享/}).click()
+  const party = owner.getByRole('list',{name:'受邀收件人'}).getByRole('listitem').filter({hasText:'协作成员'})
+  await party.getByRole('button',{name:/^撤销此人邀请/}).click()
+  await button(party,'确认撤销邀请').click()
+  await owner.getByText(/已撤销.*的邀请/).waitFor()
+  stage = 'share_invite_revoked'
+  await button(member,'预览分享文件').click()
+  await member.getByRole('alert').filter({hasText:'此账号的分享邀请已撤销'}).waitFor()
+  assert.equal(await member.locator('.preview-image').count(),0)
+  await member.reload()
+  await member.getByRole('alert').filter({hasText:'此账号的分享邀请已撤销'}).waitFor()
+  await preview(colleague)
+  stage = 'share_direct_view'
+  await member.goto(direct)
+  await button(member,'查看正文').click()
+  await member.getByText('合成报价 第1版').waitFor()
+  await colleague.reload()
+  await colleague.getByRole('alert').filter({hasText:'分享领取次数已用尽'}).waitFor()
+  stage = 'share_return'
+  await owner.goto(direct)
+  await title(owner,name).waitFor()
+}
+
 /** 相同问题在授权前后、撤回后和换版后重复提交。检查服务响应本身，不以空白页面代替权限判定。 */
 async function exerciseKnowledge(owner, reader) {
   const name = '采购与供应商 · 供应商准入材料核对.txt'
@@ -338,6 +424,7 @@ async function run() {
   await workspace('superadmin','角色与权限')
   const fileId = await exerciseFile(owner, pages.applicant, pages.admin)
   await exerciseAudit(pages.auditor, pages.admin, fileId)
+  await exerciseSharing(owner, pages.applicant, pages.admin, pages.auditor)
   // 角色调整只在本轮临时数据库中执行。隐藏分享菜单不应导致文件授权消失。
   const manager = pages.superadmin
   stage = 'policy_preview'

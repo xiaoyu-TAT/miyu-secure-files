@@ -31,6 +31,9 @@ const members = [
   { id: secondId, name: '合成成员乙', memberCode: 'M000039', active: true, canRead: true, useEnabled: true, menuVisible: false },
 ]
 const states = ['EXHAUSTED', 'ACTIVE', 'EXPIRED', 'REVOKED']
+// 受控收件请求仅按路径类型分流，不打印、截取或存档浏览器中的登录信息。
+let issued = 0
+let remaining = 1
 const shares = states.map((status, n) => ({
   id: randomUUID(), fileId: source.id, fileName: source.name, status, permission: n === 1 ? 'DOWNLOAD' : 'PREVIEW',
   expiresAt: '2030-01-01T00:00:00Z', usedAccessCount: 1, maxAccessCount: 1, revocationReason: null,
@@ -83,6 +86,18 @@ await context.route('**/*', async route => {
   if (path === '/api/v1/access-requests') return send({ items: [], page: 1, size: 20, total: 0 })
   if (path === '/api/v1/files/' + source.id) return sourceRevoked
     ? send({ code: 'ACL_REVOKED', message: '授权已撤销', details: {} }, 403) : send(source)
+  if (path.startsWith('/api/v1/public/shares/')) {
+    if (path.endsWith('/sessions')) {
+      issued++
+      remaining--
+      return send({ accessTicket:randomUUID(), expiresIn:300, validUntil:new Date(Date.now()+300_000).toISOString(),
+        fileName:source.name, permission:'PREVIEW', remainingClaims:remaining, watermark:true })
+    }
+    if (path.endsWith('/preview')) return route.fulfill({contentType:'image/svg+xml',
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="30" height="30" fill="green"/></svg>'})
+    return send({status:'ACTIVE',audience:'INVITED', passwordRequired:false,
+      expiresAt:new Date(Date.now()+3600_000).toISOString(),remainingClaims:remaining})
+  }
   if (path === '/api/v1/shares' && req.method() === 'POST') return send({ url: origin + '/s#' + randomUUID() }, 201)
   if (path === '/api/v1/shares') {
     const state = url.searchParams.get('status')
@@ -171,19 +186,19 @@ try {
   await filter.selectOption('')
   await rows.nth(3).waitFor()
   for (const index of [2, 3]) {
-    await btn('管理分享', rows.nth(index)).click()
+    await rows.nth(index).getByRole('button',{name:/^管理分享，合成同名/}).click()
     await page.getByRole('heading', { name: source.name }).waitFor()
     assert.equal(await btn('撤销整条分享').count(), 0)
-    assert.equal(await btn('撤销此人邀请').count(), 0)
+    assert.equal(await page.getByRole('button',{name:/^撤销此人邀请/}).count(), 0)
   }
-  await btn('管理分享', rows.first()).click()
+  await rows.first().getByRole('button',{name:/^管理分享，合成同名/}).click()
   await btn('撤销整条分享').click()
   await page.getByText(/2 位尚未撤销邀请/).waitFor()
   await btn('取消').click()
   assert.equal(writes.length, 0)
   const invited = page.getByRole('list', { name: '受邀收件人' }).getByRole('listitem').filter({ hasText: employee.name })
   // 先撤销单一收件人，再处理整条分享。分别核对按钮和回执，避免两种操作混用目标。
-  await btn('撤销此人邀请', invited).click()
+  await invited.getByRole('button',{name:/^撤销此人邀请，合成成员甲/}).click()
   await btn('确认撤销邀请', invited).click()
   await text('已撤销' + employee.name + '的邀请。').waitFor()
   assert.deepEqual(writes, [{ shareId: shares[0].id, inviteeId: employee.id }])
@@ -207,6 +222,31 @@ try {
   await text('请手动复制已选中的链接。').waitFor()
   assert(await create.getByLabel('一次性显示的分享链接').evaluate(input =>
     input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === input.value.length))
+  // 模拟页面挂起后再次可见，最后一次额度耗尽与仍有额度时的动作应当不同。
+  for (const claims of [1,2]) {
+    remaining = claims
+    const before = issued
+    await open('/s#' + randomUUID())
+    await btn('领取访问权限').click()
+    await btn('预览分享文件').click()
+    await page.getByRole('img',{name:'分享文件预览'}).waitFor()
+    assert.equal(issued,before+1)
+    await page.evaluate(() => {
+      const now = Date.now
+      Date.now = () => now() + 301_000
+      document.dispatchEvent(new Event('visibilitychange'))
+      Date.now = now
+    })
+    await page.getByRole('alert').filter({hasText:claims === 1 ? '领取次数已用尽' : '需要继续时请重新领取'}).waitFor()
+    assert.equal(await page.locator('.preview-image').count(),0)
+    assert.equal(issued, before+1)
+    if (claims === 1) assert.equal(await btn('领取访问权限').count(),0)
+    else {
+      await btn('领取访问权限').click()
+      await btn('预览分享文件').waitFor()
+      assert.equal(issued,before+2)
+    }
+  }
   console.log('分享控件通过：同名文件、部分目录、终止状态、次数用尽的两种撤销、取消及手动交付。')
 
   await open('/knowledge/' + teamId)
