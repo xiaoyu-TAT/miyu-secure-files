@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""在本机动态回环端口执行企业工作台复验。仅使用一次性源码副本、MySQL、浏览器与服务凭据。"""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from security_check import BASE, BACKEND, isolated_mysql, load_selected, run
+
+
+def verify(root):
+    """两个独立 JVM 依次运行。只检查脱敏结果，不保存含会话或原始请求的测试报告。"""
+    build = root / "backend"
+    state, certs = root / "db", root / "https"
+    frontend = BACKEND.parent / "frontend"
+    distribution = Path(os.getenv("MIYU_UI_DIST", frontend / "dist")).resolve()
+    playwright = Path(os.environ["MIYU_PLAYWRIGHT_DIR"]).resolve()
+    if not (distribution / "index.html").is_file() or not (playwright / "node_modules/playwright").is_dir():
+        raise ValueError("请先构建前端并准备本机 Playwright 和 Firefox")
+    build.mkdir()
+    shutil.copy(BACKEND / "pom.xml", build)
+    shutil.copytree(BACKEND / "src", build / "src")
+    with isolated_mysql(state) as (_, port):
+        env = dict(BASE, MIYU_TEST_MYSQL="true", MIYU_DB_PORT=port, MIYU_ISOLATED_WORKSPACE="true",
+                   MIYU_FILE_STORAGE_DIRECTORY=str(state / "files"), MIYU_MULTIPART_DIRECTORY=str(root / "parts"),
+                   MIYU_HTTPS_EVENTS=str(root / "api-events"), MIYU_HTTPS_DIRECTORY=str(certs),
+                   MIYU_FRONTEND_DIRECTORY=str(distribution), MIYU_PLAYWRIGHT_DIR=str(playwright),
+                   MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-enterprise.mjs"),
+                   MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"), MIYU_CAMPUS_ACCOUNTS="false")
+        if os.environ.get("MIYU_BROWSER_EVIDENCE_DIRECTORY"):
+            evidence = Path(os.environ["MIYU_BROWSER_EVIDENCE_DIRECTORY"]).resolve()
+            if not evidence.is_relative_to((BACKEND.parent / "output/playwright").resolve()):
+                raise ValueError("截图只允许写入项目 output/playwright 下的专用目录")
+            evidence.mkdir(exist_ok=True, parents=True)
+            env["MIYU_BROWSER_EVIDENCE_DIRECTORY"] = str(evidence)
+        load_selected(env, state / "mysql.env", {"MIYU_DB_MIGRATION_PASSWORD", "MIYU_DB_APP_PASSWORD"})
+        run([BACKEND / "local/https/prepare.sh"], root, env)
+        load_selected(env, certs / "runtime.env", {"MIYU_SESSION_SIGNING_KEY", "MIYU_FILE_STORAGE_KEY"})
+        load_selected(env, certs / "demo.env", {"MIYU_DEMO_" + role for role in
+                                               ("OWNER", "APPLICANT", "ADMIN", "AUDITOR", "SUPERADMIN")})
+        for phase, interval in (("prepare", 3600000), ("verify", 400)):
+            env["MIYU_BROWSER_PHASE"] = phase
+            result = subprocess.run(["mvn", "-o", "-B", "-ntp", "-Dtest=WorkspaceBrowserDrill",
+                                     "-DargLine=-Djava.awt.headless=true", f"-Dmiyu.integrity.delay-ms={interval}", "test"],
+                                    cwd=build, env=env, capture_output=True, timeout=260)
+            reports = list((build / "target/surefire-reports").glob("TEST-*.WorkspaceBrowserDrill.xml"))
+            valid = len(reports) == 1 and all(ET.parse(reports[0]).getroot().get(key) == value for key, value in
+                                            (("tests","1"), ("skipped","0"), ("errors","0"), ("failures","0")))
+            status = re.findall(rb"^WORKSPACE_STATUS ([a-z0-9_ -]{1,100})$", result.stdout, re.MULTILINE)
+            if result.returncode or not valid:
+                code = status[-1].decode("ascii") if status else "service"
+                raise RuntimeError(f"企业验收未通过，阶段 {phase}，步骤 {code}")
+            print("企业演练通过", phase, flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="miyu-workspace-") as directory:
+        verify(Path(directory))

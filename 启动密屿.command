@@ -5,16 +5,28 @@ project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$project_dir"
 export PATH="${PATH:-/usr/bin:/bin}:/opt/homebrew/bin:/usr/local/bin:$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/sbin"
 
+# 默认沿用已有工作台。--enterprise 单独运行企业资料示例，两个实例使用不同的浏览器主机和私有状态。
 open_page=true
-if (( $# > 1 )); then printf '用法：%s [--no-open]\n' "${0##*/}" >&2; exit 2; fi
-case "${1:-}" in
-    '') ;;
-    --no-open) open_page=false ;;
-    *) printf '用法：%s [--no-open]\n' "${0##*/}" >&2; exit 2 ;;
-esac
+mode=https
+host=localhost
+for option in "$@"; do
+    case "$option" in
+        --enterprise) mode=enterprise ;;
+        --no-open) open_page=false ;;
+        *) printf '用法 %s [--enterprise] [--no-open]\n' "${0##*/}" >&2; exit 2 ;;
+    esac
+done
+if [[ "$mode" == enterprise ]]; then
+    source backend/local/enterprise/environment.sh
+    host=127.0.0.1
+    if [[ -L "$project_dir/backend/.local" || -L "$MIYU_LOCAL_STATE_DIRECTORY" ]]; then
+        echo '企业工作台不能使用链接指向其他实例。' >&2
+        exit 1
+    fi
+fi
 port="${MIYU_HTTPS_PORT:-8443}"
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo 'HTTPS 端口须为 1 至 65535 的整数。' >&2; exit 2; }
-url="https://localhost:$port/"
+url="https://$host:$port/"
 state_dir="${MIYU_LOCAL_STATE_DIRECTORY:-$project_dir/backend/.local}"
 cert_dir="${MIYU_HTTPS_DIRECTORY:-$project_dir/backend/.local/https}"
 [[ "$cert_dir" == /* ]] || cert_dir="$project_dir/$cert_dir"
@@ -56,7 +68,7 @@ fi
 
 for tool in mvn node npm docker; do
     if ! command -v "$tool" >/dev/null; then
-        printf '启动需要 %s。请按 README 的「本机 HTTPS 工作台」安装后重新双击。\n' "$tool" >&2
+        printf '启动需要 %s。请按 README 的「快速开始」安装后重新双击。\n' "$tool" >&2
         exit 1
     fi
 done
@@ -82,7 +94,7 @@ if ! docker info >/dev/null 2>&1; then
     done
 fi
 
-echo '正在启动日常工作台。请保留此终端窗口，按 Control+C 可停止本次启动的服务。'
+echo '正在启动密屿工作台。请保留此终端窗口，按 Control+C 可停止本次启动的服务。'
 # start.sh 最终以 exec 启动 Java，沿用当前 PID。启动失败时后台检查随之退出。
 launcher_pid=$$
 (
@@ -92,4 +104,4 @@ launcher_pid=$$
         sleep 1
     done
 ) &
-exec /bin/bash "$project_dir/start.sh" https
+exec /bin/bash "$project_dir/start.sh" "$mode"

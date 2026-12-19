@@ -145,6 +145,20 @@ public class KnowledgeRepository {
                 .params(scope, member).update();
     }
 
+    /** 企业示例首次初始化时登记版本，主题和问题来自库内相同的合成清单。 */
+    public void registerExample(String scope, String code, UUID file, UUID version,
+                                String level, String topic, String question) {
+        db.sql("""
+                INSERT INTO knowledge_demo_sources(scope_id,source_code,file_id,version_id,
+                    approved_level,topic_name,example_question) VALUES (?,?,?,?,?,?,?)
+                """).params(scope,code,file.toString(),version.toString(),level,topic,question).update();
+    }
+
+    /** 防止将内置清单写到已有用户原件的实例。已有初始化标记时不会再次执行。 */
+    public boolean hasEntries() {
+        return db.sql("SELECT EXISTS(SELECT 1 FROM file_entries)").query(Boolean.class).single();
+    }
+
     /** 把来源代码绑定到明确的文件版本及获准密级，供检索和发布前对照当前文件状态。 */
     public void registerSource(String scope, String code, UUID file, UUID version, String level) {
         db.sql("""

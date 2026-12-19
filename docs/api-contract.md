@@ -259,3 +259,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 - `GET /files/{fileId}/versions` 返回从新到旧的版本数组。`POST /files/{fileId}/versions` 接收 multipart file、expectedCurrentVersionId、可选 note。`POST /files/{fileId}/versions/{versionId}/restorations` 接收 expectedCurrentVersionId 和可选 note。两种写入都返回 201，基准版本已变更返回 409 VERSION_CHANGED。restoreFromId 关联恢复来源。`GET /files/{fileId}/versions/{versionId}/download` 按当前查看与下载权限交付并记录 FILE_VERSION_DOWNLOAD。
 - `DELETE /files/{fileId}` 可传 expectedUpdatedAt，成功 204。非空目录返回 409 FOLDER_NOT_EMPTY。`GET /trash` 按本人、关键词和分页查询，purgeAt 为 null。`POST /trash/{fileId}/restorations` 接收原位置空对象或 parentId、可选 name 和 expectedDeletedAt。原目录不可用返回 409 DESTINATION_UNAVAILABLE。恢复不重新启用授权、邀请、申请资格及知识条目。
 - 换版与回收的分享终止原因分别为 VERSION_CHANGED 和 FILE_TRASHED。旧链接领取和旧凭证交付均返回 410 SHARE_UNAVAILABLE。管理记录和审计保留内部业务编号。
+
+### 企业工作台的范围
+
+`./start.sh enterprise` 使用独立本机服务 `https://127.0.0.1:9443/api/v1`。文件、审批和分享接口与日常 HTTPS 工作台一致。角色配置选项不提供校园管理权限 `MANAGE_KNOWLEDGE` 及菜单 `CAMPUS_KNOWLEDGE`，提交这些选项返回 `400 INVALID_INPUT`。知识库范围使用既有团队范围标识，权利按当前会话和文件版本逐一计算。初始申请资格不等同于查看资格。企业清单在本地初始化，客户端不能自行登记来源。

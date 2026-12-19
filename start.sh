@@ -6,19 +6,25 @@ project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$project_dir"
 
 mode="${1:-}"
-if [[ "$mode" == defense ]]; then
-    source backend/local/defense/environment.sh
-    export MIYU_EMBEDDING_DIRECTORY="$MIYU_LOCAL_STATE_DIRECTORY/knowledge"
-    # 答辩模式只使用新命名的项目和独立目录。拒绝沿符号链接写入历史演示状态。
-    for path in "$MIYU_LOCAL_STATE_DIRECTORY" "$MIYU_LOCAL_STATE_DIRECTORY/mysql.env" \
+if [[ "$mode" == enterprise ]]; then
+    source backend/local/enterprise/environment.sh
+    # 独立工作台仅使用本实例的抢占检查、配置和原件，不跟随指向旧环境的链接。
+    umask 077
+    if /usr/sbin/lsof -nP -iTCP:"$MIYU_HTTPS_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+        printf '企业工作台端口 %s 已被占用，未修改当前实例。\n' "$MIYU_HTTPS_PORT" >&2
+        exit 1
+    fi
+    for path in "$project_dir/backend/.local" "$MIYU_LOCAL_STATE_DIRECTORY" "$MIYU_LOCAL_STATE_DIRECTORY/mysql.env" \
         "$MIYU_HTTPS_DIRECTORY" "$MIYU_HTTPS_DIRECTORY/runtime.env" "$MIYU_HTTPS_DIRECTORY/demo.env" \
         "$MIYU_MULTIPART_DIRECTORY" "$MIYU_FILE_STORAGE_DIRECTORY" \
         "$MIYU_CLASSIFICATION_DIRECTORY" "$MIYU_EMBEDDING_DIRECTORY" "$MIYU_FRONTEND_DIRECTORY"; do
         if [[ -L "$path" ]]; then
-            printf '答辩目录或状态文件不能通过符号链接复用，请检查 %s。\n' "$path" >&2
+            printf '企业示例目录或状态文件不能通过符号链接复用，请检查 %s。\n' "$path" >&2
             exit 1
         fi
     done
+else
+    export MIYU_ENTERPRISE_DEMO=false
 fi
 
 # Mac 上的 java 和 Maven 可能分别使用不同版本。统一选用 JDK 21 构建和运行。
@@ -37,7 +43,7 @@ fi
 # 先按模式准备依赖和运行配置，再执行构建，最后把本轮生成的 JAR 交给 run-jar.sh。
 case "$mode" in
     '') ;;
-    mysql|https|defense)
+    mysql|https|enterprise)
         # 显式选择 MySQL 时才启动项目专用容器。管理员口令只供容器初始化，不传给 Java。
         ./backend/local/mysql/up.sh
         set -a
@@ -45,8 +51,8 @@ case "$mode" in
         set +a
         unset MIYU_DB_ROOT_PASSWORD
         export SPRING_PROFILES_ACTIVE=mysql
-        if [[ "$mode" == defense ]]; then
-            # 防止调用者终端继承的 Spring 连接配置覆盖答辩数据库。
+        if [[ "$mode" == enterprise ]]; then
+            # 防止调用者终端继承的 Spring 连接配置覆盖企业示例数据库。
             unset SPRING_APPLICATION_JSON SPRING_CONFIG_LOCATION SPRING_CONFIG_ADDITIONAL_LOCATION
             export SPRING_DATASOURCE_URL="jdbc:mysql://127.0.0.1:$MIYU_DB_PORT/miyu?sslMode=REQUIRED&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
             export SPRING_DATASOURCE_USERNAME=miyu_app SPRING_DATASOURCE_PASSWORD="$MIYU_DB_APP_PASSWORD"
@@ -73,7 +79,7 @@ case "$mode" in
                 printf '本机句向量暂不可用，继续使用词法检索。\n' >&2
             fi
             npm --prefix frontend ci
-            if [[ "$mode" == defense ]]; then
+            if [[ "$mode" == enterprise ]]; then
                 npm --prefix frontend run build -- --outDir "$MIYU_FRONTEND_DIRECTORY" --emptyOutDir
             else
                 npm --prefix frontend run build
@@ -81,17 +87,18 @@ case "$mode" in
         fi
         ;;
     *)
-        printf '用法：./start.sh [mysql|https|defense]\n' >&2
+        printf '用法：./start.sh [mysql|https|enterprise]\n' >&2
         exit 2
         ;;
 esac
 
 # package 会先执行启动测试。构建失败时立即退出，避免启动上次留下的 JAR。
 printf '正在构建密屿后端并执行测试…\n'
-mvn -B -ntp -f backend/pom.xml package
+MIYU_ENTERPRISE_DEMO=false mvn -B -ntp -f backend/pom.xml package
 
-if [[ "$mode" == defense ]]; then
+if [[ "$mode" == enterprise ]]; then
     # 真正的 HTTPS 监听配置只给运行进程。Maven 框架测试仍使用自己的临时 HTTP 端口。
+    export MIYU_ENTERPRISE_DEMO=true
     export SERVER_ADDRESS=127.0.0.1 SERVER_PORT="$MIYU_HTTPS_PORT"
     export SERVER_SSL_CERTIFICATE="file:$MIYU_HTTPS_DIRECTORY/server.pem"
     export SERVER_SSL_CERTIFICATE_PRIVATE_KEY="file:$MIYU_HTTPS_DIRECTORY/server.key"
@@ -99,7 +106,9 @@ fi
 
 # 用 Java 进程接替脚本并保持前台运行，让 Ctrl+C 直接停止服务。
 # 地址独占一行，方便直接点击或复制，避免把中文标点带进请求路径。
-if [[ "$mode" == https || "$mode" == defense ]]; then
+if [[ "$mode" == enterprise ]]; then
+    printf '正在启动密屿企业工作台，启动后打开以下地址\n%s/\n' "$MIYU_HTTPS_ORIGIN"
+elif [[ "$mode" == https ]]; then
     printf '正在启动密屿本机验收，启动后打开工作台：\nhttps://localhost:%s/\n' "${MIYU_HTTPS_PORT:-8443}"
 else
     printf '正在启动密屿后端，启动后可检查服务状态：\nhttp://127.0.0.1:8080/actuator/health\n'

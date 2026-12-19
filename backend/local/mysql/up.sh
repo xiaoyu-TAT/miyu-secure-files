@@ -14,14 +14,20 @@ if [[ "$docker_endpoint" != unix://* || "${DOCKER_HOST:-$docker_endpoint}" != un
     exit 1
 fi
 
+# 容器状态检查只在确认 Docker 连接本机后执行。拒绝以新密钥读取旧实例。
+if [[ "$project" == miyu-enterprise ]] && docker volume inspect "${project}_mysql-data" >/dev/null 2>&1 &&
+    [[ ! -s "$MIYU_HTTPS_DIRECTORY/runtime.env" || ! -s "$MIYU_HTTPS_DIRECTORY/demo.env" ]]; then
+    printf '原有企业演示卷缺少配套凭据或存储密钥。请恢复该卷对应的配置。\n' >&2
+    exit 1
+fi
+
 umask 077
 mkdir -p "$local_dir/files"
 # 数据库卷和本机凭据必须配套。创建新环境时一次生成三套口令，重启复用原文件。
 if [[ ! -f "$credentials" ]]; then
-    # 已有答辩卷缺少配套凭据时保留现场，避免把旧卷当作空实例。
-    if [[ "$project" == miyu-defense ]] &&
-        docker volume inspect "${project}_mysql-data" >/dev/null 2>&1; then
-        printf '答辩数据库卷已存在，但配套凭据文件缺失。请恢复原凭据后重试。\n' >&2
+    # 已有卷缺少配套凭据时保留现场，避免把旧卷当作空实例。
+    if docker volume inspect "${project}_mysql-data" >/dev/null 2>&1; then
+        printf '数据库卷已存在，但配套凭据文件缺失。请恢复原凭据后重试。\n' >&2
         exit 1
     fi
     root_password="$(openssl rand -hex 32)"

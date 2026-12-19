@@ -25,8 +25,8 @@ import zipfile
 
 ORIGIN = os.environ.get('MIYU_HTTPS_ORIGIN', 'https://localhost:8443')
 LOCAL = Path(os.environ.get('MIYU_HTTPS_DIRECTORY', Path(__file__).resolve().parents[2] / '.local' / 'https'))
-if ORIGIN not in ('https://localhost:8443', 'https://localhost:18443'):
-    raise ValueError('验收只访问项目的普通或答辩回环地址')
+if ORIGIN not in ('https://localhost:8443', 'https://127.0.0.1:9443'):
+    raise ValueError('验收只访问项目的校园或企业回环地址')
 
 
 # 一个客户端对应一个测试身份，独立保存会话和 Cookie，防止跨账号验收时串用凭证。
@@ -79,7 +79,7 @@ class Client:
 
     # 根据演示实例选择登录标识，核对刷新 Cookie 属性后只在当前客户端保存访问凭证。
     def login(self, key, password, proof=None):
-        # 验收与实际登录表单使用同样的输入；答辩实例继续使用原邮箱契约。
+        # 验收与实际登录表单使用同样的输入；企业示例用合成邮箱登录。
         campus = os.environ.get('MIYU_CAMPUS_ACCOUNTS', 'true' if ORIGIN.endswith(':8443') else 'false') == 'true'
         short_accounts = {'OWNER': 'jw', 'APPLICANT': 'js', 'ADMIN': 'sp', 'AUDITOR': 'sj', 'SUPERADMIN': 'gl'}
         login_fields = {'loginName': short_accounts[key]} if campus else {'email': key.lower() + '@miyu.example'}

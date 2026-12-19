@@ -1,9 +1,11 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.11
+  version: 0.2.12
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
+- url: https://127.0.0.1:9443/api/v1
+  description: 企业演示工作台，仅团队知识库，角色选项不包含校园功能
 - url: https://localhost:8443/api/v1
   description: 密屿本机 HTTPS 工作台
 security:

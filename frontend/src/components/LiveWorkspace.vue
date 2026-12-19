@@ -96,10 +96,20 @@ watch(() => route.fullPath, () => {
 async function followMenu(event: MouseEvent, navigate: (event: MouseEvent) => Promise<unknown>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
   closeMenu()
-  await navigate(event)
-  await nextTick()
-  focusContent()
+  const current = ++navigationNumber
+  switching.value = true
+  try { await navigate(event) }
+  finally {
+    if (current === navigationNumber) {
+      switching.value = false
+      await nextTick()
+      focusContent()
+    }
+  }
 }
+// 菜单跳转前会重验会话。等待时停用旧页面的表单，防止鼠标快点误改上个目录。
+const switching = ref(false)
+let navigationNumber = 0
 const busyAccess = ref(false)
 let generation = 0
 let pending: Promise<void> | undefined
@@ -295,7 +305,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
         </button>
       </footer>
     </aside>
-    <main id="main-content" class="workspace-main" tabindex="-1">
+    <main id="main-content" class="workspace-main" tabindex="-1" :inert="switching" :aria-busy="switching">
       <div class="workspace-content live-content" :key="profile.id">
         <p v-if="message" class="notice" role="alert">{{ message }}</p>
         <p v-if="scopeError" class="notice" role="alert">{{ scopeError }} <button class="secondary-button" :disabled="busyAccess" @click="refreshPage">重试</button></p>

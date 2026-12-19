@@ -1,6 +1,5 @@
 # 本机私有状态、数据库、文件正文、验收截图及凭据。
 .local/
-/output/
 .env
 .env.*
 *.env
@@ -42,3 +41,20 @@ test-results/
 *.iml
 *.swp
 *.swo
+
+# 本地资料、历史快照、演示稿和工具产物不纳入应用源码。
+/learning/
+/prototype/
+/versions/
+/output/
+/openspec/
+/specs/
+/ux-audit-*
+/docs/ux-review/
+/docs/local-history/
+/docs/defense-*
+/docs/security-signoff.html
+/docs/thesis-*
+/backend/local/defense/
+/backend/local/knowledge/sync-campus-faculty.py
+/frontend/src/assets/archive-island.webp

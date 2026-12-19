@@ -14,6 +14,21 @@ public final class DemoAccountRepository {
         this.db = JdbcClient.create(dataSource);
     }
 
+    /**
+     * 企业示例只在空实例收窄初始菜单和权限。已有部门必须是本实例的固定组织，
+     * 避免手动切换环境变量时误写日常数据库。初始化后不重置任何角色设置。
+     */
+    public void prepareEnterprise(String id, String display) {
+        var name = db.sql("SELECT name FROM departments WHERE id = ? FOR UPDATE").param(id)
+                .query(String.class).optional();
+        if (name.isPresent() && name.get().equals(display)) return;
+        if (name.isPresent() || db.sql("SELECT EXISTS(SELECT 1 FROM accounts)").query(Boolean.class).single()) {
+            throw new IllegalStateException("企业工作台需要独立数据库，请核对本机实例");
+        }
+        db.sql("DELETE FROM role_menus WHERE menu_code='CAMPUS_KNOWLEDGE'").update();
+        db.sql("DELETE FROM role_permissions WHERE permission_code='MANAGE_KNOWLEDGE'").update();
+    }
+
     /** 识别已有的旧版演示账号，补建账号时沿用同一种命名方式。 */
     public boolean hasLegacyAccounts(String department) {
         return db.sql("""

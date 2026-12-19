@@ -1,0 +1,195 @@
+/**
+ * 由一次性工作台通过标准输入传入随机端口和五个合成会话。所有业务操作、
+ * 凭据轮换及附件均由真实 HTTPS 服务处理。失败仅返回静态的步骤标识。
+ */
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+
+const { firefox } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
+const { port, roles } = JSON.parse(readFileSync(0, 'utf8'))
+assert(Number.isSafeInteger(port) && port > 1024 && port <= 65535)
+const origin = 'https://127.0.0.1:' + port
+const folder = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
+let stage = 'launch'
+let browser
+const failures = []
+const pages = {}
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const link = (page, name) => page.getByRole('link', { name, exact: true })
+const title = (page, name) => page.getByRole('heading', { name, exact: true, level: 1 })
+
+/** 仅在合成内容的普通工作区截屏。原始链接、浏览器地址与身份栏均不入图。 */
+async function capture(page, name) {
+  if (!folder) return
+  assert(['/employee','/admin','/audit/overview','/settings/roles'].includes(new URL(page.url()).pathname))
+  const { width, height } = page.viewportSize()
+  const account = await page.locator('#account-menu').boundingBox()
+  await page.screenshot({path: resolve(folder, name + '.png'), animations: 'disabled',
+    clip: { x: 0, y: 0, width, height: account?.y > 240 ? Math.floor(account.y - 8) : height }})
+}
+async function workspace(key, heading) {
+  stage = 'open_' + key
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 960 },
+    locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion: 'reduce' })
+  // 仅信任此临时进程的回环入口。浏览器沙盒不访问真实站点，证书链另由传输专项验证。
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+  await context.addCookies([{ name: 'refreshToken', value: roles[key], domain: '127.0.0.1', path: '/api/v1/auth',
+    httpOnly: true, secure: true, sameSite: 'Lax' }])
+  const page = pages[key] = await context.newPage()
+  page.setDefaultTimeout(7500)
+  page.on('pageerror', () => failures.push('script'))
+  page.on('response', response => { if (response.status() >= 500) failures.push('server') })
+  await page.goto(origin + '/')
+  await title(page, heading).waitFor()
+  assert.equal(await page.locator('#workspace-menu').getByText(/校园|湖南工商大学/).count(), 0)
+  await page.waitForLoadState('networkidle')
+  for (const width of [1440,390,320]) {
+    stage = key + '_width_' + width
+    await page.setViewportSize({ width, height: width > 800 ? 960 : 844 })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1))
+    if (width !== 320) await capture(page, key + '-' + width)
+  }
+  await page.setViewportSize({ width: 1440, height: 960 })
+  return page
+}
+
+
+/** 以协作双方核对文件名、实际正文及撤权后入口。只对临时生成的 TXT 进行读写。 */
+async function exerciseFile(owner, reader, approver) {
+  const filename = '采购报价复核.txt'
+  const directory = '项目交付'
+  const fixture = number => ({ name: filename, mimeType: 'text/plain', buffer: Buffer.from('合成报价 第' + number + '版') })
+  stage = 'create_folder'
+  await link(owner,'我的空间').click()
+  await title(owner,'我的空间').waitFor()
+  stage = 'folder_open'
+  await button(owner,'新建文件夹').click()
+  stage = 'folder_name'
+  await owner.getByLabel('文件夹名称').fill(directory)
+  stage = 'folder_submit'
+  await button(owner,'创建文件夹').click()
+  stage = 'folder_result'
+  await link(owner,'打开文件夹').click()
+  stage = 'folder_path'
+  await owner.locator('.folder-path').getByText(directory).waitFor()
+  stage = 'upload_file'
+  await button(owner,'上传文件').click()
+  await owner.locator('#upload-panel input[type=file]').setInputFiles(fixture(1))
+  await owner.getByLabel('文件密级',{exact:false}).first().selectOption('INTERNAL')
+  await owner.getByRole('checkbox', { name:'我已确认最终密级' }).check()
+  const candidate = owner.locator('#designated-applicant option').filter({hasText:'协作成员'})
+  await candidate.waitFor({state:'attached'})
+  await owner.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
+  await button(owner,'上传').click()
+  await title(owner, filename).waitFor()
+  const address = owner.url()
+  stage = 'verify_check'
+  await button(owner,'校验当前版本').click()
+  await owner.locator('.protection summary small').waitFor()
+  stage = 'submit_request'
+  await reader.goto(address)
+  await reader.getByLabel('申请权限').selectOption('VIEW,DOWNLOAD')
+  await reader.getByLabel('申请理由').fill('比对本期采购报价')
+  await button(reader,'提交申请').click()
+  await reader.locator('#progress-title').waitFor()
+  stage = 'direct_view'
+  await button(owner,'新增限时授权').click()
+  await owner.getByRole('button',{ name:/^协作成员 · M/ }).click()
+  await button(owner,'确认授权').click()
+  await owner.getByText(/已授予 协作成员/).waitFor()
+  await reader.reload()
+  await button(reader,'查看正文').click()
+  await reader.getByText('合成报价 第1版').waitFor()
+  assert.equal(await button(reader,'下载文件').count(),0)
+  stage = 'approve_remainder'
+  await approver.reload()
+  await button(approver,'其他期限').click()
+  await approver.locator('#approval-options select').selectOption('3')
+  await button(approver,'确认批准').click()
+  await approver.locator('.success-notice').waitFor()
+  await reader.reload()
+  await button(reader,'下载文件').waitFor()
+  stage = 'favorite'
+  await link(reader,'最近使用').click()
+  await title(reader,'最近使用').waitFor()
+  await button(reader,'收藏 ' + filename).click()
+  await reader.getByText('已添加到我的收藏。').waitFor()
+  await link(reader,'我的收藏').click()
+  await title(reader,'我的收藏').waitFor()
+  await link(reader,filename).click()
+  await title(reader,filename).waitFor()
+  stage = 'version_upload'
+  await button(owner,'上传新版本').click()
+  await owner.locator('.version-form input[type=file]').setInputFiles(fixture(2))
+  await owner.getByLabel('版本说明（可选）').fill('已复核本月交付数量')
+  await owner.getByLabel('已核对权限和分享影响').check()
+  await button(owner,'确认上传新版本').click()
+  await owner.getByText(/已生成版本 2/).waitFor()
+  await reader.reload()
+  await button(reader,'查看正文').click()
+  await reader.getByText('合成报价 第2版').waitFor()
+  stage = 'history_download'
+  await button(reader,'查看版本').click()
+  const [download] = await Promise.all([reader.waitForEvent('download'), button(reader,'下载版本 1').click()])
+  assert.equal(readFileSync(await download.path(), 'utf8'), '合成报价 第1版')
+  await download.delete()
+  stage = 'history_restore'
+  await button(owner,'查看版本').click()
+  await button(owner,'恢复版本 1').click()
+  await owner.getByLabel('已核对权限和分享影响').check()
+  await button(owner,'确认恢复为新版本').click()
+  await owner.getByText(/已生成版本 3/).waitFor()
+  await button(owner,'查看正文').click()
+  await owner.getByText('合成报价 第1版').waitFor()
+  stage = 'trash'
+  await button(owner,'管理文件').click()
+  await button(owner,'移入回收站').click()
+  await button(owner,'确认移入回收站').click()
+  await title(owner,'回收站').waitFor()
+  await button(owner,'恢复 ' + filename).waitFor()
+  await reader.reload()
+  await reader.locator('main [role=alert]').first().waitFor()
+  assert.equal(await reader.locator('.preview-text').count(),0)
+  stage = 'restore_trash'
+  await button(owner,'恢复 ' + filename).click()
+  await button(owner,'确认恢复').click()
+  await link(owner,'打开文件').click()
+  await title(owner,filename).waitFor()
+  await button(owner,'查看版本').click()
+  await owner.getByText('版本 3 · 当前').waitFor()
+  await reader.reload()
+  await reader.locator('main [role=alert]').first().waitFor()
+  assert.equal(await button(reader,'下载文件').count(),0)
+  assert.equal(await button(reader,'查看正文').count(),0)
+  await link(reader,'我的收藏').click()
+  await title(reader,'我的收藏').waitFor()
+  await reader.waitForLoadState('networkidle')
+  assert.equal(await link(reader, filename).count(),0)
+}
+
+async function run() {
+  const owner = await workspace('owner','文件工作台')
+  stage = 'seed'
+  assert.equal(await owner.locator('.file-list .file-name').count(), 8)
+  await workspace('applicant','我的申请')
+  await workspace('admin','审批工作台')
+  await workspace('auditor','审计概览')
+  await workspace('superadmin','角色与权限')
+  await exerciseFile(owner, pages.applicant, pages.admin)
+  stage = 'uncaught'
+  assert.deepEqual(failures, [])
+}
+try {
+  browser = await firefox.launch()
+  await run()
+  process.stdout.write('passed')
+} catch (error) {
+  if (stage.startsWith('folder_') && folder) await capture(pages.owner,'folder-error').catch(() => {})
+  // 失败时只写测试脚本行号和步骤。不能序列化异常、浏览器状态或地址。
+  const line = error.stack?.match(/verify-enterprise\.mjs:(\d+):/)?.[1] ?? '0'
+  process.stdout.write(stage + '_' + line)
+  process.exitCode = 1
+} finally { await browser?.close() }

@@ -11,7 +11,7 @@ import { verifyWorkspaceBoundaries } from './verify-workspace-boundaries.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const origin = process.env.MIYU_HTTPS_ORIGIN ?? 'https://localhost:8443'
-assert(['https://localhost:8443', 'https://localhost:18443'].includes(origin), '只访问项目本机验收地址')
+assert(['https://localhost:8443', 'https://127.0.0.1:9443'].includes(origin), '只访问项目本机验收地址')
 const httpsDirectory = process.env.MIYU_HTTPS_DIRECTORY ?? resolve(root, 'backend/.local/https')
 const evidenceDirectory = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
 const dependencyDir = process.env.MIYU_PLAYWRIGHT_DIR

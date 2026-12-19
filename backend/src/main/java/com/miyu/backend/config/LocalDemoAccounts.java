@@ -45,8 +45,10 @@ public class LocalDemoAccounts implements ApplicationRunner {
         new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(tx -> {
             // 新演示库使用校园账号。旧实例沿用原来的邮箱命名，补建单个账号时也保持同一套命名。
             boolean legacy = accounts.hasLegacyAccounts(DEPARTMENT);
-            boolean campus = environment.getProperty("MIYU_CAMPUS_ACCOUNTS", Boolean.class, !legacy);
-            accounts.ensureDepartment(DEPARTMENT, campus ? "湖南工商大学（校园演示）" : "合成验收部");
+            boolean enterprise = environment.getProperty("miyu.https.enterprise-demo", Boolean.class, false);
+            boolean campus = !enterprise && environment.getProperty("MIYU_CAMPUS_ACCOUNTS", Boolean.class, !legacy);
+            if (enterprise) accounts.prepareEnterprise(DEPARTMENT, "澄湾商贸（企业演示）");
+            accounts.ensureDepartment(DEPARTMENT, enterprise ? "澄湾商贸（企业演示）" : campus ? "湖南工商大学（校园演示）" : "合成验收部");
             fixtures.forEach(fixture -> {
                 // 角色配置页与个人工作台共用角色名；仅替换迁移内的默认称谓，保留自定义名称。
                 if (campus) accounts.renameDefaultRole(fixture.role(), fixture.legacyName(), fixture.campusName());

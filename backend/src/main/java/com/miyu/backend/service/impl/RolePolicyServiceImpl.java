@@ -10,6 +10,7 @@ import com.miyu.backend.service.ShareService;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -35,8 +36,11 @@ public class RolePolicyServiceImpl implements RolePolicyService {
 
     private final RolePolicyRepository policies;
     private final ShareService shares;
+    private final boolean enterprise;
 
-    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares) {
+    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares,
+            @Value("${miyu.https.enterprise-demo:false}") boolean enterprise) {
+        this.enterprise = enterprise;
         this.policies = policies;
         this.shares = shares;
     }
@@ -47,7 +51,9 @@ public class RolePolicyServiceImpl implements RolePolicyService {
     public Catalog catalog(UUID actor) {
         requireManager(actor);
         var rows = policies.roles();
-        return new Catalog(rows.stream().map(this::view).toList(), PERMISSIONS, MENUS);
+        return new Catalog(rows.stream().map(this::view).toList(),
+                PERMISSIONS.stream().filter(item -> !enterprise || !item.code().equals("MANAGE_KNOWLEDGE")).toList(),
+                MENUS.stream().filter(item -> !enterprise || !item.code().equals("CAMPUS_KNOWLEDGE")).toList());
     }
 
     /**
@@ -63,6 +69,10 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         code = row.code();
         if (PLATFORM.equals(code)) throw new FileWorkflowException(403, "FORBIDDEN");
         validate(update);
+        // 工作台能力由服务端限定。即使手工填入校园选项也不能开启额外的数据范围。
+        if (enterprise && (update.menus().contains("CAMPUS_KNOWLEDGE") || update.permissions().contains("MANAGE_KNOWLEDGE"))) {
+            throw new FileWorkflowException(400, "INVALID_INPUT");
+        }
         if (row.version() != update.version()) throw new FileWorkflowException(409, "ROLE_POLICY_CHANGED");
         // 比较集合而非前端提交顺序。仅调整顺序不算策略变更，无须增加版本或追加审计。
         Role previous = view(row);

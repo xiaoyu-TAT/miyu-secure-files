@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import tempfile
 
-SOURCE = Path(__file__).with_name("playbooks.tsv")
+SOURCE = Path(__file__).resolve().parents[3] / "src/main/resources/knowledge/enterprise-playbooks.tsv"
 ACCOUNTS = {"jw", "js", "sp", "gl"}
 LEVELS = {"PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"}
 QA_COLUMNS = [

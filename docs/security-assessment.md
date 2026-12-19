@@ -1,5 +1,7 @@
 # 密屿本地安全专项测评报告
 
+> 这份记录针对 2026 年 12 月上旬的构建。企业工作台、历史版本、回收与告警等变更见[本轮规则](business-analysis.md#11-企业文件协作增量规则2026-12-20)和[最新验收记录](security-acceptance.md)。
+
 **在限定的本机合成样本内，四个正文入口的传输、逐次授权和业务审计均通过。** 24 个拒绝响应未交付正文。恢复演练证实撤权在恢复后仍然生效。另对 144 个第三方依赖版本做了离线公告核对，匹配 0 条。整站尚无独立漏洞测评和人工渗透测试结果，高危和中危修复率均未测。
 
 | 项目 | 范围 |
@@ -112,7 +114,7 @@ FIX-01、02 的定向复测包括 8 项文件流程、5 项会话与角色及 4 
 
 ## 4. 复现与剩余范围
 
-从项目根目录执行。需要 Docker Desktop、JDK 21、Python 3.12、OpenSSL、本机已有 Maven 依赖、项目 MySQL 镜像及前端依赖。Firefox 依赖目录准备方式见 [README](../README.md#在-mac-上启动前端)。
+从项目根目录执行。需要 Docker Desktop、JDK 21、Python 3.12、OpenSSL、本机已有 Maven 依赖、项目 MySQL 镜像及前端依赖。Firefox 依赖目录准备方式见 [本地运行指南](local-development.md#浏览器验收)。
 
 ```sh
 python3 backend/local/security_check.py --json

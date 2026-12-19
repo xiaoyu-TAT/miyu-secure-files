@@ -28,6 +28,7 @@ miyu:
     frontend: ${MIYU_FRONTEND_DIRECTORY:frontend/dist}
     parts: ${MIYU_MULTIPART_DIRECTORY:backend/.local/parts}
     demo: ${MIYU_DEMO_ENABLED:false}
+    enterprise-demo: ${MIYU_ENTERPRISE_DEMO:false}
     knowledge-demo: ${MIYU_KNOWLEDGE_DEMO:false}
   knowledge:
     # 校园资料目录、本机推理与公开检索各有独立配置。模型凭据只配置项目外的文件位置。

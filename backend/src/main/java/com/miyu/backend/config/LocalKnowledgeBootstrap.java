@@ -8,6 +8,7 @@ import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.repository.KnowledgeRepository;
 import com.miyu.backend.service.FileService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,7 +26,11 @@ class LocalKnowledgeBootstrap implements ApplicationRunner {
     private final KnowledgeRepository repository;
     private final FileService files;
 
-    LocalKnowledgeBootstrap(KnowledgeRepository repository, FileService files) {
+    private final boolean enterprise;
+
+    LocalKnowledgeBootstrap(KnowledgeRepository repository, FileService files,
+            @Value("${miyu.https.enterprise-demo:false}") boolean enterprise) {
+        this.enterprise = enterprise;
         this.repository = repository;
         this.files = files;
     }
@@ -34,6 +39,11 @@ class LocalKnowledgeBootstrap implements ApplicationRunner {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void run(ApplicationArguments ignored) throws IOException {
+        // 企业清单与旧报销演练互斥。所有写操作仍在外层初始化事务中，失败时整体回滚。
+        if (enterprise) {
+            new EnterpriseExamples(repository, files).initialize();
+            return;
+        }
         String owner = LocalDemoAccounts.UPLOAD_EMPLOYEE;
         String applicant = LocalDemoAccounts.APPLICANT_EMPLOYEE;
         // 校园工作台的资料由显式清单登记。旧报销演示沿用原来的两个合成账号与独立范围。

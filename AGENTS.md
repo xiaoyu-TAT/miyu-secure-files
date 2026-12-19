@@ -6,7 +6,7 @@
 
 - `backend/` 是基于 Java 21、Maven 和 Spring Boot 的后端。本机数据库使用 MySQL 8.4 LTS / InnoDB，迁移位于 `backend/src/main/resources/db/migration/`。
 - `frontend/` 是基于 Vue 3、TypeScript、Vite 和 Vue Router 的前端。HTTPS 模式提供登录、文件、审批、指定收件人分享和审计工作台，Vite 的 HTTP 入口用于角色预览和健康联调。
-- `docs/` 保存业务规格、接口契约、开发流程及本地验收记录。`prototype/` 是浏览器演示原型，`versions/v0.1.0/` 是第一版文档与原型快照。
+- `docs/` 保存业务规格、接口契约、开发流程及本地验收记录。仅保留运行、开发和验证所需的资料。旧演示、学习材料与历史快照留在本机。
 
 ## 项目约定
 
