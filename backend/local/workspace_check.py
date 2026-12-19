@@ -11,8 +11,8 @@ import xml.etree.ElementTree as ET
 from security_check import BASE, BACKEND, isolated_mysql, load_selected, run
 
 
-def verify(root, measure=False, browser="firefox"):
-    """两个独立 JVM 依次运行。只检查脱敏结果，不保存含会话或原始请求的测试报告。"""
+def verify(root, measure=False, browser="firefox", catalog=False):
+    """企业实例由两个进程验证重启。目录专项另起干净的校园实例。各模式只保留脱敏结果。"""
     build = root / "backend"
     state, certs = root / "db", root / "https"
     frontend = BACKEND.parent / "frontend"
@@ -29,7 +29,11 @@ def verify(root, measure=False, browser="firefox"):
                    MIYU_HTTPS_EVENTS=str(root / "api-events"), MIYU_HTTPS_DIRECTORY=str(certs),
                    MIYU_FRONTEND_DIRECTORY=str(distribution), MIYU_PLAYWRIGHT_DIR=str(playwright),
                    MIYU_BROWSER_ENGINE=browser, MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-enterprise.mjs"),
-                   MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"), MIYU_CAMPUS_ACCOUNTS="false")
+                   MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"),
+                   MIYU_ENTERPRISE_DEMO="false" if catalog else "true",
+                   MIYU_CAMPUS_ACCOUNTS="true" if catalog else "false",
+                   MIYU_HUTB_KNOWLEDGE="true" if catalog else "false", MIYU_HUTB_AI="false",
+                   MIYU_HUTB_CORPUS_ROOT=str(root / "empty"), MIYU_HUTB_FACULTY_INDEX=str(root / "unused.tsv"))
         if os.environ.get("MIYU_BROWSER_EVIDENCE_DIRECTORY"):
             evidence = Path(os.environ["MIYU_BROWSER_EVIDENCE_DIRECTORY"]).resolve()
             if not evidence.is_relative_to((BACKEND.parent / "output/playwright").resolve()):
@@ -41,7 +45,9 @@ def verify(root, measure=False, browser="firefox"):
         load_selected(env, certs / "runtime.env", {"MIYU_SESSION_SIGNING_KEY", "MIYU_FILE_STORAGE_KEY"})
         load_selected(env, certs / "demo.env", {"MIYU_DEMO_" + role for role in
                                                ("OWNER", "APPLICANT", "ADMIN", "AUDITOR", "SUPERADMIN")})
-        phases = (("scale", 3600000),) if measure else (("prepare", 3600000), ("verify", 400))
+        phases = (("prepare", 3600000), ("verify", 400))
+        if catalog or measure:
+            phases = (("catalog" if catalog else "scale", 3600000),)
         if measure:
             env["MIYU_WORKSPACE_SCRIPT"] = str(frontend / "local" / "verify-share-scale.mjs")
         for phase, interval in phases:
@@ -61,18 +67,20 @@ def verify(root, measure=False, browser="firefox"):
                 valid = valid and len(lines) == 3
             if result.returncode or not valid:
                 code = status[-1].decode("ascii") if status else "service"
-                raise RuntimeError(f"企业验收未通过，阶段 {phase}，步骤 {code}")
-            print("企业演练通过", phase, flush=True)
+                raise RuntimeError(f"工作台验收未通过，阶段 {phase}，步骤 {code}")
+            print("校园目录通过" if catalog else "企业演练通过", phase, flush=True)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--measure", action="store_true", help="只测合成分享列表查询数及响应时间")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--catalog", action="store_true", help="只验证校园成员可查目录，全部使用临时合成资料")
+    mode.add_argument("--measure", action="store_true", help="只测合成分享列表查询数及响应时间")
     parser.add_argument("--browser", choices=("firefox", "chromium", "webkit"), default="firefox",
                         help="工作台浏览器引擎，每次均使用独立的临时实例")
     options = parser.parse_args()
     if options.measure and options.browser != "firefox":
         parser.error("计时基线固定为 Firefox，请移除 --browser 参数")
     with tempfile.TemporaryDirectory(prefix="miyu-workspace-") as directory:
-        verify(Path(directory), options.measure, options.browser)
+        verify(Path(directory), options.measure, options.browser, options.catalog)

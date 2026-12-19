@@ -34,7 +34,9 @@ def fingerprint(build):
     """按相对路径排序，用文件名和内容摘要标记本次源码，排除密钥、构建产物和测试输出。"""
     digest = hashlib.sha256()
     for path in [build / "pom.xml", *sorted((build / "src").rglob("*"))]:
-        if path.is_file():
+        # Finder 会在浏览过的目录中生成布局或资源分叉文件。与仓库忽略规则一致，
+        # 只排除这两类系统元数据，其余源文件、资源、迁移及测试仍全部计入。
+        if path.is_file() and path.name != ".DS_Store" and not path.name.startswith("._"):
             digest.update(path.relative_to(build).as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()

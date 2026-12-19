@@ -1,6 +1,6 @@
 # 本地运行与复验
 
-[中文介绍](../README.md) · [English](../README.en.md) · [开发约定](development-workflow.md)
+[中文介绍](../README.md) · [English](../README.en.md) · [企业协作演练](enterprise-walkthrough.md) · [开发约定](development-workflow.md)
 
 ## 启动前
 
@@ -96,5 +96,7 @@ python3 -B backend/local/workspace_check.py --browser webkit
 ```
 
 工作台脚本先留下一条排队任务，重启服务再验证调度及企业岗位操作。隔离测试会在内存中生成两版双页 PDF，核对翻页、缩放、旧分享失效和拒绝后的画面清除，不读本机文件作为样本。测试进程直接建立合成会话，前端走正常 Cookie 轮换和同源 HTTPS 接口。浏览器上下文仅对本次临时服务接受测试证书，证书链由独立传输测试核对。后面的五组脚本使用受控响应，覆盖回退、窄屏、键盘和异常状态。
+
+要核对校园成员能看到的目录，可运行 `python3 -B backend/local/workspace_check.py --catalog`。它创建单独的临时库，放入合成个人条目和通用资料，检查目录响应、三页列表、主题数及示例问题。无需导入本机学校资料，不调用外部检索。可另选 `--browser chromium` 或 `--browser webkit`。
 
 同一环境运行 `python3 -B backend/local/workspace_check.py --measure` 可单独复测分享列表，依次生成 100、1,000、10,000 条临时记录。只输出数量与毫秒数，不使用工作台的日常数据。标准测试不执行这个可选分支。

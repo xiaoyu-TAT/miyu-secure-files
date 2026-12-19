@@ -1,5 +1,5 @@
 /**
- * 由一次性工作台通过标准输入传入随机端口和五个合成会话。所有业务操作、
+ * 由一次性工作台通过标准输入传入随机端口和当前场景使用的合成会话。所有业务操作、
  * 凭据轮换及附件均由真实 HTTPS 服务处理。失败仅返回静态的步骤标识。
  */
 import assert from 'node:assert/strict'
@@ -8,7 +8,7 @@ import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 
 const { firefox, chromium, webkit } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
-const { port, roles, samples } = JSON.parse(readFileSync(0, 'utf8'))
+const { port, roles, samples, catalog } = JSON.parse(readFileSync(0, 'utf8'))
 assert(Number.isSafeInteger(port) && port > 1024 && port <= 65535)
 const origin = 'https://127.0.0.1:' + port
 const folder = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
@@ -50,6 +50,7 @@ async function workspace(key, heading) {
   page.on('response', response => { if (response.status() >= 500) failures.push('server') })
   await page.goto(origin + '/')
   await title(page, heading).waitFor()
+  if (catalog) return page
   assert.equal(await page.locator('#workspace-menu').getByText(/校园|湖南工商大学/).count(), 0)
   await page.waitForLoadState('networkidle')
   for (const width of [1440,390,320]) {
@@ -758,7 +759,48 @@ async function exercisePdf(owner, reader) {
   await title(owner,'采购报价复核.txt').waitFor()
 }
 
+/**
+ * 同时核对目录接口和成员页面。用通用教师服务作为对照，避免粗略拦截标题中的“教师”二字。
+ * 仅抓取合成目录本身，不截图会话、外部页面、浏览器地址，也不实际提交问题。
+ */
+async function exerciseCampusCatalog() {
+  const page = await workspace('applicant','我的申请')
+  stage = 'catalog_response'
+  const result = page.waitForResponse('**/knowledge-bases/hutb-public/topics')
+  await link(page,'湖南工商大学知识库').click()
+  const response = await result
+  assert.equal(response.status(),200)
+  const items = await response.json()
+  assert.equal(items.length,14)
+  assert.equal(new Set(items.map(x => x.topic)).size,7)
+  assert(!/示例甲|示例乙|公开师资/.test(JSON.stringify(items)))
+  stage = 'catalog_page'
+  const list = page.getByRole('region',{name:'可查资料'})
+  await list.getByText('14 份资料 · 7 个主题',{exact:true}).waitFor()
+  assert.equal(await list.locator('select option').count(),8)
+  if (folder) await list.screenshot({path:resolve(folder,'member-catalog.png'),animations:'disabled'})
+  const visible = []
+  for (const expected of [5,5,4]) {
+    assert.equal(await list.getByRole('button',{name:/^填入示例问题/}).count(),expected)
+    visible.push(...await list.getByRole('link').allTextContents())
+    assert(!/示例甲|示例乙|公开师资/.test(await list.innerText()))
+    if (expected === 5) await button(list,'下一页').click()
+  }
+  assert.deepEqual(visible,items.map(x => x.title))
+  stage = 'catalog_search'
+  const search = list.getByLabel('查找资料')
+  await search.fill('公开师资')
+  await list.getByText('没有符合条件的资料。').waitFor()
+  await search.fill('教师')
+  await list.getByText('找到 1 份资料').waitFor()
+  await link(list,'教师校园网服务').waitFor()
+  await list.getByRole('button',{name:/^填入示例问题/}).click()
+  assert.equal(await page.getByLabel('问题',{exact:true}).inputValue(),'教师如何连接校园网？')
+  assert.deepEqual(failures,[])
+}
+
 async function run() {
+  if (catalog) return exerciseCampusCatalog()
   const owner = await workspace('owner','文件工作台')
   stage = 'seed'
   assert.equal(await owner.locator('.file-list .file-name').count(), 8)

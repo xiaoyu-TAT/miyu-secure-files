@@ -12,7 +12,7 @@
 
 ![Miyu workspace showing file classifications and recipient sharing](docs/images/workspace.png)
 
-A sales rep sends a quote to finance for review. A colleague can read it today and needs a downloadable copy tomorrow. When sales revises the quote, the old invitation should stop working. Miyu keeps approvals, file deliveries, revisions and revocations together so the team can reconstruct what happened.
+Sales sends a quote to finance for review, first granting a preview and later allowing a download. When sales revises the quote, the original invitation stops working. Finance can still open the new revision under an active file grant, and an auditor can trace exactly which version was delivered.
 
 ## What you can do
 
@@ -20,36 +20,38 @@ A sales rep sends a quote to finance for review. A colleague can read it today a
 |---|---|
 | Organize files | Use private folders and upload several files with individual classifications. Retry failed items separately, move files and return to favorites or recent work. Retained versions and trashed files still count toward quota. |
 | Grant access | Designate an applicant or grant time-limited access directly. Reviewers can filter by member, action and waiting time. The sidebar shows decisions and access ending in the next 72 hours. Downloading requires both view and download rights. |
-| Share with recipients | Invite specific accounts to preview or download. Set an expiry, a claim limit and an optional passphrase. Revoke a single invitation independently. |
-| Recover a revision | Inspect history, download an authorized version or restore old content as a new revision. Updating a file ends existing shares. File-level grants keep their original expiry. |
+| Share with recipients | Invite individual employees to preview or download. Set an expiry and add a preview watermark, a claim limit or a passphrase. Revoke one invitation at a time. |
+| Recover a revision | Inspect history, download an authorized version or restore old content as a new revision. Updating a file ends existing shares. File grants keep their original expiry. Restoring a file from trash leaves old grants inactive. |
 | Investigate incidents | Look up successful and denied requests. Authorized reviewers can export a CSV of event IDs and outcomes. Confirmed damage blocks delivery of that version. Administrators can investigate alerts and run a fresh check. |
 | Find an answer | Team search uses registered versions the signed-in user can currently read. Opening a citation rechecks access. |
 
 ## Quick start
 
-The local launcher supports **macOS**. Install JDK 21, Maven, Node.js 20.x from 20.19 or 22.12+, npm, OpenSSL and Docker Desktop with Compose. Run this command at the repository root.
+The local launcher supports **macOS**. Install JDK 21, Maven, Node.js (20.19 or later in the 20.x line, or 22.12+), npm, OpenSSL and Docker Desktop with Compose. Run this command at the repository root.
 
 ```sh
 ./启动密屿.command --enterprise
 ```
 
-The launcher prepares MySQL and the local certificate, builds both applications and opens the [enterprise workspace](https://127.0.0.1:9443/) once healthy. On first launch, it creates **five synthetic accounts and 24 sample files**. Each role sees its own subset. No external model key is required.
+The launcher prepares MySQL and the local certificate, builds both applications and opens the [enterprise workspace](https://127.0.0.1:9443/) once healthy. On first launch, it creates **five synthetic accounts and 24 sample files**. Each role sees its own subset. No external model key is required. If macOS does not trust the local certificate, the launcher tries to open a dedicated Firefox profile that trusts the project’s local CA.
 
 - Get the generated passwords from `backend/.local/enterprise/https/demo.env`. The variable for `owner` is `MIYU_DEMO_OWNER`. The same pattern applies to the other four usernames.
 - Run `./start.sh enterprise` for a terminal-only start. Keep the terminal open. Control+C stops the application and leaves the database volume and stored files in place.
-- The optional campus demo uses `./启动密屿.command` and [localhost:8443](https://localhost:8443/). It has separate credentials, storage and a separate database.
+- The optional campus demo uses `./启动密屿.command` and [localhost:8443](https://localhost:8443/). It has its own credentials, file store and database.
 
 ## Try a handoff
 
-Use separate browser profiles or sign out between roles. The interface is in Simplified Chinese. The labels below match the controls you will see.
+Use separate browser profiles or sign out between roles. This example uses a built-in file. The interface is in Simplified Chinese, so the steps include the labels you will see.
 
-1. **File owner `owner`** opens `销售与合同 · 客户报价版本确认.txt` in `文件工作台` and checks the applicant’s name and member ID. Select `复制申请入口` to copy the request URL. Expand the version and encryption details to copy the file ID for the auditor.
+1. **File owner `owner`** searches for and opens `销售与合同 · 客户报价版本确认.txt` in `文件工作台` and checks the applicant’s name and member ID. Select `复制申请入口` to copy the request URL. Expand the version and encryption details to copy the file ID for the auditor.
 2. **Collaborator `applicant`** follows the URL, selects `查看及下载` (view and download), explains the purpose and submits. File content stays unavailable until access is granted.
-3. **Approver `admin`** clicks the sidebar bell, opens `待我审批`, chooses `其他期限` and grants access for three days. The collaborator opens `协作提醒`, selects the quote under recent results, previews it and downloads a copy.
+3. **Approver `admin`** clicks the sidebar bell, opens `待我审批`, chooses `其他期限` and grants access for three days. The collaborator opens `协作提醒`, selects the file under `近 7 天的结果`, previews it and downloads a copy.
 4. **File owner** revokes the grant under `文件授权`. The collaborator retries the download and checks the denial.
 5. **Auditor `auditor`** looks up the file ID under `事件检索` to review the request, approval, download and revocation. Select `导出 CSV` to export the matching records. **Platform administrator `superadmin`** can inspect role capabilities under `角色与权限`.
 
 > The request URL locates a file. Direct grants and recipient invitations remain independent. Revoke both if the recipient holds both. Revocation cannot recall copies already saved on a recipient’s device.
+
+The [seven-minute PDF walkthrough in Chinese](docs/enterprise-walkthrough.md) also covers individual invitations, a page turn denied after a revision, and restoring an earlier version.
 
 ## Architecture
 
@@ -85,6 +87,8 @@ python3 -B backend/local/workspace_check.py
 python3 -B backend/local/recovery/drill.py
 ```
 
-Miyu currently targets a single organization on a local HTTPS installation. The test suite uses synthetic data. Internet-facing deployment, identity integration and compliance need environment-specific review.
+**Test coverage** · The [local verification report](docs/security-acceptance.md) covers successful and denied reads across five content endpoints, recovery and multi-role workflows in Firefox, Chromium and WebKit. All tests use synthetic data.
+
+**Scope** · Miyu targets a single organization on a local HTTPS installation. Invitations are limited to named internal accounts. Internet-facing deployment, identity integration and compliance need environment-specific review.
 
 **Technical documentation in Chinese** · [Running locally](docs/local-development.md) · [Business rules](docs/business-analysis.md) · [API contract](docs/api-contract.md) · [Team search](docs/local-knowledge-retrieval.md) · [Restore drill](docs/recovery-drill.md) · [Privacy](docs/privacy-operations.md)
