@@ -111,27 +111,61 @@ class RolePolicyHttpTests {
         assertThat(send(get("/api/v1/me").header("Authorization", user), 200).get("menus").size()).isZero();
         send(get("/api/v1/audit-events").header("Authorization", user), 403);
 
-        send(save(role, 1, List.of("VIEW_AUDIT"), List.of("AUDIT_EVENTS"), admin), 200);
+        send(confirmed(role, 1, List.of("VIEW_AUDIT"), List.of("AUDIT_EVENTS"), admin), 200);
         var profile = send(get("/api/v1/me").header("Authorization", user), 200);
         assertThat(profile.get("menus").get(0).asString()).isEqualTo("AUDIT_EVENTS");
         assertThat(profile.get("permissions").get(0).asString()).isEqualTo("VIEW_AUDIT");
         send(get("/api/v1/audit-events").header("Authorization", user), 200);
         send(save(role, 1, List.of(), List.of(), admin), 409);
-        send(save(role, 2, List.of("VIEW_AUDIT"), List.of(), admin), 200);
+        send(confirmed(role, 2, List.of("VIEW_AUDIT"), List.of(), admin), 200);
         assertThat(send(get("/api/v1/me").header("Authorization", user), 200).get("menus").size()).isZero();
         send(get("/api/v1/audit-events").header("Authorization", user), 200);
-        send(save(role, 3, List.of(), List.of(), admin), 200);
+        send(confirmed(role, 3, List.of(), List.of(), admin), 200);
         send(get("/api/v1/audit-events").header("Authorization", user), 403);
-        send(save(role, 4, List.of("MANAGE_FILES", "UPLOAD_FILES"), List.of("FILES"), admin), 200);
+        send(confirmed(role, 4, List.of("MANAGE_FILES", "UPLOAD_FILES"), List.of("FILES"), admin), 200);
         var uploader = send(get("/api/v1/me").header("Authorization", user), 200).get("permissions");
         assertThat(uploader.get(0).asString()).isEqualTo("MANAGE_FILES");
         assertThat(uploader.get(1).asString()).isEqualTo("UPLOAD_FILES");
-        send(save(role, 5, List.of("MANAGE_FILES", "REQUEST_ACCESS"), List.of("FILES"), admin), 200);
+        send(confirmed(role, 5, List.of("MANAGE_FILES", "REQUEST_ACCESS"), List.of("FILES"), admin), 200);
         var applicant = send(get("/api/v1/me").header("Authorization", user), 200).get("permissions");
         assertThat(applicant.size()).isEqualTo(2);
         assertThat(applicant.get(1).asString()).isEqualTo("REQUEST_ACCESS");
         assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE policy_role_id=? AND action='ROLE_POLICY_UPDATED'")
                 .param(role).query(Integer.class).single()).isEqualTo(5);
+    }
+
+    /** 同一个管理员还持有目标角色。其平台角色已经具备所选能力，应只计一位实际获权成员。 */
+    @Test
+    void previewsEffectiveChangesAndRequiresConfirmationForThisDraft() throws Exception {
+        fixtures.sql("INSERT INTO account_roles(account_id, role_id) VALUES (?,?)").params(manager,role).update();
+        String admin = login(manager);
+        String user = login(member);
+        var rights = List.of("VIEW_AUDIT");
+        var menus = List.of("AUDIT_EVENTS");
+        send(preview(role,1,rights,menus,user),403);
+        send(preview("SUPER_ADMIN",1,List.of(),List.of(),admin),403);
+        var summary = send(preview(role,1,rights,menus,admin),200);
+        assertThat(summary.get("accounts").asInt()).isEqualTo(2);
+        assertThat(summary.get("gained").get("VIEW_AUDIT").asInt()).isOne();
+        assertThat(summary.get("changedAccounts").asInt()).isOne();
+        assertThat(summary.get("menuChanges").asInt()).isOne();
+        assertThat(summary.get("endingShares").asInt()).isZero();
+        assertThat(summary.toString()).doesNotContain(member,manager);
+        var fingerprint = summary.get("impactKey").asString();
+        assertThat(fingerprint).matches("[a-f0-9]{64}");
+        assertThat(send(save(role,1,rights,menus,admin),409).get("code").asString()).isEqualTo("ROLE_IMPACT_CHANGED");
+        var different = put("/api/v1/role-policies/{code}", role).header("Authorization",admin)
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of("version",1,
+                        "permissions",rights, "menus",List.of(), "impactKey",fingerprint)));
+        assertThat(send(different,409).get("code").asString()).isEqualTo("ROLE_IMPACT_CHANGED");
+        assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE policy_role_id=?")
+                .param(role).query(Integer.class).single()).isZero();
+        send(confirmed(role,1,rights,menus,admin),200);
+        var hide = send(preview(role,2,rights,List.of(),admin),200);
+        assertThat(hide.get("changedAccounts").asInt()).isZero();
+        assertThat(hide.get("menuChanges").asInt()).isOne();
+        assertThat(hide.get("endingShares").asInt()).isZero();
+        assertThat(send(preview(role,1,rights,menus,admin),409).get("code").asString()).isEqualTo("ROLE_POLICY_CHANGED");
     }
 
     /** 用户名和邮箱能定位同一账号，每次登录只能按一种标识提交。 */
@@ -240,6 +274,20 @@ class RolePolicyHttpTests {
                 json.writeValueAsBytes(Map.of("email", " " + account + "@example.invalid ", "password", password,
                         "captchaId", newChallenge(), "captchaAnswer", "n3q7"))), 200)
                 .get("accessToken").asString();
+    }
+
+    private MockHttpServletRequestBuilder preview(String code, long version, List<String> permissions, List<String> menus, String token) {
+        return post("/api/v1/role-policies/{code}/preview", code).header("Authorization", token).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("version", version, "permissions", permissions, "menus", menus)));
+    }
+
+    /** 正常客户端先预览再确认。拒绝分支保留未核对的输入，覆盖错误优先级。 */
+    private MockHttpServletRequestBuilder confirmed(String code, long version, List<String> permissions,
+                                                     List<String> menus, String token) throws Exception {
+        var summary = send(preview(code,version,permissions,menus,token),200);
+        return put("/api/v1/role-policies/{code}", code).header("Authorization",token).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("version",version,"permissions",permissions,"menus",menus,
+                        "impactKey",summary.get("impactKey").asString())));
     }
 
     private MockHttpServletRequestBuilder save(String code, long version, List<String> permissions, List<String> menus, String token) {

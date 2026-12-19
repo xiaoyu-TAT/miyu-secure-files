@@ -179,6 +179,23 @@ async function run() {
   await workspace('auditor','审计概览')
   await workspace('superadmin','角色与权限')
   await exerciseFile(owner, pages.applicant, pages.admin)
+  // 角色调整只在本轮临时数据库中执行。隐藏分享菜单不应导致文件授权消失。
+  const manager = pages.superadmin
+  stage = 'policy_preview'
+  await manager.getByRole('button', { name: /^资料专员/ }).click()
+  const shares = manager.getByRole('checkbox', { name: '我的分享', exact: true })
+  await shares.uncheck()
+  await button(manager,'预览影响').click()
+  await manager.getByText('成员的实际业务权限不变。').waitFor()
+  await manager.getByText('没有分享会被终止。').waitFor()
+  stage = 'policy_save'
+  await button(manager,'确认保存').click()
+  await manager.getByText('资料专员的配置已保存。').waitFor()
+  await owner.reload()
+  await title(owner,'采购报价复核.txt').waitFor()
+  assert.equal(await link(owner,'我的分享').count(),0)
+  await button(owner,'查看正文').click()
+  await owner.getByText('合成报价 第1版').waitFor()
   stage = 'uncaught'
   assert.deepEqual(failures, [])
 }

@@ -57,6 +57,6 @@ class RolePolicyRulesTests {
     }
 
     private static RolePolicyService.Update update(List<String> permissions, List<String> menus) {
-        return new RolePolicyService.Update(permissions, menus, 1L);
+        return new RolePolicyService.Update(permissions, menus, 1L, null);
     }
 }

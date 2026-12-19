@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +25,13 @@ class RolePolicyController {
     @GetMapping
     RolePolicyService.Catalog list(HttpServletRequest request) {
         return policies.catalog(LocalWebConfiguration.identity(request).account());
+    }
+
+    /** 预览使用请求体承载整份草稿，不向地址栏写入权限集合。 */
+    @PostMapping("/{code}/preview")
+    RolePolicyService.Impact preview(@PathVariable String code, @RequestBody RolePolicyService.Update input,
+                                     HttpServletRequest request) {
+        return policies.preview(LocalWebConfiguration.identity(request).account(), code, input);
     }
 
     /** 以路径中的角色代码为目标提交整份选项。版本冲突时返回 409，成功则返回生效配置。 */

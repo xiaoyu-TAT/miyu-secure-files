@@ -166,6 +166,56 @@ class ContentSecurityTests {
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
     }
 
+    /** 改角色前后即使分享数量相同，也必须核对具体分享集合。再次授予功能不能恢复旧邀请。 */
+    @Test
+    void requiresFreshRoleImpactWhenLiveSharesAreReplaced() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        fixtures.sql("INSERT INTO account_roles(account_id,role_id) VALUES (?, 'SUPER_ADMIN')")
+                .param(approver.toString()).update();
+        // 收件人另有同等功能，收回 EMPLOYEE 时仍然可以独立访问分享入口。
+        fixtures.sql("INSERT INTO account_roles(account_id,role_id) VALUES (?, 'COLLABORATOR')")
+                .param(reader.toString()).update();
+        file = files.upload(call(owner),"业务交接.txt",BODY,"INTERNAL",reader);
+        var admin = login(approver);
+        var recipient = login(reader);
+        String path = "/api/v1/role-policies/EMPLOYEE";
+        long version = db.sql("SELECT policy_version FROM roles WHERE id='EMPLOYEE'").query(Long.class).single();
+        var draft = new java.util.HashMap<String,Object>();
+        draft.put("version",version);
+        draft.put("permissions", List.of());
+        draft.put("menus",List.of());
+        var old = invite("DOWNLOAD");
+        var preview = send(admin,post(path+"/preview").contentType("application/json")
+                .content(json.writeValueAsBytes(draft)),200);
+        assertThat(preview.get("endingShares").asInt()).isOne();
+        assertThat(preview.get("lost").get("MANAGE_FILES").asInt()).isOne();
+        assertThat(preview.toString()).doesNotContain(file.name(),file.id().toString(),old.id.toString());
+        shares.revoke(call(owner),old.id);
+        var current = invite("DOWNLOAD");
+        current.redeem(recipient);
+        draft.put("impactKey",preview.get("impactKey").asString());
+        var stale = send(admin,put(path).contentType("application/json").content(json.writeValueAsBytes(draft)),409);
+        assertThat(stale.get("code").asString()).isEqualTo("ROLE_IMPACT_CHANGED");
+        verify(Route.SHARE_DOWNLOAD, recipient,current,null,200,null,null);
+        var refreshed = send(admin,post(path+"/preview").contentType("application/json")
+                .content(json.writeValueAsBytes(draft)),200);
+        assertThat(refreshed.get("endingShares").asInt()).isOne();
+        assertThat(refreshed.get("impactKey")).isNotEqualTo(preview.get("impactKey"));
+        draft.put("impactKey",refreshed.get("impactKey").asString());
+        send(admin,put(path).contentType("application/json").content(json.writeValueAsBytes(draft)),200);
+        assertThat(db.sql("SELECT count(*) FROM file_share_sessions WHERE share_id=?")
+                .param(current.id.toString()).query(Long.class).single()).isZero();
+
+        draft.put("version",version+1);
+        draft.put("permissions",List.of("MANAGE_FILES"));
+        var renew = send(admin,post(path+"/preview").contentType("application/json")
+                .content(json.writeValueAsBytes(draft)),200);
+        draft.put("impactKey",renew.get("impactKey").asString());
+        send(admin,put(path).contentType("application/json").content(json.writeValueAsBytes(draft)),200);
+        assertThat(db.sql("SELECT revoked_at IS NOT NULL FROM file_shares WHERE id=?")
+                .param(current.id.toString()).query(Boolean.class).single()).isTrue();
+    }
+
     /** 对比权限变化前后的直接访问与分享访问，同时检查响应内容和每次调用的审计结果。 */
     @Test
     void verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges() throws Exception {

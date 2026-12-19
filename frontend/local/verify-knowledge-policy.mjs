@@ -42,6 +42,12 @@ export async function verifyKnowledgePolicy(context, origin) {
           email: 'member@example.invalid', roleCodes: [role.code], roleNames: [role.name], menus: role.menus, permissions: role.permissions })
       }
       if (managerPage && path === '/role-policies') return send({ roles: [platform, employee], permissions, menus })
+      if (managerPage && path === '/role-policies/COLLABORATOR/preview') {
+        const input = route.request().postDataJSON()
+        const onlyMenu = input.permissions.join() === employee.permissions.join()
+        return send({ accounts: 2, changedAccounts: onlyMenu ? 0 : 1, menuChanges: 1,
+          gained: {}, lost: {}, endingShares: 0, impactKey: 'a'.repeat(64) })
+      }
       if (managerPage && path === '/role-policies/COLLABORATOR' && route.request().method() === 'PUT') {
         const update = route.request().postDataJSON()
         writes.push(update)
@@ -73,11 +79,11 @@ export async function verifyKnowledgePolicy(context, origin) {
     await manager.goto(origin + '/settings/roles')
     await manager.getByText(/拥有固定的管理权限/).waitFor()
     assert.equal(await manager.getByRole('checkbox').count(), 0)
-    assert.equal(await manager.getByRole('button', { name: '保存配置' }).count(), 0)
+    assert.equal(await manager.getByRole('button', { name: '预览影响' }).count(), 0)
     await manager.getByRole('button', { name: /商科任课教师/ }).click()
     const permission = name => manager.getByRole('group', { name: '业务权限' }).getByRole('checkbox', { name })
     const menu = name => manager.getByRole('group', { name: '可见菜单' }).getByRole('checkbox', { name, exact: true })
-    const save = manager.getByRole('button', { name: '保存配置' })
+    const save = manager.getByRole('button', { name: '预览影响' })
     const saved = manager.getByText('商科任课教师的配置已保存。', { exact: true })
     const teamMenu = menu('团队知识库')
     const campusMenu = menu('湖南工商大学知识库')
@@ -101,6 +107,8 @@ export async function verifyKnowledgePolicy(context, origin) {
     assert.equal(writes.length, 0)
     await use.check()
     await save.click()
+    await manager.getByText(/变更影响 · 商科任课教师/).waitFor()
+    await manager.getByRole('button', { name: '确认保存' }).click()
     await saved.waitFor()
     assert.deepEqual(new Set(writes[0].permissions), new Set(['MANAGE_KNOWLEDGE', 'USE_KNOWLEDGE']))
     assert.deepEqual(new Set(writes[0].menus), new Set(['TEAM_KNOWLEDGE', 'CAMPUS_KNOWLEDGE']))
@@ -152,6 +160,8 @@ export async function verifyKnowledgePolicy(context, origin) {
     // 只取消一个菜单时，保留原作用域权限及另一个知识库入口。
     await teamMenu.uncheck()
     await save.click()
+    await manager.getByText(/变更影响 · 商科任课教师/).waitFor()
+    await manager.getByRole('button', { name: '确认保存' }).click()
     await saved.waitFor()
     assert.deepEqual(writes[1].menus, ['CAMPUS_KNOWLEDGE'])
     assert.deepEqual(new Set(writes[1].permissions), new Set(['MANAGE_KNOWLEDGE', 'USE_KNOWLEDGE']))
@@ -164,8 +174,10 @@ export async function verifyKnowledgePolicy(context, origin) {
     assert.equal(await teamMenu.isChecked(), false)
     assert.equal(await campusMenu.isChecked(), false)
     await save.click()
+    await manager.getByText(/变更影响 · 商科任课教师/).waitFor()
+    await manager.getByRole('button', { name: '确认保存' }).click()
     await saved.waitFor()
-    assert.deepEqual(writes[2], { permissions: [], menus: [], version: 3 })
+    assert.deepEqual(writes[2], { permissions: [], menus: [], version: 3, impactKey: 'a'.repeat(64) })
     await member.reload()
     await member.getByRole('heading', { name: '暂无可用菜单' }).waitFor()
     assert.equal(await member.getByRole('link', { name: /知识库/ }).count(), 0)

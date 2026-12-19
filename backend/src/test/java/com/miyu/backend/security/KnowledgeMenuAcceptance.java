@@ -119,9 +119,15 @@ class KnowledgeMenuAcceptance {
     }
 
     private JsonNode save(String token, JsonNode role, List<String> menus) throws Exception {
-        return send(put("/api/v1/role-policies/EMPLOYEE").header("Authorization",token).contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("version",role.get("version").asLong(),
-                        "permissions",strings(role.get("permissions")),"menus",menus))),200);
+        var body = new java.util.HashMap<String,Object>();
+        body.put("version", role.get("version").asLong());
+        body.put("permissions", strings(role.get("permissions")));
+        body.put("menus", menus);
+        var impact = send(post("/api/v1/role-policies/EMPLOYEE/preview").header("Authorization",token)
+                .contentType("application/json").content(json.writeValueAsBytes(body)),200);
+        body.put("impactKey",impact.get("impactKey").asString());
+        return send(put("/api/v1/role-policies/EMPLOYEE").header("Authorization",token)
+                .contentType("application/json").content(json.writeValueAsBytes(body)),200);
     }
     private List<String> strings(JsonNode values) { return values.valueStream().map(JsonNode::asString).toList(); }
     private JsonNode send(MockHttpServletRequestBuilder request, int expected) throws Exception {

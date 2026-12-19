@@ -54,6 +54,7 @@ class LocalResponses {
             Map.entry("INTERNAL_ERROR", "服务器处理请求时出错。请联系平台管理员排查。"),
             Map.entry("SELF_APPROVAL_FORBIDDEN", "不能审批自己的申请"), Map.entry("RATE_LIMITED", "请求过于频繁"),
             Map.entry("ACL_EXPIRY_INVALID", "截止时间须晚于当前并在 30 天内"),
+            Map.entry("ROLE_IMPACT_CHANGED", "受影响的成员或分享已变化，请重新预览后再保存"),
             Map.entry("ROLE_POLICY_CHANGED", "角色配置已更新，请重新载入后再保存"),
             Map.entry("POLICY_BLOCKED", "当前条件不符合文件策略"),
             Map.entry("CLASSIFICATION_REFERENCE_INVALID", "此建议已不可关联，可手动确认密级后上传"),

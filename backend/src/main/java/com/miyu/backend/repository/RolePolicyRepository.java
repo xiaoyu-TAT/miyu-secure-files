@@ -2,7 +2,9 @@ package com.miyu.backend.repository;
 
 import com.miyu.backend.pojo.dto.RequestContext;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.Optional;
 import org.springframework.context.annotation.Profile;
@@ -36,6 +38,43 @@ public class RolePolicyRepository {
     public List<RoleRow> roles() {
         return db.sql(ROLE_ROW + " ORDER BY FIELD(id, 'EMPLOYEE', 'COLLABORATOR', 'ADMIN', 'AUDITOR', 'SUPER_ADMIN')")
                 .query((r,i) -> new RoleRow(r.getString(1), r.getString(2), r.getLong(3))).list();
+    }
+
+    /** 只读预览不加写锁。保存时仍由 lockRole 重新核对同一配置版本。 */
+    public Optional<RoleRow> get(String code) {
+        return db.sql(ROLE_ROW + " WHERE id = ?").param(code)
+                .query((r,i) -> new RoleRow(r.getString(1), r.getString(2), r.getLong(3))).optional();
+    }
+
+    /** 单行仅包含一个成员的其他角色所提供的某项能力。无其他角色时 kind 和 value 允许为空。 */
+    public record Contribution(String account, String kind, String value) {}
+
+    /** 固定查询次数取回其他角色的并集，不在成员循环内查询数据库或拼接易截断的字段。 */
+    public List<Contribution> otherRoles(String code) {
+        return db.sql("""
+                SELECT DISTINCT a.id, options.kind, options.option_code
+                FROM account_roles current_role_link JOIN accounts a ON a.id=current_role_link.account_id
+                LEFT JOIN account_roles other ON other.account_id=a.id AND other.role_id<>current_role_link.role_id
+                LEFT JOIN (
+                    SELECT role_id,'P' kind,permission_code option_code FROM role_permissions
+                    UNION ALL
+                    SELECT role_id,'M' kind,menu_code option_code FROM role_menus
+                ) options ON options.role_id=other.role_id
+                WHERE current_role_link.role_id=? AND a.status='ACTIVE'
+                ORDER BY a.id,options.kind,options.option_code
+                """).param(code).query((r,i) -> new Contribution(r.getString(1),r.getString(2),r.getString(3))).list();
+    }
+
+    /** 终止条件与分享服务一致。领满后仍可能持有凭证，故按未撤销、未到期的记录计算。 */
+    public Set<UUID> endingShares(String code, LocalDateTime now) {
+        return Set.copyOf(db.sql("""
+                SELECT s.id FROM file_shares s JOIN account_roles ar ON ar.account_id=s.creator_id
+                JOIN accounts a ON a.id=ar.account_id
+                WHERE ar.role_id=? AND s.revoked_at IS NULL AND s.expires_at>?
+                  AND (a.status<>'ACTIVE' OR NOT EXISTS (
+                    SELECT 1 FROM account_roles other JOIN role_permissions rp ON rp.role_id=other.role_id
+                    WHERE other.account_id=a.id AND other.role_id<>ar.role_id AND rp.permission_code='MANAGE_FILES'))
+                """).params(code, now).query((r,i) -> UUID.fromString(r.getString(1))).list());
     }
 
     /** 返回加锁后的名称和版本，空结果交给业务层处理为不存在。 */

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.12
+  version: 0.2.13
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://127.0.0.1:9443/api/v1
@@ -2071,6 +2071,32 @@ paths:
                         permission: {$ref: '#/components/schemas/WorkspacePermission'}
         '401': {$ref: '#/components/responses/Error401'}
         '403': {$ref: '#/components/responses/Error403'}
+  /role-policies/{code}/preview:
+    post:
+      operationId: previewWorkspaceRolePolicy
+      tags: [组织与权限]
+      summary: 预览角色调整对多角色账号、实际权限、菜单和分享的净影响
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkspacePolicyInput'}
+      responses:
+        '200':
+          description: 只含净变化计数和确认变更所需的核对值
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkspacePolicyImpact'}
+        '400': {$ref: '#/components/responses/Error400'}
+        '401': {$ref: '#/components/responses/Error401'}
+        '403': {$ref: '#/components/responses/Error403'}
+        '404': {$ref: '#/components/responses/Error404'}
+        '409': {$ref: '#/components/responses/Error409'}
   /role-policies/{code}:
     put:
       operationId: saveWorkspaceRolePolicy
@@ -2085,7 +2111,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/WorkspacePolicyInput'}
+            schema:
+              allOf:
+              - {$ref: '#/components/schemas/WorkspacePolicyInput'}
+              - type: object
+                description: 仅配置未变化时可以省略 impactKey。影响变化返回 ROLE_IMPACT_CHANGED。
+                properties:
+                  impactKey: {type: string, pattern: '^[a-f0-9]{64}$'}
       responses:
         '200':
           description: 已生效的角色配置
@@ -3426,6 +3458,21 @@ components:
     WorkspaceMenu:
       type: string
       enum: [FILES, SHARES, APPROVALS, AUDIT_OVERVIEW, AUDIT_EVENTS, AUDIT_DENIED, TEAM_KNOWLEDGE, CAMPUS_KNOWLEDGE, ROLE_SETTINGS]
+    WorkspacePolicyImpact:
+      type: object
+      required: [accounts, changedAccounts, menuChanges, gained, lost, endingShares, impactKey]
+      properties:
+        accounts: {type: integer, minimum: 0}
+        changedAccounts: {type: integer, minimum: 0}
+        menuChanges: {type: integer, minimum: 0}
+        gained:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        lost:
+          type: object
+          additionalProperties: {type: integer, minimum: 0}
+        endingShares: {type: integer, minimum: 0}
+        impactKey: {type: string, pattern: '^[a-f0-9]{64}$'}
     WorkspacePolicyInput:
       type: object
       required: [permissions, menus, version]

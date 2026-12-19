@@ -32,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -311,7 +312,8 @@ public class ShareServiceImpl implements ShareService {
      * 同时与创建分享互斥。只终止已失去最后一份文件能力的创建者所发出的有效分享。
      */
     @Override
-    public void terminateAfterRoleChange(RequestContext call, String roleId) {
+    public Set<UUID> terminateAfterRoleChange(RequestContext call, String roleId) {
+        var ended = new HashSet<UUID>();
         var members = shares.lockMembers(roleId);
         var at = time.now();
         for (String account : members) {
@@ -324,9 +326,11 @@ public class ShareServiceImpl implements ShareService {
                 if (share.revokedReason() == null) {
                     authority.terminate(call, share.file(), share.id(), creator, null, share.download(), at);
                     shares.invalidateTickets(share.id(), null);
+                    ended.add(share.id());
                 }
             }
         }
+        return Set.copyOf(ended);
     }
 
     /** 创建者查看或管理本人分享前必须仍具有文件功能，失去该功能时返回 403。 */

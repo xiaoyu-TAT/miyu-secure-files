@@ -3,6 +3,7 @@ package com.miyu.backend.service;
 import com.miyu.backend.pojo.dto.RequestContext;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** 管理角色的菜单和功能权限。角色标识来自路径，管理员身份由认证会话提供。 */
@@ -25,8 +26,13 @@ public interface RolePolicyService {
     record Update(
             List<String> permissions, // 希望角色保留的全部功能权限代码
             List<String> menus,       // 希望在工作台显示的菜单代码
-            Long version              // 打开表单时读到的版本号，防止覆盖其他人的修改
+            Long version,             // 打开表单时读到的版本号，防止覆盖其他人的修改
+            String impactKey          // 只在确认时提交，预览时为空
     ) {}
+
+    /** 只向管理者提供去重人数和影响汇总，不披露成员身份、分享编号或文件元数据。 */
+    record Impact(int accounts, int changedAccounts, int menuChanges, Map<String,Integer> gained,
+                  Map<String,Integer> lost, int endingShares, String impactKey) {}
 
     /** 一个角色当前生效的配置，用于表单回显和保存后刷新。 */
     record Role(
@@ -47,6 +53,9 @@ public interface RolePolicyService {
 
     /** 获取完整配置和各选项的依赖关系，只允许具有管理权限的账号读取。 */
     Catalog catalog(UUID actor);
+
+    /** 在同一只读快照中预估变更的净影响，不修改角色、权限或分享。 */
+    Impact preview(UUID actor, String code, Update update);
 
     /** 按配置版本更新，拒绝越权选择、过期表单及对平台角色的修改。 */
     Role save(RequestContext call, String code, Update update);

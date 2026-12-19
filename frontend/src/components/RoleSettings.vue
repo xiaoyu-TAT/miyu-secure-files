@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, updateJson } from '../api/workflow'
+import { api, ApiError, errorMessage, submitJson, updateJson } from '../api/workflow'
 import { useWorkspaceRead } from './workspaceRead'
 import { shortcutLabels } from './workspaceNavigation'
 import RoleMatrix from './RoleMatrix.vue'
@@ -33,6 +33,17 @@ interface Draft {
   menus: string[]         // 本次准备保存的可见菜单集合
 }
 
+/** 预览只含净变化统计，不能从后台取得额外的人员或文件清单。 */
+interface Impact {
+  accounts: number
+  changedAccounts: number
+  menuChanges: number
+  gained: Record<string, number>
+  lost: Record<string, number>
+  endingShares: number
+  impactKey: string
+}
+
 interface Feedback {
   message: string;    // 当前角色的操作结果说明
   failed?: boolean;   // 是否按失败样式呈现
@@ -47,6 +58,15 @@ const matrix = computed(() => route.query.view === 'matrix')
 const selected = ref('')
 const drafts = ref<Record<string, Draft>>({})
 const saving = ref(false)
+const preview = ref<Impact>()
+const impactTitle = ref<HTMLElement>()
+let previewGeneration = 0
+function dismissImpact() {
+  preview.value = undefined
+  previewGeneration++
+}
+watch([selected, matrix], dismissImpact)
+onBeforeUnmount(dismissImpact)
 // 草稿、并发冲突和请求反馈分别归属于各角色。切换到矩阵时提交仍可能返回，
 // 不能把另一角色的成功提示或“载入最新配置”按钮带到当前表单。
 const responses = ref<Record<string, Feedback>>({})
@@ -123,6 +143,7 @@ async function load() {
 
 /** 清除已处理的提示。版本冲突必须明确重载，普通的勾选操作无法使旧版本变成新版本。 */
 function clearFeedback() {
+  dismissImpact()
   if (!feedback.value?.conflict) delete responses.value[selected.value]
 }
 
@@ -156,20 +177,34 @@ function toggleMenu(code: string, enabled: boolean) {
 /** 将复选框的原生事件转换为开关状态，便于权限和菜单共用事件处理方式。 */
 function checked(event: Event) { return (event.target as HTMLInputElement).checked }
 
-/** 保存只更新当前角色。版本冲突时保留输入，操作者可单独重载这一个角色。 */
+/** 首次提交只读影响。确认时原样带回核对值，未知结果先读回，禁止自动重复写角色。 */
 async function save() {
   const current = role.value
   if (saving.value || matrix.value || !catalog.value || !current?.editable || !dirty.value || requiredPermissions.value.length || feedback.value?.conflict) return
   saving.value = true
+  const confirmation = preview.value?.impactKey
+  const path = '/role-policies/' + encodeURIComponent(current.code)
+  const input = { ...draft.value, version: current.version }
   clearFeedback()
+  const ticket = previewGeneration
   try {
-    const fresh = await updateJson<Role>('/role-policies/' + encodeURIComponent(current.code), {
-      ...draft.value, version: current.version,
-    })
+    if (!confirmation) {
+      const summary = await submitJson<Impact>(path + '/preview', input)
+      if (ticket !== previewGeneration || selected.value !== current.code) return
+      if (!/^[0-9a-f]{64}$/.test(summary.impactKey)) throw new Error('未能核对范围，请重新预览。')
+      preview.value = summary
+      await nextTick()
+      impactTitle.value?.focus()
+      return
+    }
+    const fresh = await updateJson<Role>(path, { ...input, impactKey: confirmation })
     replaceRole(fresh)
     responses.value[current.code] = { message: fresh.name + '的配置已保存。' }
-  } catch (error) { report(current.code, error) }
-  finally { saving.value = false }
+  } catch (error) {
+    if (confirmation && (!(error instanceof ApiError) || error.status >= 500)) {
+      responses.value[current.code] = { failed: true, conflict: true, message: '未确认保存结果，请载入最新配置核对。' }
+    } else if (ticket === previewGeneration || confirmation) report(current.code, error)
+  } finally { saving.value = false }
 }
 
 /** 用服务端确认的版本同步基准和草稿，其余角色的未保存输入保持不变。 */
@@ -182,6 +217,10 @@ function replaceRole(fresh: Role) {
 /** 登录失效上报工作台。版本冲突记录到发起操作的角色，后续普通错误不能解除冲突。 */
 function report(code: string, error: unknown) {
   if (error instanceof ApiError && error.status === 401) { emit('sessionExpired'); return }
+  if (error instanceof ApiError && error.code === 'ROLE_IMPACT_CHANGED') {
+    responses.value[code] = { failed: true, message: '成员或分享的实际影响已变化。草稿已保留，请重新预览。' }
+    return
+  }
   const changed = error instanceof ApiError && error.status === 409
   responses.value[code] = {
     failed: true, conflict: changed || responses.value[code]?.conflict,
@@ -277,12 +316,29 @@ onMounted(load)
         </div>
         <p v-if="requiredPermissions.length" class="notice" role="status">要保存当前选择，还需在“业务权限”勾选{{ requiredPermissions.map(item => '「' + item.name + '」').join('、') }}。</p>
         <p v-else-if="draft.permissions.includes('USE_KNOWLEDGE') && !draft.menus.includes('TEAM_KNOWLEDGE') && !draft.menus.includes('CAMPUS_KNOWLEDGE')" class="menu-hint">已授予使用知识库的权限。要在侧栏显示入口，请在“可见菜单”勾选相应知识库。</p>
-        <p v-if="role.permissions.includes('MANAGE_FILES') && !draft.permissions.includes('MANAGE_FILES')" class="notice">
+        <p v-if="!preview && role.permissions.includes('MANAGE_FILES') && !draft.permissions.includes('MANAGE_FILES')" class="notice">
           保存后，失去文件与分享权限的成员所创建的有效分享将终止。
         </p>
         <p v-if="dirty && !draft.menus.length" class="menu-hint">保存后，仅拥有此角色的成员登录时将看到空工作区。</p>
+        <section v-if="preview" class="impact" aria-labelledby="impact-title">
+          <strong id="impact-title" ref="impactTitle" tabindex="-1">变更影响 · {{ role.name }}</strong>
+          <p>该角色有 {{ preview.accounts }} 个在用账号。合并其他角色后，{{ preview.menuChanges }} 人的菜单会变化。</p>
+          <p v-if="!preview.changedAccounts">成员的实际业务权限不变。</p>
+          <template v-else>
+            <p>{{ preview.changedAccounts }} 人的业务权限会变化，以下按功能分别计数。</p>
+            <ul>
+              <template v-for="item in permissions" :key="item.code">
+                <li v-if="preview.gained[item.code]">新增{{ item.name }} · {{ preview.gained[item.code] }} 人</li>
+                <li v-if="preview.lost[item.code]">失去{{ item.name }} · {{ preview.lost[item.code] }} 人</li>
+              </template>
+            </ul>
+          </template>
+          <p v-if="preview.endingShares" class="notice">将终止 {{ preview.endingShares }} 条分享及其凭证。恢复角色权限也不会重新启用旧分享。</p>
+          <p v-else>没有分享会被终止。</p>
+        </section>
         <p v-if="feedback" :class="feedback.failed ? 'notice' : 'success-notice'" :role="feedback.failed ? 'alert' : 'status'">{{ feedback.message }}</p>
-        <div class="workflow-actions"><button class="primary-button" :disabled="!dirty || saving || feedback?.conflict || requiredPermissions.length > 0">{{ saving ? '正在处理…' : '保存配置' }}</button>
+        <div class="workflow-actions"><button class="primary-button" :disabled="!dirty || saving || feedback?.conflict || requiredPermissions.length > 0">{{ saving ? '正在处理…' : preview ? '确认保存' : '预览影响' }}</button>
+          <button v-if="preview" type="button" class="secondary-button" @click="dismissImpact">返回编辑</button>
           <button v-if="feedback?.conflict" type="button" class="secondary-button" :disabled="saving" @click="reloadRole">载入最新配置</button>
           <button v-else-if="dirty" type="button" class="secondary-button" :disabled="saving" @click="reset(role)">还原修改</button>
         </div>
@@ -292,6 +348,10 @@ onMounted(load)
 </template>
 
 <style scoped>
+.impact { display: grid; gap: 8px; padding: 14px; border-left: 3px solid var(--accent); background: var(--raised); border-radius: 6px; }
+.impact strong { scroll-margin: 2rem; }
+.impact ul { margin: 0; padding-left: 1.25rem; }
+.impact p { margin: 0; }
 .policy-heading, .role-heading, .role-list h2 {
   display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
 }

@@ -5,6 +5,7 @@ import com.miyu.backend.pojo.vo.FilePayload;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -109,6 +110,6 @@ public interface ShareService {
     /** 按使用时的身份、邀请和分享状态复核凭证，交付预览页或允许下载的原件。 */
     FilePayload content(RequestContext call, UUID loginSession, String link, String ticket, boolean download, int page);
 
-    /** 由角色配置服务在同一事务内调用，检查受影响创建者的所有未过期分享。 */
-    void terminateAfterRoleChange(RequestContext call, String roleId);
+    /** 由角色配置服务在同一事务内调用，返回实际终止的分享编号供核对。 */
+    Set<UUID> terminateAfterRoleChange(RequestContext call, String roleId);
 }

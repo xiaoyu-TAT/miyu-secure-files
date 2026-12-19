@@ -263,3 +263,9 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 企业工作台的范围
 
 `./start.sh enterprise` 使用独立本机服务 `https://127.0.0.1:9443/api/v1`。文件、审批和分享接口与日常 HTTPS 工作台一致。角色配置选项不提供校园管理权限 `MANAGE_KNOWLEDGE` 及菜单 `CAMPUS_KNOWLEDGE`，提交这些选项返回 `400 INVALID_INPUT`。知识库范围使用既有团队范围标识，权利按当前会话和文件版本逐一计算。初始申请资格不等同于查看资格。企业清单在本地初始化，客户端不能自行登记来源。
+
+### 角色影响预览与确认
+
+1. 具备 `MANAGE_ROLES` 的会话向 `POST /role-policies/{code}/preview` 提交 `version`、`permissions`、`menus`，只读计算多角色合并后的净变化。返回 `accounts`（在用人数）、`changedAccounts`（功能有净变化的人数）、`menuChanges`（菜单变化人数）、`gained` 和 `lost`（各功能净增、减人数，零可省略）、`endingShares`（将终止的未到期分享数）、`impactKey`（本次变更的核对值）。只展示汇总，不写入审计。
+2. `PUT /role-policies/{code}` 的实际变更必须一并提交 `impactKey`。相同配置仍可无副作用地返回当前结果。角色版本冲突为 `409 ROLE_POLICY_CHANGED`，未核对或影响已变化为 `409 ROLE_IMPACT_CHANGED`。后者应保留草稿重新预览。禁止变更固定平台角色，越权 403，输入不合法 400，目标不存在 404。
+3. 预览核对值绑定操作者、角色、提交版本和选项、实际受影响的账号、功能、菜单及分享集合，不能用于认证。保存时锁定角色和相关账号后重算，实际终止的分享与预览不符时整个事务回滚。

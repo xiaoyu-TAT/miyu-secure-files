@@ -3,12 +3,15 @@ package com.miyu.backend.service.impl;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.repository.RolePolicyRepository;
+import com.miyu.backend.repository.ShareRepository;
+import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.repository.RolePolicyRepository.RoleRow;
 import com.miyu.backend.service.RolePolicyService;
 import com.miyu.backend.service.ShareService;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
@@ -37,9 +40,13 @@ public class RolePolicyServiceImpl implements RolePolicyService {
     private final RolePolicyRepository policies;
     private final ShareService shares;
     private final boolean enterprise;
+    private final ShareRepository shareRows;
+    private final BusinessTime time;
 
-    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares,
+    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares, ShareRepository shareRows, BusinessTime time,
             @Value("${miyu.https.enterprise-demo:false}") boolean enterprise) {
+        this.shareRows = shareRows;
+        this.time = time;
         this.enterprise = enterprise;
         this.policies = policies;
         this.shares = shares;
@@ -56,17 +63,24 @@ public class RolePolicyServiceImpl implements RolePolicyService {
                 MENUS.stream().filter(item -> !enterprise || !item.code().equals("CAMPUS_KNOWLEDGE")).toList());
     }
 
-    /**
-     * 在角色行锁内核对版本。整组替换和变更审计共享事务，旧版本不能覆盖已提交的设置。
-     * 允许隐藏某个有权使用的菜单，也允许角色仅登录而没有任何工作台。
-     */
+    /** 预览与保存的校验共用允许列表及同一套多角色合并逻辑。 */
     @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Role save(RequestContext call, String code, Update update) {
-        requireManager(call.actorId());
-        var row = policies.lockRole(code)
-                .orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
-        code = row.code();
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Impact preview(UUID actor, String code, Update update) {
+        requireManager(actor);
+        var row = policies.get(code).orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
+        validateTarget(row, update);
+        return impact(actor, view(row), update).summary();
+    }
+
+    private RoleImpact impact(UUID actor, Role previous, Update next) {
+        var ending = previous.permissions().contains("MANAGE_FILES") && !next.permissions().contains("MANAGE_FILES")
+                ? policies.endingShares(previous.code(), time.now()) : Set.<UUID>of();
+        return RoleImpact.compute(actor, previous, next, policies.otherRoles(previous.code()), ending);
+    }
+
+    private void validateTarget(RoleRow row, Update update) {
+        String code = row.code();
         if (PLATFORM.equals(code)) throw new FileWorkflowException(403, "FORBIDDEN");
         validate(update);
         // 工作台能力由服务端限定。即使手工填入校园选项也不能开启额外的数据范围。
@@ -74,20 +88,39 @@ public class RolePolicyServiceImpl implements RolePolicyService {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }
         if (row.version() != update.version()) throw new FileWorkflowException(409, "ROLE_POLICY_CHANGED");
+    }
+
+    /** 以角色、成员、文件、分享的顺序加锁。影响或终止结果有变化时回滚整个配置事务。 */
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Role save(RequestContext call, String code, Update update) {
+        requireManager(call.actorId());
+        var row = policies.lockRole(code).orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
+        code = row.code();
+        validateTarget(row, update);
         // 比较集合而非前端提交顺序。仅调整顺序不算策略变更，无须增加版本或追加审计。
         Role previous = view(row);
         if (new HashSet<>(previous.permissions()).equals(new HashSet<>(update.permissions()))
                 && new HashSet<>(previous.menus()).equals(new HashSet<>(update.menus()))) return previous;
 
+        // 与创建分享及其他角色变更使用同一批账号锁。复算后还要核对实际终止集合以覆盖并发撤销。
+        shareRows.lockMembers(code);
+        requireManager(call.actorId());
+        var checked = impact(call.actorId(), previous, update);
+        if (!checked.summary().impactKey().equals(update.impactKey())) throw impactChanged();
         long version = row.version() + 1;
         policies.replace(code, update.permissions(), update.menus(), version);
         if (previous.permissions().contains("MANAGE_FILES") && !update.permissions().contains("MANAGE_FILES")) {
             // 一个账号可能持有多个角色。交给分享服务按账号复核所有角色，避免误撤仍有资格的分享。
-            shares.terminateAfterRoleChange(call, code);
+            if (!shares.terminateAfterRoleChange(call, code).equals(checked.ending())) throw impactChanged();
         }
         // 审计保留当时已生效的完整选择，即使后续多次改动，仍能查明该版本授予了哪些能力。
         policies.audit(call, code, version);
         return view(new RoleRow(code, row.name(), version));
+    }
+
+    private static FileWorkflowException impactChanged() {
+        return new FileWorkflowException(409, "ROLE_IMPACT_CHANGED");
     }
 
     /** 对路径以外的全部选项执行允许列表及依赖校验；勾选菜单永远不会自动增加权限。 */
