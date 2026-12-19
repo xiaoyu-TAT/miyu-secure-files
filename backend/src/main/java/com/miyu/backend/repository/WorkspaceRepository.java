@@ -20,6 +20,29 @@ public class WorkspaceRepository {
     private final JdbcClient db;
     public WorkspaceRepository(JdbcClient db) { this.db = db; }
 
+    /** 分组投影不含成员和文件元信息。代码限定在密级或申请状态的数据库枚举中。 */
+    public record Group(String key, long count) {}
+
+    /** 按直接查看权判断，每个有效文件仅计一次。重复授权及独立下载权均不能扩大查看统计。 */
+    public java.util.List<Group> fileCounts(UUID actor, LocalDateTime observed) {
+        return db.sql("""
+                SELECT f.security_level, COUNT(*) FROM file_entries f
+                WHERE f.state='ACTIVE' AND f.kind='FILE' AND (f.owner_id=? OR EXISTS (
+                    SELECT 1 FROM file_acl g WHERE g.file_id=f.id AND g.subject_id=?
+                      AND g.revoked_at IS NULL AND g.expires_at>?
+                      AND JSON_CONTAINS(g.permissions,JSON_QUOTE('VIEW'))))
+                GROUP BY f.security_level
+                """).params(text(actor), text(actor), observed)
+                .query((r, n) -> new Group(r.getString(1), r.getLong(2))).list();
+    }
+
+    /** 已在服务层核对审批权限。本人范围只取当前账号，全部状态均沿用申请本身的结果。 */
+    public java.util.List<Group> requestCounts(UUID actor, boolean review) {
+        return db.sql("""
+                SELECT status, COUNT(*) FROM access_requests WHERE (? OR applicant_id=?) GROUP BY status
+                """).params(review, text(actor)).query((r, n) -> new Group(r.getString(1), r.getLong(2))).list();
+    }
+
     /** 条目结构快照，无原文和文件存储位置。 */
     public record Entry(UUID id, UUID parent, String name, String kind, String level, UUID version, Instant updated) {
         public boolean folder() { return "FOLDER".equals(kind); }

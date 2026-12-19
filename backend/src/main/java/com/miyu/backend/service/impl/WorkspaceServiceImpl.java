@@ -44,6 +44,23 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         this.time = time;
     }
 
+    /** 鉴权与列表一致。每张图只查一次，用固定键补齐零值，避免失败数据被误算成 0%。 */
+    @Override
+    public Summary summary(RequestContext call, String scope) {
+        if (!List.of("FILES", "MINE", "REVIEW").contains(scope)) throw new FileWorkflowException(400, "INVALID_INPUT");
+        boolean review = "REVIEW".equals(scope);
+        access.requirePermission(call, review ? "APPROVE_ACCESS" : "MANAGE_FILES");
+        boolean byLevel = "FILES".equals(scope);
+        var keys = byLevel ? List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED")
+                : List.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN", "CLOSED");
+        var counts = new java.util.LinkedHashMap<String,Long>();
+        keys.forEach(key -> counts.put(key, 0L));
+        var result = byLevel ? workspace.fileCounts(call.actorId(), time.now())
+                : workspace.requestCounts(call.actorId(), review);
+        result.forEach(row -> counts.put(row.key(), row.count()));
+        return new Summary(scope, result.stream().mapToLong(WorkspaceRepository.Group::count).sum(), counts);
+    }
+
     @Override
     public FileView create(RequestContext call, UUID parent, String name, String level) {
         var owner = access.requireUploadActor(call, "FILE_FOLDER_CREATED");

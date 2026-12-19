@@ -2,6 +2,7 @@
  * 五岗位的只读界面验收。拦截全部请求，只有本机编译产物与合成响应可以进入页面。
  * 默认不写截图。需要检查布局时将 MIYU_BROWSER_EVIDENCE_DIRECTORY 指向本地忽略目录。
  */
+import { workspaceTotals } from './workspace-fixtures.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdir } from 'node:fs/promises'
@@ -97,6 +98,11 @@ class RolePage {
       if (path === '/directory/users') return send([])
       if (path === '/file-capabilities') return send({ approvalDefaultDays: 7, allowedExtensions: ['pdf'], attachmentOnlyExtensions: [] })
       if (path === '/role-policies' && can('ROLE_SETTINGS')) return send({ roles, permissions, menus })
+      if (path === '/workspace/summary') {
+        const scope = searchParams.get('scope')
+        if (!can(scope === 'REVIEW' ? 'APPROVALS' : 'FILES')) return reject()
+        return send(workspaceTotals(scope, scope === 'FILES' ? files : requests))
+      }
       if (path === '/files' && can('FILES')) {
         const level = searchParams.get('securityLevel')
         return send(paginate(files.filter(item => !level || item.securityLevel === level), searchParams))

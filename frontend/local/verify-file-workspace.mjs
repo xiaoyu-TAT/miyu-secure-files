@@ -1,4 +1,5 @@
 /** 用 Firefox 打开编译后的工作台。所有路由都由本机夹具返回，便于单独控制失败、迟到和已提交后丢失回执。 */
+import { workspaceTotals } from './workspace-fixtures.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -125,6 +126,15 @@ async function prepare(context) {
     if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES'] })
     if (path === '/knowledge-bases') return json([{ id: 'hutb-public', name: '校园知识库', manage: false, canRead: true },
       { id: 'team', name: '团队知识库', manage: false, canRead: true }])
+    if (path === '/workspace/summary') {
+      const scope = url.searchParams.get('scope')
+      if (scope === 'FILES') {
+        if (state.partialFailure) return json({message:'合成统计故障'}, 503)
+        if (state.largeTotals) return json({scope, total:100001, counts:{ PUBLIC:1, INTERNAL:100000, CONFIDENTIAL:0, RESTRICTED:0 }})
+        return json(workspaceTotals(scope, state.person === owner ? files : [memberFile]))
+      }
+      return json(workspaceTotals(scope, state.person === owner ? requests : []))
+    }
     if (path === '/access-requests') return state.requestFailure ? json({message:'合成申请查询故障'}, 503) : json(paginate(url, state.person === owner
       ? requests.filter(row => !url.searchParams.has('status') || row.status === url.searchParams.get('status')) : []))
     if (path.startsWith('/access-requests/')) {
@@ -150,12 +160,6 @@ async function prepare(context) {
       if (term === '过期') return json({code:'UNAUTHENTICATED',message:'会话失效'}, 401)
       if (state.fileFailure) return json({message:'合成查询故障'}, 503)
       const level = url.searchParams.get('securityLevel')
-      if (state.partialFailure && level === 'PUBLIC' && url.searchParams.get('size') === '1') {
-        return json({message:'合成单项统计故障'}, 503)
-      }
-      if (state.largeTotals && level && url.searchParams.get('size') === '1') {
-        return json({ page: 1, size: 1, items: [], total: { PUBLIC: 1, INTERNAL: 100000 }[level] ?? 0 })
-      }
       const scope = url.searchParams.get('scope')
       const rows = (state.person === owner ? files : [memberFile]).filter(file => file.name.includes(term) &&
         (!level || file.securityLevel === level) && (scope === 'ALL' || (scope === 'MINE') === (file.owner.id === state.person.id)))
@@ -289,6 +293,8 @@ async function exercise(page, state, routes) {
   // 任意密级读取失败时，隐藏不完整的占比并允许单独重试，正常列表继续可用。
   const total = page.getByRole('img', { name: '可访问文件共 21 份' })
   await total.waitFor()
+  assert(routes.some(r => r.path === '/workspace/summary' && r.query.includes('scope=FILES')))
+  assert(!routes.some(r => r.path === '/files' && new URLSearchParams(r.query).get('size') === '1'))
   state.partialFailure = true
   await button('刷新可访问文件的密级分布').click()
   await button('重试统计').waitFor()

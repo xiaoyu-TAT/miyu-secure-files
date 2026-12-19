@@ -24,6 +24,12 @@ public class WorkspaceController {
     private final WorkspaceService service;
     public WorkspaceController(WorkspaceService service) { this.service = service; }
 
+    /** 仅以会话中的身份做分组计数，禁止从查询参数指定统计对象。 */
+    @GetMapping("/workspace/summary")
+    WorkspaceService.Summary summary(@RequestParam String scope, HttpServletRequest request) {
+        return service.summary(LocalWebConfiguration.call(request), scope);
+    }
+
     public record FolderInput(String name, String securityLevel, UUID parentId) {}
 
     @PostMapping("/folders")

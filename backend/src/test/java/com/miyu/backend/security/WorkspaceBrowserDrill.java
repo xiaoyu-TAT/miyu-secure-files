@@ -40,6 +40,8 @@ class WorkspaceBrowserDrill {
     @Autowired ObjectMapper json;
     @Autowired IntegrityService checks;
     @Autowired RolePolicyService roles;
+    @Autowired com.miyu.backend.service.ShareService shares;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
 
     private long count(String sql) { return db.sql(sql).query(Long.class).single(); }
 
@@ -52,6 +54,16 @@ class WorkspaceBrowserDrill {
         assertThat(options.permissions()).noneMatch(p -> p.code().equals("MANAGE_KNOWLEDGE"));
         assertThat(options.menus()).noneMatch(m -> m.code().equals("CAMPUS_KNOWLEDGE"));
 
+        if ("scale".equals(env.getRequiredProperty("MIYU_BROWSER_PHASE"))) {
+            var workload = new ShareScaleFixture(db, transactions, shares);
+            for (int size : List.of(100, 1000, 10000)) {
+                long queries = workload.populateAndCount(size);
+                var report = drive(size);
+                assertThat(report).matches("[0-9]+ [0-9]+ [0-9]+");
+                System.out.println("SCALE " + size + " " + queries + " " + report);
+            }
+            return;
+        }
         if ("prepare".equals(env.getRequiredProperty("MIYU_BROWSER_PHASE"))) {
             var file = db.sql("SELECT id FROM file_entries WHERE owner_id=? ORDER BY id LIMIT 1")
                     .param(LocalDemoAccounts.UPLOAD_EMPLOYEE).query(String.class).single();
@@ -68,9 +80,15 @@ class WorkspaceBrowserDrill {
         }
         assertThat(count("SELECT COUNT(*) FROM integrity_checks WHERE status='VERIFIED'")).isOne();
 
+        assertThat(drive(0)).isEqualTo("passed");
+    }
+
+    /** 普通演练与可选的分享测量共用一次性浏览器身份。测量只使用文件所有者。 */
+    private String drive(int rows) throws Exception {
         // 口令不离开 JVM。每一份刷新凭据仅在子进程标准输入中传递一次，不使用命令行、文件或日志。
         var cookies = new LinkedHashMap<String,String>();
         for (String key : List.of("OWNER","APPLICANT","ADMIN","AUDITOR","SUPERADMIN")) {
+            if (rows > 0 && !"OWNER".equals(key)) continue;
             var name = key.toLowerCase(Locale.ROOT);
             var login = sessions.login(name, null, env.getRequiredProperty("MIYU_DEMO_" + key),
                     false, UUID.randomUUID(), "127.0.0.1");
@@ -85,14 +103,14 @@ class WorkspaceBrowserDrill {
         var browser = driver.start();
         try {
             try (var stdin = browser.getOutputStream()) {
-                stdin.write(json.writeValueAsBytes(Map.of("port", port, "roles", cookies)));
+                stdin.write(json.writeValueAsBytes(Map.of("port", port, "roles", cookies, "rows", rows)));
             }
-            assertThat(browser.waitFor(180, TimeUnit.SECONDS)).isTrue();
+            assertThat(browser.waitFor(rows > 0 ? 900 : 180, TimeUnit.SECONDS)).isTrue();
             var result = new String(browser.getInputStream().readNBytes(256), StandardCharsets.US_ASCII).strip();
             // 只转发固定步骤代码，浏览器异常可能包含地址、身份和表单内容。
             if (result.matches("[a-z0-9_ -]{1,100}")) System.out.println("WORKSPACE_STATUS " + result);
             assertThat(browser.exitValue()).isZero();
-            assertThat("passed".equals(result)).isTrue();
+            return result.matches("[a-z0-9_ -]{1,100}") ? result : "invalid";
         } finally { if (browser.isAlive()) browser.destroyForcibly(); }
     }
 }

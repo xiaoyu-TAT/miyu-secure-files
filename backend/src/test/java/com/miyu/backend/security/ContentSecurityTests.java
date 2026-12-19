@@ -168,6 +168,45 @@ class ContentSecurityTests {
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
     }
 
+    /** 分布不能通过切换范围查看他人数据。目录、独立邀请及到期授权均不计入当前可读文件。 */
+    @Test
+    void groupsOnlyAccessibleFilesAndAllRequestStates() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var me = login(reader);
+        var issuer = login(owner);
+        var reviewer = login(approver);
+        String path = "/api/v1/workspace/summary";
+        send(me, get(path).param("scope", "REVIEW"),403);
+        send(me, get(path).param("scope", "OTHER"),400);
+        send(login(auditor), get(path).param("scope", "FILES"),403);
+        var mine = send(me, get(path).param("scope","MINE"),200);
+        assertThat(mine.path("counts").size()).isEqualTo(5);
+        assertThat(mine.path("total").asInt()).isZero();
+        send(issuer, post("/api/v1/folders").contentType("application/json")
+                .content("{\"name\":\"汇总测试\",\"securityLevel\":\"INTERNAL\"}"),201);
+        file = files.upload(call(owner),"合成分组.txt",BODY,"INTERNAL", reader);
+        invite("PREVIEW");
+        assertThat(send(me,get(path).param("scope","FILES"),200).path("total").asInt()).isZero();
+        assertThat(send(issuer,get(path).param("scope","FILES"),200).path("total").asInt()).isOne();
+        var before = send(reviewer, get(path).param("scope","REVIEW"),200);
+        var first = accessRequests.request(call(reader),file.id(),true,false,"合成申请");
+        accessRequests.withdraw(call(reader), first);
+        accessRequests.request(call(reader),file.id(),true,false,"合成复核");
+        send(issuer, post("/api/v1/files/" + file.id() + "/acl").contentType("application/json")
+                .content("{\"subjectType\":\"USER\",\"subjectId\":\"" + reader + "\",\"permissions\":[\"VIEW\"],\"expiresAt\":\"" + EXPIRY + "\"}"),201);
+        var review = send(reviewer, get(path).param("scope","REVIEW"),200);
+        assertThat(review.path("total").asInt()).isEqualTo(before.path("total").asInt() + 2);
+        var now = send(me, get(path).param("scope","MINE"),200);
+        assertThat(now.path("counts").path("WITHDRAWN").asInt()).isOne();
+        assertThat(now.path("counts").path("CLOSED").asInt()).isOne();
+        assertThat(send(issuer, get(path).param("scope","MINE"),200).path("total").asInt()).isZero();
+        var visible = send(me, get(path).param("scope","FILES"),200);
+        assertThat(visible.path("counts").path("INTERNAL").asInt()).isOne();
+        assertThat(visible.toString()).doesNotContain(file.id().toString(), file.name());
+        when(clock.instant()).thenReturn(EXPIRY);
+        assertThat(send(me, get(path).param("scope","FILES"),200).path("total").asInt()).isZero();
+    }
+
     /** 同一人、同一文件，普通请求可读。错误版本、未登记来源及缺版本条件均不得交付正文。 */
     @Test
     void previewDownloadAndDetailsRespectPageVersion() throws Exception {

@@ -19,7 +19,7 @@ const positions = new WeakMap<Profile, WorkspacePosition>()
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, securityLevelNames, setFavorite } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames, setFavorite, requestStates } from '../api/workflow'
 import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceDistribution from './WorkspaceDistribution.vue'
@@ -53,6 +53,7 @@ const scope = computed<Scope>(() => {
 })
 const parent = computed(() => scope.value === 'PERSONAL' && typeof route.query.folder === 'string' ? route.query.folder : null)
 const heading = computed(() => tab.value === 'requests' ? '我的申请' : headings[scope.value])
+const summaryRevision = ref(0)
 const editor = ref<{ item?: FileView }>()
 const changing = ref('')
 const note = ref('')
@@ -69,6 +70,8 @@ function loadPath() {
 /** 编辑完成后回读当页。移走最后一项时由分页方法回到上一页。 */
 async function saved(message: string, trashed = false, folder?: string) {
   savedTarget.value = { folder, trash: trashed }
+  // 回收会改变在用文件分布。仅改名或移动目录时保留现有统计和焦点。
+  if (trashed) summaryRevision.value++
   editor.value = undefined
   note.value = message
   actionError.value = ''
@@ -104,7 +107,6 @@ async function favorite(item: FileView) {
 const level = ref(position.level)
 const status = ref(position.status)
 const order = ref(position.order)
-const requestStates = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'CLOSED']
 
 /** 根据当前分页区域选择标题，筛选生效后让键盘用户能从新结果开头继续操作。 */
 function focusList() {
@@ -148,7 +150,7 @@ async function findFiles(page = position.filePage) {
   position.filePage = page
   const term = position.search
   const params = new URLSearchParams({ scope: scope.value, q: term, sort: order.value })
-  if (scope.value === 'MINE') params.set('kind', 'FILE')
+  if (scope.value === 'MINE' || scope.value === 'ALL') params.set('kind', 'FILE')
   if (parent.value) params.set('parentId', parent.value)
   if (level.value) params.set('securityLevel', level.value)
   const result = await readFiles(signal => loadPage<FileView>('/files?' + params, page, signal))
@@ -405,7 +407,7 @@ onBeforeUnmount(() => { active = false })
   <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"
     @saved="saved" @session-expired="sessionExpired" />
   <div v-if="scope === 'ALL' && !requestId" v-show="!uploadOpen" class="panel file-overview">
-    <WorkspaceDistribution :mode="tab" :selected="tab === 'files' ? level : status" @select="selectGroup" @session-expired="sessionExpired" />
+    <WorkspaceDistribution :key="summaryRevision" :mode="tab" :selected="tab === 'files' ? level : status" @select="selectGroup" @session-expired="sessionExpired" />
     <section v-if="tab === 'files'" class="recent-requests" aria-label="最近提交的申请">
       <div class="panel-heading">
         <h2>最近提交的申请</h2>

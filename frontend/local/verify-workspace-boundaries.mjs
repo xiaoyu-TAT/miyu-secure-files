@@ -1,5 +1,10 @@
 /** 向真实页面提供受控的合成 API 响应，验证分页边界、并发审批及权限变化期间的迟到结果。 */
+import { workspaceTotals } from './workspace-fixtures.mjs'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { resolve, extname, basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 const stamp = '2026-12-05T16:00:00.000Z'
 const actor = { id: 'reviewer', name: '合成审核员' }
@@ -65,6 +70,9 @@ export async function verifyWorkspaceBoundaries(context, origin) {
         ? json(route, { message: '暂时不可用' }, 503) : json(route, summary)
       if (path === '/knowledge-bases' || path === '/directory/users') return json(route, [])
       if (path === '/file-capabilities') return json(route, oldCapabilities ? {} : { approvalDefaultDays: 7 })
+      if (path === '/workspace/summary' && params.get('scope') === 'REVIEW') {
+        return json(route, workspaceTotals('REVIEW', [...queue, ...reviewHistory.values()]))
+      }
       if (path === '/access-requests' && params.get('scope') === 'REVIEW') {
         const state = params.get('status')
         const rows = [...queue, ...reviewHistory.values()].filter(row => !state || row.status === state)
@@ -258,4 +266,25 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     assert.equal(failed,'')
     console.log('受控 Firefox 回归通过：21 笔审批、并发回执、旧能力、自审、51 条上海日期筛选、联查返回、失败重试、重复申请、等效权限和切换文件。')
   } finally { lateDownload(); await page.close() }
+}
+
+/** 也可直接在构建产物上运行。由 verify-browser 导入时沿用该脚本的独立浏览器配置。 */
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const dist = process.env.MIYU_FRONTEND_DIST ?? fileURLToPath(new URL('../dist', import.meta.url))
+  const origin = 'https://workspace.test'
+  const { firefox } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
+  const browser = await firefox.launch()
+  try {
+    const context = await browser.newContext({ locale:'zh-CN', timezoneId:'Asia/Shanghai', reducedMotion:'reduce' })
+    context.setDefaultTimeout(6500)
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url())
+      if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+      const file = url.pathname.startsWith('/assets/') ? 'assets/' + basename(url.pathname) : 'index.html'
+      await route.fulfill({ body:await readFile(resolve(dist,file)), contentType:{
+        '.css':'text/css', '.js':'application/javascript', '.svg':'image/svg+xml', '.html':'text/html', '.webp':'image/webp',
+      }[extname(file)] })
+    })
+    await verifyWorkspaceBoundaries(context, origin)
+  } finally { await browser.close() }
 }

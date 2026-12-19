@@ -41,6 +41,25 @@ export interface FileView {
   requestApplicantId: string | null;  // 被指定可申请访问的账号编号，未指定时为 null
 }
 
+/** 固定分组构成完整分母。遗漏状态或部分故障应允许重试，不渲染失真的占比。 */
+export const requestStates = ['PENDING','APPROVED','REJECTED','WITHDRAWN','CLOSED'] as const
+export interface WorkspaceSummary {
+  scope: 'FILES' | 'MINE' | 'REVIEW'
+  total: number
+  counts: Record<string, number>
+}
+
+export async function workspaceSummary(scope: WorkspaceSummary['scope'], signal: AbortSignal) {
+  const result = await api<WorkspaceSummary>('/workspace/summary?scope=' + scope, { signal })
+  const keys = scope === 'FILES' ? Object.keys(securityLevelNames) : requestStates
+  if (result.scope !== scope || !Number.isSafeInteger(result.total) || !result.counts ||
+    !keys.every(key => Number.isSafeInteger(result.counts[key]) && result.counts[key] >= 0) ||
+    keys.reduce((sum, key) => sum + result.counts[key], 0) !== result.total) {
+    throw new Error('统计数据暂不可用。')
+  }
+  return result
+}
+
 /** 由服务端下发的上传、分享、审批和分级配置。页面用它提示限制，提交时仍由服务端判定。 */
 export interface Capabilities {
   maxUploadBytes: number;               // 单个文件允许的最大字节数

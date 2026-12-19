@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { api, securityLevelNames, type Page, type SecurityLevel } from '../api/workflow'
+import { workspaceSummary, requestStates, securityLevelNames, type SecurityLevel } from '../api/workflow'
 import { useWorkspaceRead } from './workspaceRead'
 import { displayRatio, requestStateText } from './workflowLabels'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 
 /**
  * 仅在打开相应视图时读取统计。文件按当前账号的可见范围，申请一律按本人查询。
- * 服务端先鉴权再分页。每类只请求最小页，取 total 后不保留行内容。
+ * 服务端先鉴权再一次性汇总，统计接口不会返回任何文件名或申请明细。
  * 统计独立于下方搜索和页码，任意一项失败都不能用缺失分母计算占比。
  */
 const props = defineProps<{
@@ -23,7 +23,7 @@ const levels = Object.keys(securityLevelNames) as SecurityLevel[]
 const colors = ['blue', 'accent', 'amber', 'danger']
 const options = computed(() => props.mode === 'files'
   ? levels.map((key, index) => ({ key, label: securityLevelNames[key], color: colors[index] }))
-  : ['PENDING', 'APPROVED', 'REJECTED'].map((key, index) => ({ key, label: requestStateText(key), color: ['amber', 'accent', 'danger'][index] })))
+  : requestStates.map((key, index) => ({ key, label: requestStateText(key), color: ['amber', 'accent', 'danger', 'blue', 'quiet'][index] })))
 const heading = computed(() => props.mode === 'files' ? '可访问文件的密级分布' : '申请状态分布')
 const number = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumSignificantDigits: 3 })
@@ -40,14 +40,14 @@ const groups = computed(() => {
   })
 })
 
-/** 按选项顺序并行取各组总数。校验非负整数后统一交给图表，避免部分失败时偏大显示其他分类。 */
+/** 切换工作台会使上次分布失效，保留本轮的列顺序并与列表独立重试。 */
 function load() {
-  const base = props.mode === 'files' ? '/files?scope=ALL&securityLevel=' : '/access-requests?scope=MINE&status='
-  return read(signal => Promise.all(options.value.map(async option => {
-    const result = await api<Page<unknown>>(base + option.key + '&page=1&size=1', { signal })
-    if (!Number.isSafeInteger(result.total) || result.total < 0) throw new Error('统计数据暂不可用。')
-    return result.total
-  })))
+  const scope = props.mode === 'files' ? 'FILES' : 'MINE'
+  const columns = options.value
+  return read(async signal => {
+    const result = await workspaceSummary(scope, signal)
+    return columns.map(option => result.counts[option.key])
+  })
 }
 watch(() => props.mode, load, { immediate: true })
 </script>

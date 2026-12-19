@@ -9,6 +9,9 @@ import com.miyu.backend.pojo.vo.FileInfo;
 import com.miyu.backend.pojo.vo.FilePayload;
 import com.miyu.backend.repository.ShareRepository;
 import com.miyu.backend.repository.ShareRepository.Locator;
+import com.miyu.backend.repository.ShareRepository.Listing;
+import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import com.miyu.backend.security.ShareAuthority;
 import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.service.ShareService;
@@ -128,26 +131,39 @@ public class ShareServiceImpl implements ShareService {
         return new Created(view(share, target, "ACTIVE", null), token);
     }
 
-    /** 查询本人发出的分享，先按同一时间点计算并筛选状态，再分页。页码、每页条数或状态非法时返回 400。 */
+    /** 只读快照内统一文件权限、状态及邀请。指定状态时必须先筛选，历史不足一页仍返回正确总数。 */
     @Override
+    @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true)
     public Page list(RequestContext call, String status, int page, int size) {
         if (page < 1 || size < 1 || size > 100 || (status != null && !STATUSES.contains(status))) throw error(400, "INVALID_INPUT");
         requireFilePermission(call);
+        UUID actor = call.actorId();
         var observed = time.now();
-        var mine = shares.findByCreator(call.actorId());
-        // 列表按观察时点计算状态。详情和所有写操作在文件锁内保存创建者失权终止。
-        record Listing(
-                Share share,      // 创建者名下的一条分享
-                ShareTarget file, // 该分享对应的当前文件信息
-                String status     // 列表统一观察时刻计算出的状态
-        ) {}
-        var entries = mine.stream().map(share -> {
-            var file = findFile(share.file(), false);
-            return new Listing(share, file, status(share, file, observed, false));
-        }).filter(entry -> status == null || status.equals(entry.status())).toList();
-        var items = entries.stream().skip((long) (page - 1) * size).limit(size).map(entry ->
-                view(entry.share(), entry.file(), entry.status(), reason(entry.share(), entry.status()))).toList();
-        return new Page(items, page, size, entries.size());
+        long offset = (long) (page - 1) * size;
+        var rows = shares.listByCreator(actor, status != null, offset, size);
+        // 成员身份来自同一会话。仅非所有者需要证明分享创建起每个动作均连续覆盖。
+        var delegated = rows.stream().filter(r -> !actor.equals(r.file().info().owner())
+                && r.share().revokedReason() == null && observed.isBefore(r.share().expiry()))
+                .map(r -> r.share().file()).collect(Collectors.toSet());
+        var histories = authority.listingHistory(delegated, actor);
+        record Entry(Listing row, String state) {}
+        var matches = rows.stream().map(row -> {
+            var share = row.share();
+            String state = classify(share, row.file(), observed, false, () -> actor.equals(row.file().info().owner())
+                    || ShareAuthority.covered(histories.getOrDefault(share.file(), List.of()), share.download(),
+                                             share.created(), observed));
+            return new Entry(row, state);
+        }).filter(e -> status == null || status.equals(e.state())).toList();
+        long total = status == null ? shares.countByCreator(actor) : matches.size();
+        var selected = status == null ? matches : matches.stream().skip(offset).limit(size).toList();
+        var invitations = shares.pageInvitations(selected.stream().map(e -> e.row().share().id()).toList());
+        var items = selected.stream().map(entry -> {
+            var row = entry.row();
+            var share = row.share();
+            return view(share, row.file(), entry.state(), reason(share, entry.state()), row.passwordRequired(),
+                    invitations.getOrDefault(share.id(), List.of()));
+        }).toList();
+        return new Page(items, page, size, total);
     }
 
     /** 在文件与分享均已加锁时回读创建者详情，检查并记录创建者失权引发的终止。 */
@@ -297,11 +313,16 @@ public class ShareServiceImpl implements ShareService {
      * 最后一次领取会用完额度，已领到的凭证仍须能在有效期内使用，因此只对新领取检查额度。
      */
     private String status(Share share, ShareTarget target, LocalDateTime now, boolean existingTicket) {
+        return classify(share, target, now, existingTicket, () -> authority.continuous(share.file(),
+                target.info().owner(), share.creator(), share.download(), share.created(), now));
+    }
+
+    /** 列表与实时交付使用相同优先级。只有创建者资格的取数方式不同，已撤销或到期时不触发回查。 */
+    private static String classify(Share share, ShareTarget target, LocalDateTime now, boolean existingTicket,
+                                   BooleanSupplier continuous) {
         if (share.revokedReason() != null) return "REVOKED";
         if (!now.isBefore(share.expiry())) return "EXPIRED";
-        if (!authority.continuous(share.file(), target.info().owner(), share.creator(), share.download(), share.created(), now)) {
-            return "REVOKED";
-        }
+        if (!continuous.getAsBoolean()) return "REVOKED";
         if (!target.allowed()) return "UNAVAILABLE";
         if (!existingTicket && share.exhausted()) return "EXHAUSTED";
         return "ACTIVE";
@@ -366,10 +387,15 @@ public class ShareServiceImpl implements ShareService {
 
     /** 将受邀记录和 UTC 时间转换为创建者使用的详情。口令只返回是否启用，不暴露校验值。 */
     private View view(Share share, ShareTarget target, String status, String reason) {
-        var invitees = shares.invitations(share.id()).stream()
+        return view(share, target, status, reason, share.passwordHash() != null, shares.invitations(share.id()));
+    }
+
+    private View view(Share share, ShareTarget target, String status, String reason, boolean passwordRequired,
+                      List<ShareRepository.Invite> invitations) {
+        var invitees = invitations.stream()
                 .map(row -> new Invitation(row.invitee(), instant(row.revokedAt()))).toList();
         return new View(share.id(), share.file(), target.info().name(), instant(share.created()), instant(share.expiry()),
-                status, "INVITED", share.permission(), share.watermark(), share.passwordHash() != null,
+                status, "INVITED", share.permission(), share.watermark(), passwordRequired,
                 share.used(), share.max(), reason, invitees);
     }
 

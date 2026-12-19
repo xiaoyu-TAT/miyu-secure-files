@@ -5,6 +5,9 @@ import com.miyu.backend.pojo.entity.ShareInterval;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -36,18 +39,33 @@ public class ShareAuthorityRepository {
             LocalDateTime created  // 分享创建时间，也是授权连续性检查的起点
     ) {}
 
-    /** 读取创建者对指定文件的全部授权区间。若提前撤销，实际截止时刻取撤销时间与原截止时间中的较早值。 */
+    /** 提前撤销时截止时间取较早者。两种查询复用相同投影，按起点排序后交给授权策略。 */
+    private static final String INTERVALS = """
+            SELECT file_id,created_at,LEAST(expires_at,COALESCE(revoked_at,expires_at)) AS until_at,
+                JSON_CONTAINS(permissions, JSON_QUOTE('VIEW')) AS may_view,
+                JSON_CONTAINS(permissions, JSON_QUOTE('SHARE')) AS may_share,
+                JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD')) AS may_download
+            FROM file_acl WHERE subject_id=:creator
+            """;
+
     public List<ShareInterval> history(UUID file, UUID creator) {
-        return db.sql("""
-                SELECT created_at, LEAST(expires_at, COALESCE(revoked_at, expires_at)) AS until_at,
-                    JSON_CONTAINS(permissions, JSON_QUOTE('VIEW')) AS may_view,
-                    JSON_CONTAINS(permissions, JSON_QUOTE('SHARE')) AS may_share,
-                    JSON_CONTAINS(permissions, JSON_QUOTE('DOWNLOAD')) AS may_download
-                FROM file_acl WHERE file_id = ? AND subject_id = ?
-                ORDER BY created_at, id
-                """).params(file.toString(), creator.toString()).query((row, index) -> new ShareInterval(
+        return histories(Set.of(file), creator).getOrDefault(file, List.of());
+    }
+
+    /** 仅对非所有者的分享取授权历史。大范围筛选用关联查询，避免生成数万个占位符。 */
+    public Map<UUID,List<ShareInterval>> histories(Set<UUID> files, UUID creator) {
+        if (files.isEmpty()) return Map.of();
+        boolean bounded = files.size() <= 100;
+        String where = bounded ? " AND file_id IN (:files)" : """
+                 AND EXISTS (SELECT 1 FROM file_shares s WHERE s.creator_id=:creator AND s.file_id=file_acl.file_id)
+                """;
+        var query = db.sql(INTERVALS + where + " ORDER BY file_id,created_at,id").param("creator", creator.toString());
+        if (bounded) query.param("files", files.stream().map(UUID::toString).toList());
+        return query.query((row, index) -> Map.entry(UUID.fromString(row.getString("file_id")), new ShareInterval(
                         row.getObject("created_at", LocalDateTime.class), row.getObject("until_at", LocalDateTime.class),
-                        row.getBoolean("may_view"), row.getBoolean("may_share"), row.getBoolean("may_download"))).list();
+                        row.getBoolean("may_view"), row.getBoolean("may_share"), row.getBoolean("may_download"))))
+                .list().stream().collect(Collectors.groupingBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
     }
 
     /** 按文件和创建人列出尚未撤销、尚未到期的分享。已用完领取额度的分享也可能仍有可用凭证。 */

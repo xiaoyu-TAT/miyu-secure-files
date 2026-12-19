@@ -6,6 +6,8 @@ import com.miyu.backend.repository.ShareAuthorityRepository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -34,7 +36,16 @@ public final class ShareAuthority {
         if (!canWorkWithFiles(creator)) return false;
         if (creator.equals(owner)) return true;
         // 非所有者须连续持有查看权和分享权。允许下载的分享还须连续持有下载权。
-        var history = grants.history(file, creator);
+        return covered(grants.history(file, creator), download, since, now);
+    }
+
+    /** 用于已验证当前创建者文件功能的只读列表。只在本次事务内复用，不能交给领取或正文写流程。 */
+    public Map<UUID,List<ShareInterval>> listingHistory(Set<UUID> files, UUID creator) {
+        return grants.histories(files, creator);
+    }
+
+    /** 三个动作分别计算连续区间，不能用创建之后补发的新授权填补早期空档。 */
+    public static boolean covered(List<ShareInterval> history, boolean download, LocalDateTime since, LocalDateTime now) {
         return covers(history, "VIEW", since, now) && covers(history, "SHARE", since, now)
                 && (!download || covers(history, "DOWNLOAD", since, now));
     }

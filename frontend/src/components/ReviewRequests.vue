@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, ApiError, errorMessage, submitJson } from '../api/workflow'
-import type { AccessRequest, Capabilities, Page } from '../api/workflow'
+import { api, ApiError, errorMessage, submitJson, workspaceSummary } from '../api/workflow'
+import type { AccessRequest, Capabilities, Page, WorkspaceSummary } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 import { useWorkspaceRead } from './workspaceRead'
@@ -43,12 +43,7 @@ const previouslyDecided = ref(false)
 const expire = () => emit('sessionExpired')
 const { data: queue, busy: loading, error: loadError, read: readQueue } = useWorkspaceRead<Page<AccessRequest>>(expire)
 const { data: history, error: chartError, read: readHistory, clear: clearHistory } =
-  useWorkspaceRead<{
-    approved: number;  // 已批准申请总数，包含授权已到期的历史申请
-    withdrawn: number;
-    closed: number;
-    rejected: number   // 已驳回申请总数
-  }>(expire)
+  useWorkspaceRead<WorkspaceSummary>(expire)
 
 let active = true
 onBeforeUnmount(() => { active = false })
@@ -58,21 +53,13 @@ function requestPage(state: Status, at: number, limit: number, signal: AbortSign
   return api<Page<AccessRequest>>(`/access-requests?scope=REVIEW&status=${state}&page=${at}&size=${limit}`, { signal })
 }
 
-/** 待审总数直接取自队列。历史只需总数，各取最小分页，不把首屏记录数当成全部申请。 */
+/** 统计取自同一快照。队列只展示当前页，任何一边失败均不能把另一边的分母改为零。 */
 function loadDistribution() {
-  return readHistory(async signal => {
-    const [approved, rejected, withdrawn, closed] = await Promise.all([
-      requestPage('APPROVED', 1, 1, signal), requestPage('REJECTED', 1, 1, signal),
-      requestPage('WITHDRAWN', 1, 1, signal), requestPage('CLOSED', 1, 1, signal),
-    ])
-    return { approved: approved.total, rejected: rejected.total, withdrawn: withdrawn.total, closed: closed.total }
-  })
+  return readHistory(signal => workspaceSummary('REVIEW', signal))
 }
 const distribution = computed(() => {
-  if (filter.value || !queue.value || !history.value) return
-  const counts = { PENDING: queue.value.total, APPROVED: history.value.approved, REJECTED: history.value.rejected,
-    WITHDRAWN: history.value.withdrawn, CLOSED: history.value.closed }
-  const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
+  if (filter.value || !history.value) return
+  const { counts, total } = history.value
   const rows = (Object.keys(labels) as Status[]).map(key => ({
     key, name: labels[key], count: counts[key], ratio: total ? counts[key] / total : 0,
   }))
@@ -194,13 +181,13 @@ async function decide(item: AccessRequest, decision: 'APPROVE' | 'REJECT') {
     <p v-else>核对申请用途、操作范围和授权期限后，逐笔处理文件访问申请。</p>
   </header>
 
-  <section v-if="!filter && !loadError" class="panel workflow-panel distribution" aria-labelledby="distribution-title">
+  <section v-if="!filter" class="panel workflow-panel distribution" aria-labelledby="distribution-title">
     <div class="review-head">
       <h2 id="distribution-title">申请状态分布</h2>
       <span v-if="distribution">共 {{ number.format(distribution.total) }} 份申请</span>
     </div>
     <div v-if="chartError" class="notice" role="alert">
-      历史统计读取失败。{{ chartError }}
+      申请统计读取失败。{{ chartError }}
       <button class="secondary-button" @click="loadDistribution">重试统计</button>
     </div>
     <template v-else-if="distribution">

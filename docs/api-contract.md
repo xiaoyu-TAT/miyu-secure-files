@@ -1,21 +1,24 @@
 # 密屿 · 接口文档
 
-版本 0.2.11。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机业务地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 84 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.15。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机业务地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 44 项契约操作（2026-12-13）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
+下表列出本机 HTTPS 工作台已接入的 64 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
 | 登录、个人资料与改密 | 取验证码、登录、读取身份、续期、退出、修改密码 | `createLoginCaptcha`、`login`、`getProfile`、`refreshSession`、`logout`、`changePassword` |
-| 文件工作台 `/employee` | 获取上传限制、选择人员、上传至个人根目录、检索可查看的文件 | `getFileCapabilities`、`listDirectoryUsers`、`uploadFile`、`listFiles` |
+| 文件工作台 `/employee` | 获取上传限制、选择人员、上传至本人目录、检索与汇总可查看的文件 | `getFileCapabilities`、`listDirectoryUsers`、`uploadFile`、`listFiles`、`getWorkspaceSummary` |
+| 个人空间与快捷入口 | 创建目录、查询路径、重命名与移动、收藏 | `createFolder`、`folderPath`、`updateFile`、`setFavorite` |
+| 版本与回收站 | 添加、下载与恢复版本，回收、查询与恢复文件 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`trashFile`、`listTrash`、`restoreTrash` |
+| 文件校验与告警 | 提交与跟踪校验，查询及处置告警 | `startIntegrityCheck`、`getIntegrityCheck`、`listAlerts`、`getAlert`、`updateAlert` |
 | 上传时的分级建议 | 载入内置样例、取得建议 | `loadLocalClassificationFixture`、`suggestFileClassification` |
-| 文件详情 `/files/{fileId}` | 读取详情、预览或下载当前版本，查询及撤销个人授权 | `getFile`、`previewFile`、`downloadFile`、`listAcl`、`deleteAcl` |
-| 我的申请 `/employee?tab=requests`、审批工作台 `/admin` | 从文件入口申请，查本人记录或审批队列，批准或驳回 | `requestAccess`、`listAccessRequests`、`getAccessRequest`、`decideAccessRequest` |
+| 文件详情 `/files/{fileId}` | 读取详情、预览或下载当前版本，查询、新增及撤销个人授权 | `getFile`、`previewFile`、`downloadFile`、`listAcl`、`createAcl`、`deleteAcl` |
+| 我的申请 `/employee?tab=requests`、审批工作台 `/admin` | 从文件入口申请或撤回，查本人记录或审批队列，批准或驳回 | `requestAccess`、`withdrawAccessRequest`、`listAccessRequests`、`getAccessRequest`、`decideAccessRequest` |
 | 我的分享 `/shares` | 创建、查询、撤销整条分享或单人邀请 | `createShare`、`listShares`、`getShare`、`revokeShare`、`revokeShareInvitation` |
 | 分享接收页 `/s` | 登录后检查邀请、领取凭证并使用分享 | `inspectShareLink`、`redeemShareLink`、`previewSharedFile`、`downloadSharedFile` |
-| 角色与权限 `/settings/roles` | 对照并维护已有角色的功能权限与菜单 | `listWorkspaceRolePolicies`、`saveWorkspaceRolePolicy` |
+| 角色与权限 `/settings/roles` | 对照并维护已有角色的功能权限与菜单 | `listWorkspaceRolePolicies`、`previewWorkspaceRolePolicy`、`saveWorkspaceRolePolicy` |
 | 审计概览与事件检索 | 查七日统计、按条件分页查事件 | `getAuditSummary`、`listAuditEvents` |
 | 知识库 `/knowledge/{scope}` | 查询授权范围、可读目录，提交单轮问题 | `listKnowledgeBases`、`listReadableKnowledgeTopics`、`askKnowledgeQuestion` |
 | 校园公开问答 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
@@ -23,15 +26,14 @@
 
 ### 规划中的操作
 
-其余 40 项保留在契约中，尚未接入本机业务控制器。原型的 `#home`、`#files` 等地址与 Figma 画板用于说明设计。企业 SSO 也是示意入口。
+其余 24 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
 
 | 设计范围 | 规划中的 operationId |
 | --- | --- |
 | 登录、工作台与个人设置 | `requestPasswordReset`、`confirmPasswordReset`、`getDashboard`、`updateProfile`、`listMyActivity` |
-| 文件、目录与手工新增授权 | `createFolder`、`setFavorite`、`updateFile`、`copyFile`、`trashFile`、`createAcl` |
-| 历史版本、校验任务与回收站 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`startIntegrityCheck`、`getIntegrityCheck`、`listTrash`、`restoreTrash`、`purgeTrash` |
+| 文件复制、永久清理 | `copyFile`、`purgeTrash` |
 | 组织账号、部门与角色管理 | `listUsers`、`createUser`、`getUser`、`updateUser`、`resetUserPassword`、`listDepartments`、`createDepartment`、`updateDepartment`、`deleteDepartment`、`listRoles`、`createRole`、`updateRole`、`listPermissionCatalog` |
-| 安全策略、审计详情接口、导出与告警 | `getSecurityPolicy`、`saveSecurityPolicy`、`getAuditEvent`、`exportAuditEvents`、`listAlerts`、`getAlert`、`updateAlert` |
+| 安全策略、审计详情接口与导出 | `getSecurityPolicy`、`saveSecurityPolicy`、`getAuditEvent`、`exportAuditEvents` |
 
 ## 通用约定
 
@@ -42,7 +44,7 @@
 | 会话变更 | 退出、禁用、强制改密和权限收回时，由服务端重新校验当前会话与授权。改密成功后清除旧会话。 |
 | 结构 | 字段使用 camelCase，枚举使用大写。ID 为字符串，时间为带时区的 ISO 8601，接口以 UTC 输出，界面按 Asia/Shanghai 显示。大小以字节计。 |
 | 分页 | `page` 从 1 起，`size` 默认 20，最大 100。响应为 `{items,page,size,total}`。空结果是 HTTP 200 且 `items: []`、`total: 0`。 |
-| 空值 | 如文件夹的 `sizeBytes`、`mediaType`，明确标注可空。规划中的文件 PATCH 操作将缺省字段视为保留原值，`parentId: null` 表示根目录。 |
+| 空值 | 如文件夹的 `sizeBytes`、`mediaType`，明确标注可空。文件 PATCH 操作将缺省字段视为保留原值，`parentId: null` 表示根目录。 |
 | 成功响应 | 读取为 200，文件、申请和分享创建为 201，无响应体为 204。预览和下载返回二进制内容及 `Content-Disposition`，失败返回 JSON 错误。 |
 | 错误响应 | `{code,message,requestId,details}`。前端按 `code` 展示对应状态。响应头 `X-Request-Id` 与错误体 `requestId` 对应同一次调用，可与[精简请求记录](privacy-operations.md)和相关业务审计核对。 |
 | 上传结果 | 工作台一次上传一个文件。收到 201 后确认入库，若未能确认结果，先按文件名核对列表再决定是否重传。规划中的批量操作按文件独立请求、反馈和重试。 |
@@ -51,9 +53,9 @@
 
 ### 文件上传与列表
 
-`GET /files?scope=ALL&q=方案&page=1&size=20` 仅返回当前调用者可查看的文件。`q` 匹配文件名或所有者显示名，`parentId` 限定直接子项。`MINE` 限本人所有，`SHARED` 限他人通过直接授权提供的可读文件，不含仅凭邀请领取的文件。`DEPARTMENT` 在可读范围内进一步限制部门。当前 `FAVORITES` 和 `RECENT` 返回空页，`ACCESSED_DESC` 暂按更新时间降序排列。
+`GET /files?scope=ALL&q=方案&page=1&size=20` 仅返回当前调用者可查看的文件。`q` 匹配文件名或所有者显示名，`parentId` 限定直接子项。`MINE` 限本人所有，`SHARED` 限他人通过直接授权提供的可读文件，不含仅凭邀请领取的文件。`DEPARTMENT` 在可读范围内进一步限制部门。`FAVORITES` 取本人仍可查看的收藏项，`RECENT` 取成功预览或下载的记录，`ACCESSED_DESC` 按最近一次成功读取的时间降序排列。
 
-`POST /files` 使用 `multipart/form-data`，必填 `file`、`securityLevel`，可选 `requestApplicantId` 和 `classificationRequestId`。本机只接收个人根目录上传，应省略 `parentId`，传入非空目录 UUID 返回 `404 NOT_FOUND`。允许内容与后缀均匹配的 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP。默认单文件 20,000,000 字节，每账号 200,000,000 字节，按未永久清理文件的全部保留版本的原文长度计量。超出单件大小返回 `413 FILE_TOO_LARGE`，类型不符合返回 `415 FILE_TYPE_BLOCKED`，账号超配额返回 `422 QUOTA_EXCEEDED`。前端通过 `GET /file-capabilities` 读取 `maxUploadBytes`、`quotaBytes`、`allowedExtensions` 和仅能附件下载的 `attachmentOnlyExtensions`。
+`POST /files` 使用 `multipart/form-data`，必填 `file`、`securityLevel`，可选 `requestApplicantId` 和 `classificationRequestId`。省略 `parentId` 上传至个人根目录，也可指定本人有效目录。无权目录与不存在的目录均返回 `404 NOT_FOUND`。允许内容与后缀均匹配的 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP。默认单文件 20,000,000 字节，每账号 200,000,000 字节，按未永久清理文件的全部保留版本的原文长度计量。超出单件大小返回 `413 FILE_TOO_LARGE`，类型不符合返回 `415 FILE_TYPE_BLOCKED`，账号超配额返回 `422 QUOTA_EXCEEDED`。前端通过 `GET /file-capabilities` 读取 `maxUploadBytes`、`quotaBytes`、`allowedExtensions` 和仅能附件下载的 `attachmentOnlyExtensions`。
 
 普通文件预览校验 `VIEW`。PDF 按页生成 PNG，TXT、PNG、JPEG 直接返回原始字节。普通下载接口另查 `DOWNLOAD`，此限制无法阻止用户保存已经收到的预览内容。受邀分享通过独立入口预览，所有支持的格式均返回生成的 PNG。
 
@@ -63,7 +65,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 上传分级建议
 
-具备个人根目录上传资格的账号可调用 `POST /file-classification-suggestions`。请求体只包含以下其中一个字段：
+具备文件上传资格的账号可调用 `POST /file-classification-suggestions`。请求体只包含以下其中一个字段：
 
 - `sample` 选择固定模拟场景，例如 `{"sample":"CONFIDENTIAL_RECORD"}`。来源是 `LOCAL_MOCK`。能力字段为 `classificationDemoAvailable`。
 - `fixtureId` 选择本机模型的内置 TXT，例如 `{"fixtureId":"PUBLIC_NOTICE"}`。来源是 `LOCAL_MODEL`，返回 `modelVersion` 与 `expiresAt`。能力字段为 `localClassificationEnabled`。`GET /file-classification-fixtures/{fixtureId}` 只载入该合成文件，分析需要用户另行点击。
@@ -152,26 +154,26 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 访问申请、审批与授权状态
 
-授权闭环使用文件申请入口和企业账号身份。上传时可发送可选的 `requestApplicantId`，首版只允许上传者指定一名符合资格的在职企业员工。使用后，通过该成员的身份校验只获得申请资格。所有者凭响应中的文件 ID 生成申请入口，工作台页面为 `/files/{fileId}`，浏览器原型使用 `#file/{fileId}`。无需为此增加接口。受控文件的读写仍按业务规格判定。该字段只向所有者回显，其他账号读取文件详情时为 `null`。
+授权闭环使用文件申请入口和企业账号身份。上传时可发送可选的 `requestApplicantId`，首版只允许上传者指定一名符合资格的在职企业员工。使用后，通过该成员的身份校验只获得申请资格。所有者凭响应中的文件 ID 生成申请入口，工作台页面为 `/files/{fileId}`。无需为此增加接口。受控文件的读写仍按业务规格判定。该字段只向所有者回显，其他账号读取文件详情时为 `null`。
 
 `GET /access-requests?scope=MINE` 可传 `fileId`（UUID）与 `status`，在当前登录人的申请中筛选并分页。不存在的文件与没有本人记录的文件均返回成功空页；省略 `fileId` 沿用原列表。`scope=REVIEW` 仍需审批权限，该范围不接受 `fileId`（400）。
 
-`GET /file-capabilities` 返回可选只读字段 `approvalDefaultDays`。当前工作台批准时只提交 `decision`，页面按此字段显示“批准 7 天”。服务端从批准时刻起按默认天数计算授权截止时间。兼容旧服务时，页面提示“按服务端默认期限”。
+`GET /file-capabilities` 返回可选只读字段 `approvalDefaultDays`。工作台可按默认期限批准，也可指定 `expiresAt`。未指定时，服务端从批准时刻起按默认天数计算授权截止时间。兼容旧服务时，页面提示“按服务端默认期限”。
 
 | 场景／责任角色 | 服务端判定和 API 响应 | 页面反馈 | 审计动作及关联 |
 | --- | --- | --- | --- |
 | 所有者上传并指定申请人 | `POST /files` 通过校验返回 201。保存文件、所有者和指定账号，不附带 ACL | 展示文件与申请入口 | `FILE_UPLOAD` 携带文件 ID 和指定账号 |
-| 可申请的员工尚无授权 | `GET /files/{fileId}` 返回 403 `ACCESS_REQUESTABLE`，`details.reasonCode=NO_GRANT`，给出 `requestablePermissions`。未认证为 401 | 受限提示与申请入口，列表不显示该文件 | `FILE_VIEW`、`DENIED`、`NO_GRANT` |
+| 可申请的员工尚无授权 | `GET /files/{fileId}` 返回 403 `ACCESS_REQUESTABLE`，`details.reasonCode=NO_GRANT`，给出 `requestablePermissions`。未认证为 401 | 受限提示与申请入口，列表不显示该文件 | `FILE_DETAIL`、`DENIED`、`NO_GRANT` |
 | 无查看权且不具备指定申请资格 | 文件详情与正文读取返回 404。响应省略文件名、权限和存在性细节 | 文件不可见，无申请按钮 | 仅在获授权审计域记录判定及必要关联 |
 | 员工提交、重复提交 | `POST /files/{fileId}/access-requests` 首次 201。同一账号、文件和动作已有待审时返回 409 `REQUEST_PENDING`，带 `details.accessRequestId`。已有查看权时可按 `permissions=["DOWNLOAD"]` 申请升级 | 创建后查看申请状态，重复定位原申请。获批前下载仍被服务端拒绝 | `ACCESS_REQUEST_SUBMITTED` 或 `ACCESS_REQUEST_DUPLICATE`，带申请和目标关联 |
-| 管理员批准 | `POST /access-requests/{requestId}/decisions` 仅申请人以外具备 `APPROVE_ACCESS` 的账号可处理待审申请。批准返回 200，在同一事务内按原申请的动作写入审批结论、ACL 和审计 | 显示已批准和授权生效 | `ACCESS_REQUEST_APPROVED`，关联文件、申请、ACL、审批人和员工 |
+| 管理员批准 | `POST /access-requests/{requestId}/decisions` 仅申请人以外具备 `APPROVE_ACCESS` 的账号可处理待审申请。批准返回 200，在同一事务内仅为尚未覆盖的动作写入 ACL，并记录审批结论和审计 | 显示已批准和授权生效 | `ACCESS_REQUEST_APPROVED`，关联文件、申请、ACL、审批人和员工 |
 | 管理员驳回或重复处理 | 驳回 200 `REJECTED`，理由必填，无新增 ACL。重复 409 `REQUEST_DECIDED`，保留首次结果。批准时申请人已失去必要资格则返回 409 `STATE_CONFLICT`。目标文件不再处于活动状态返回 404 | 驳回时可读理由，重复时提示已处理 | `ACCESS_REQUEST_REJECTED` 或 `ACCESS_DECISION_DUPLICATE`，审核理由仅保存在申请 |
 | 管理员试图批准或驳回本人申请 | 403 `SELF_APPROVAL_FORBIDDEN`，不改变申请与 ACL | 本人申请不显示审批表单，提示由其他有权管理员处理 | `ACCESS_SELF_APPROVAL_DENIED`，关联申请及操作人 |
-| 获批读取与下载 | 具有 `VIEW` 返回 200。下载还需 `DOWNLOAD`。仅查看且从未获准下载时返回 403 `DOWNLOAD_NOT_GRANTED` | 显示有效操作，仅查看时隐藏下载。旧入口发起下载时仍重新检查 | `FILE_VIEW` 或 `FILE_DOWNLOAD`，通过时记录授权来源 |
+| 获批读取与下载 | 具有 `VIEW` 返回 200。下载还需 `DOWNLOAD`。仅查看且从未获准下载时返回 403 `DOWNLOAD_NOT_GRANTED` | 显示有效操作，仅查看时隐藏下载。旧入口发起下载时仍重新检查 | `FILE_DETAIL`、`FILE_PREVIEW` 或 `FILE_DOWNLOAD`，通过时记录授权来源 |
 | 授权到期 | 服务端当前时间达到 `expiresAt` 时该 ACL 无效。若仍可披露且缺少其他有效授权，返回 403 `ACL_EXPIRED` | 历史审批仍为已批准，授权已到期。具资格者可重新申请 | 新的拒绝事件使用 `DENIED`、`ACL_EXPIRED`，保留 ACL 和申请关联 |
 | 所有者或显式获授本文件 `MANAGE_ACL` 者撤销直接 ACL | `DELETE /files/{fileId}/acl/{aclId}` 返回 204。对同一条已撤销授权重复操作仍为 204，保留首次审计。重新读取时如缺少其他有效来源且目标可披露，返回 403 `ACL_REVOKED` | 授权详情及申请历史显示已撤销。独立分享邀请需另行管理，已下载副本无法远程收回 | `ACL_REVOKED` 成功，之后读取 `DENIED`、`ACL_REVOKED` |
 
-调试请求可用 `{"permissions":["VIEW","DOWNLOAD"],"reason":"查阅合成项目材料"}`。查看与下载一起申请时必须包含 `VIEW`。直接调用审批接口时，批准可发送 `decision=APPROVE` 和一个未来的 `expiresAt`，驳回用 `REJECT` 并填写 `reason`。本机通过批准生成直接 ACL，开放查询和撤销，手工新增 ACL 属于规划。授权从服务端批准时刻起算。省略截止时间为 7 天，最长 30 天，显式空值或不合范围返回错误。超出期限或截止时间已过返回 422 `ACL_EXPIRY_INVALID`。30 秒仅作本地到期演示。
+调试请求可用 `{"permissions":["VIEW","DOWNLOAD"],"reason":"查阅合成项目材料"}`。查看与下载一起申请时必须包含 `VIEW`。直接调用审批接口时，批准可发送 `decision=APPROVE` 和一个未来的 `expiresAt`，驳回用 `REJECT` 并填写 `reason`。批准申请和手工授权分别生成直接 ACL，开放查询和撤销。授权从服务端批准时刻起算。省略截止时间为 7 天，最长 30 天，显式空值或不合范围返回错误。超出期限或截止时间已过返回 422 `ACL_EXPIRY_INVALID`。30 秒仅作本地到期演示。
 
 `AccessRequest.status` 保存历史结论。`decidedBy`、`decidedAt`、`aclId`、`grantStatus` 和 `expiresAt` 用于呈现后续状态。`grantStatus` 对待审或驳回为空，对批准为 `ACTIVE / EXPIRED / REVOKED`，只描述本申请创建的授权。直接 ACL 用同一状态枚举。所有者或显式持有目标文件 `MANAGE_ACL` 者才可查看及维护该文件的直接 ACL，管理权不附带内容权限。其他有效来源仍参与判断，审批历史保留。
 
@@ -183,12 +185,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 版本、回收与告警
 
-以下为规划接口。当前服务在取件时校验原件完整性，尚未提供独立校验任务、历史版本操作、回收、审计导出或告警处置接口。
-
-- 新版本上传和历史恢复携带 `expectedCurrentVersionId`。服务端在同一事务中检查文件当前指针并更新，旧版本继续保留。版本号按整数递增。Figma 上的 v1.2、v1.3 是示意排版。
-- `POST /files/{fileId}/integrity-checks` 返回 202 和任务 ID。前端按该 ID 查询至 `VERIFIED` 或 `FAILED`。失败生成完整性审计与告警。
-- `POST /trash/{fileId}/restorations` 请求 `{}` 恢复原目录。原目录不可用时显示冲突并允许选择新目录。回收恢复不重新激活该文件被删除前创建的分享。
-- `PATCH /security-alerts/{alertId}` 携带 `status` 和 `resolution`，只能由具备处置权限的管理员调用。审计员可查看告警及对应审计记录。审计导出复用列表筛选，最多同步导出 10,000 条。
+完整性检查、失败隔离、历史版本和回收均已接入。字段与冲突处理见[文件保护与告警](#文件保护与告警)和[文件版本和回收站](#文件版本和回收站)。回收站保留所有版本，不自动清理。
 
 ## 业务错误与联调检查
 
@@ -218,10 +215,10 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | `POST /auth/login` | 同时提交 `captchaId` 与 `captchaAnswer`。验证码大小写不敏感，缺失、错误、到期或已使用均返回 `400 INVALID_CAPTCHA`。登录尝试后需获取新图。取图与登录超出频率限制均返回 429。新客户端提交 `loginName`，可填短账号或邮箱；旧客户端仍可用 `email` 提交完整邮箱。两个字段恰选一个。去除首尾空白后，账号以英文字母或数字开头，最多 100 个字符，可包含点、下划线和连字符；邮箱最长 254 个字符。密码必填且 UTF-8 编码最多 72 字节。格式错误返回 400，无效凭据返回 401。首页可通过刷新 Cookie 恢复会话，需改密的会话进入改密页。 |
 | `GET /me` | 当前账号的 `roleCodes`、同序 `roleNames`、有效 `permissions` 和 `menus`。保存的菜单决定侧栏入口。即使缺少阅读范围，已启用的知识库入口仍可见，进入后按范围资格显示可用操作或提示。 |
 | `GET /role-policies` | 仅平台管理员。返回 `roles`、`permissions` 和 `menus`。菜单的 `permission` 字段指明依赖，角色条目含 `code/name/permissions/menus/version/editable`。 |
-| `PUT /role-policies/{code}` | 提交完整的 `permissions`、`menus` 和已读取的 `version`。成功返回保存后的角色。未知项、重复项或依赖缺失返回 400，普通账号或编辑固定角色返回 403，角色不存在返回 404，过时版本返回 409。提交相同配置时保留原版本。实际变更才递增版本并产生 `ROLE_POLICY_UPDATED` 事件，明细的 `policyRoleId/policyVersion/policyMenus` 及 `permissions` 记录当次配置。 |
+| `PUT /role-policies/{code}` | 提交完整的 `permissions`、`menus` 和已读取的 `version`。实际变更还需附上预览得到的 `impactKey`。成功返回保存后的角色。未知项、重复项或依赖缺失返回 400，普通账号或编辑固定角色返回 403，角色不存在返回 404，过时版本返回 409。提交相同配置时保留原版本。实际变更才递增版本并产生 `ROLE_POLICY_UPDATED` 事件，明细的 `policyRoleId/policyVersion/policyMenus` 及 `permissions` 记录当次配置。 |
 | `GET /audit-summary` | 需 `VIEW_AUDIT`。返回上海当日的事件数 `todayOperations`、去重账号数 `activeActors`、拒绝数 `blockedOperations`，以及 `timeZone/from/through/days`。首末日期均包含，按上海自然日从早到晚返回七行，每行含 `date/success/denied/failure`，无事件的日期补零。点击图表后通过已有的 `GET /audit-events` 日期和处理结果条件查明细。 |
 
-`GET /directory/users?purpose=REQUEST_APPLICANT` 供上传表单选择指定申请人，需要上传权限，仅返回本人以外有文件协作及申请能力的在职账号。省略 `purpose` 时默认为 `SHARE_RECIPIENT`。两种选择器均只返回 `id` 和 `name`。
+`GET /directory/users?purpose=REQUEST_APPLICANT` 供上传表单选择指定申请人，需要上传权限，仅返回本人以外有文件协作及申请能力的在职账号。省略 `purpose` 时默认为 `SHARE_RECIPIENT`。两种选择器均返回 `id`、`name` 和用于核对同名账号的 `memberCode`。
 
 `UPLOAD_FILES`（上传、分级建议与样例）及 `REQUEST_ACCESS`（新建访问申请）依赖 `MANAGE_FILES`。已有申请可继续查看及处理。
 
@@ -279,3 +276,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 引用与跨页读取
 
 文件详情、预览和下载支持可选查询参数 `expectedVersionId`（UUID）和 `fromKnowledge`（默认 false）。一般文件读取带上已查看的版本号，授权通过但已换版时返回 `409 VERSION_CHANGED`，客户端清除旧预览并刷新详情，禁止自动下载另一版本。省略版本号的普通调用仍读取最新版。团队来源传 `fromKnowledge=true` 时必须指定版本号，否则返回 400。服务还需确认团队启用、角色及成员资格、登记版本、核准密级、完整性状态和来源未暂停。来源检查失败统一返回 404，记录相应文件动作的拒绝。两种方式都要核对直接文件权限。
+
+### 工作台分布
+
+`GET /workspace/summary?scope=FILES` 的 `scope` 必传。`FILES` 按当前有权查看的在用文件分组，等同于 `GET /files?scope=ALL&kind=FILE`，多条授权只计一次。`MINE` 只统计本人的访问申请，`REVIEW` 统计审批范围内的访问申请。前两者需要 `MANAGE_FILES`，第三者需要 `APPROVE_ACCESS`。不接受任意账号作为查询条件。返回 `{scope,total,counts}`，包含本范围所有密级或五个申请状态的非负整数，空组为零。非法范围 400，无会话 401，功能不足 403。统计失败须允许重试。分享列表沿用原响应，按统一时间先筛选后分页，邀请按当前页批量读取。

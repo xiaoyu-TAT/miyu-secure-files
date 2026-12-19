@@ -8,6 +8,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -60,10 +62,44 @@ public class ShareRepository {
                 .params(id.toString(), invitee.toString()).update();
     }
 
-    /** 按创建时间倒序取本人发出的分享，由业务层统一计算实时状态后再筛选和分页。 */
-    public List<Share> findByCreator(UUID creator) {
-        return db.sql("SELECT * FROM file_shares WHERE creator_id = ? ORDER BY created_at DESC, id")
-                .param(creator.toString()).query(ShareRepository::row).list();
+    /** 只投影管理列表需要的字段，口令是否启用由数据库计算，链接与校验值均不离开数据库。 */
+    public record Listing(Share share, ShareTarget file, boolean passwordRequired) {}
+
+    /** 无状态过滤时总数可直接按创建者索引计算，避免把全部历史读入 JVM。 */
+    public long countByCreator(UUID creator) {
+        return db.sql("SELECT COUNT(*) FROM file_shares WHERE creator_id=?").param(creator.toString())
+                .query(Long.class).single();
+    }
+
+    /** 未选状态时只取当前页。有状态过滤时需先在业务层合并委托授权的连续区间，再分页。 */
+    public List<Listing> listByCreator(UUID creator, boolean filtered, long skip, int size) {
+        String sql = """
+                SELECT s.id,s.file_id,s.creator_id,s.permission,s.password_hash IS NOT NULL AS protected_by_password,
+                       s.watermark,s.created_at,s.expires_at,s.max_access_count,s.used_access_count,s.revocation_reason,
+                       f.name,f.owner_id,f.current_version_id,f.security_level,f.state
+                FROM file_shares s JOIN file_entries f ON f.id=s.file_id
+                WHERE s.creator_id=:creator ORDER BY s.created_at DESC,s.id
+                """;
+        var query = db.sql(filtered ? sql : sql + " LIMIT :size OFFSET :skip").param("creator", creator.toString());
+        if (!filtered) query.param("size", size).param("skip", skip);
+        return query.query((r, i) -> {
+            Share entry = map(r, null);
+            var file = new FileInfo(entry.file(), uuid(r,"current_version_id"), r.getString("name"),
+                    uuid(r,"owner_id"), r.getString("security_level"));
+            return new Listing(entry, new ShareTarget(file, r.getString("state"), null), r.getBoolean("protected_by_password"));
+        }).list();
+    }
+
+    /** 最多一页的分享编号来自已鉴权的查询。绑定集合参数，不拼接标识符或用户输入。 */
+    public Map<UUID,List<Invite>> pageInvitations(List<UUID> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return db.sql("""
+                SELECT share_id,invitee_id,revoked_at FROM file_share_invitations
+                WHERE share_id IN (:ids) ORDER BY share_id,invitee_id
+                """).param("ids", ids.stream().map(UUID::toString).toList())
+                .query((r, i) -> Map.entry(uuid(r,"share_id"), new Invite(uuid(r,"invitee_id"), time(r,"revoked_at"))))
+                .list().stream().collect(Collectors.groupingBy(Map.Entry::getKey,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
     }
 
     /** 登记创建人主动撤销整条分享的时间及原因，区别于因失权而自动终止。 */
@@ -174,8 +210,12 @@ public class ShareRepository {
 
     /** 映射分享规则和已用次数。领取上限使用可空整数，以便区分不限次数和已用完次数。 */
     private static Share row(ResultSet row, int index) throws SQLException {
+        return map(row, row.getString("password_hash"));
+    }
+
+    private static Share map(ResultSet row, String passwordHash) throws SQLException {
         return new Share(uuid(row, "id"), uuid(row, "file_id"), uuid(row, "creator_id"), row.getString("permission"),
-                row.getString("password_hash"), row.getBoolean("watermark"), time(row, "created_at"),
+                passwordHash, row.getBoolean("watermark"), time(row, "created_at"),
                 time(row, "expires_at"), row.getObject("max_access_count", Integer.class), row.getLong("used_access_count"),
                 row.getString("revocation_reason"));
     }

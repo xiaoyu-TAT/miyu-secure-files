@@ -368,6 +368,10 @@ class FileWorkflowTests {
             UUID originalId = original.share().id();
             approvalService.revoke(call(owner), file.id(), first);
             assertThat(sharing.detail(call(creator), originalId).status()).isEqualTo("ACTIVE");
+            // 多份权限来自不同的授权记录，列表批取区间后仍要和逐条详情一致。
+            assertThat(sharing.list(call(creator), "ACTIVE", 1, 20).items())
+                    .containsExactly(sharing.detail(call(creator), originalId));
+            assertThat(sharing.list(call(recipient), null, 1, 20).total()).isZero();
 
             // 最后一条来源撤销时立即保存状态。直接查库验证旧链接从未被打开也能终止。
             approvalService.revoke(call(owner), file.id(), second);
@@ -383,6 +387,10 @@ class FileWorkflowTests {
             // 时间越过到期点后才有新来源，连续区间仍能证明旧分享经历过权限缺口。
             TIME.set(gapStart.plusSeconds(2));
             insertGrant(fixtures, file.id(), owner, creator, "SHARE", gapStart.plusSeconds(1), later);
+            assertThat(sharing.list(call(creator), "ACTIVE", 1, 1).total()).isZero();
+            var stopped = sharing.list(call(creator), "REVOKED", 2, 1);
+            assertThat(stopped.total()).isEqualTo(2);
+            assertThat(stopped.items()).hasSize(1).allMatch(row -> "CREATOR_PERMISSION_LOST".equals(row.revocationReason()));
             rejected(() -> sharing.inspect(call(recipient), next.linkToken()), 410, "SHARE_UNAVAILABLE");
             assertThat(sharing.detail(call(creator), next.share().id()).revocationReason()).isEqualTo("CREATOR_PERMISSION_LOST");
             assertThat(sharing.create(call(creator), input).share().status()).isEqualTo("ACTIVE");
