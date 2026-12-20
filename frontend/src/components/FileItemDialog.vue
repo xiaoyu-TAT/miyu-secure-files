@@ -82,7 +82,7 @@ async function submit() {
       <p>确定将“{{ item.name }}”移入回收站吗？</p>
       <p v-if="item.kind === 'FOLDER'">只能回收空文件夹。恢复后可重新选择位置。</p>
       <template v-else>
-        <p>将撤销直接授权，终止分享和领取凭证，关闭待审申请并停用知识库来源。恢复文件后需要重新授权或分享。</p>
+        <p>将撤销直接授权，终止分享和领取凭证，关闭待审申请。恢复文件后需要重新授权或分享。</p>
         <p class="muted">所有版本仍保留，占用的存储空间不变。</p>
       </template>
       <p v-if="message" class="notice" role="alert">{{ message }}</p>

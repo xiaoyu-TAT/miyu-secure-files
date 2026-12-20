@@ -6,10 +6,6 @@ import java.util.ArrayList;
 import java.util.UUID;
 import java.util.function.Function;
 
-import com.miyu.backend.ai.knowledge.AppleKnowledgeEmbedding;
-import com.miyu.backend.ai.knowledge.KnowledgeRetrieval;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
-import com.miyu.backend.ai.knowledge.LocalKnowledgeAnswer;
 import com.miyu.backend.exception.FileWorkflowException;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -26,16 +22,14 @@ public class HutbKnowledgeService {
     private static final double SEMANTIC_MIN = 0.9890;
     private static final double SEMANTIC_GAP = 0.006;
     private final HutbKnowledgeStore store;
-    private final LocalKnowledgeAnswer words;
     private final AppleKnowledgeEmbedding embedding;
     private final CampusKnowledgeModel model;
     private final CampusDeepSeekSearch webSearch;
     private final HutbOrganizationDirectory organizationDirectory;
 
-    HutbKnowledgeService(HutbKnowledgeStore store, LocalKnowledgeAnswer words, AppleKnowledgeEmbedding embedding,
+    HutbKnowledgeService(HutbKnowledgeStore store, AppleKnowledgeEmbedding embedding,
                          CampusKnowledgeModel model, CampusDeepSeekSearch webSearch, HutbOrganizationDirectory organizationDirectory) {
         this.store = store;
-        this.words = words;
         this.embedding = embedding;
         this.model = model;
         this.webSearch = webSearch;
@@ -48,19 +42,22 @@ public class HutbKnowledgeService {
             double score // 词法相关度，零分资料在语义重排前剔除
     ) {}
 
+    /** 只有实际命中的来源才有检索方式，无依据时由发布服务统一返回 NONE。 */
+    enum Method { LEXICAL, SEMANTIC }
+
     /** 检索选中的唯一来源，交给事务服务再次检查。 */
     record Match(
             HutbKnowledgeStore.Snapshot snapshot, // 命中时的版本快照，供后续校验该版本仍已发布
-            KnowledgeRetrieval.Method method // 实际决定结果的词法匹配或语义重排
+            Method method // 实际决定结果的词法匹配或语义重排
     ) {}
 
     /** 同步入口，默认允许请求公开网页补充。仅查本地时由三参数入口明确指定。 */
-    public KnowledgeWorkflow.Answer ask(KnowledgeWorkflow.Subject subject, String question) {
+    public HutbKnowledge.Answer ask(HutbKnowledge.Subject subject, String question) {
         return ask(subject, question, false);
     }
 
     /** 页面先拿本地结果。既有调用者仍可从同一入口同步取得联网补充。 */
-    public KnowledgeWorkflow.Answer ask(KnowledgeWorkflow.Subject subject, String question, boolean localOnly) {
+    public HutbKnowledge.Answer ask(HutbKnowledge.Subject subject, String question, boolean localOnly) {
         var match = localMatch(subject, question);
         CampusKnowledgeModel.Selection selection = null;
         if (match != null && model.enabled()) {
@@ -73,32 +70,32 @@ public class HutbKnowledgeService {
     }
 
     /** 工作台单独请求网页结果，先返回可引用的网页列表，无需等待摘要生成。 */
-    public KnowledgeWorkflow.WebAnswer findWeb(KnowledgeWorkflow.Subject subject, String question) {
+    public HutbKnowledge.WebAnswer findWeb(HutbKnowledge.Subject subject, String question) {
         return webStage(subject, question, webSearch::find);
     }
 
     /** 使用相同问题查找已缓存的网页摘录并整理摘要。缓存失效时返回不可用，不自动重新搜索。 */
-    public KnowledgeWorkflow.WebAnswer summarizeWeb(KnowledgeWorkflow.Subject subject, String question) {
+    public HutbKnowledge.WebAnswer summarizeWeb(HutbKnowledge.Subject subject, String question) {
         return webStage(subject, question, webSearch::summarize);
     }
 
     /** 每次异步分段请求都从当前问题重新匹配本地资料，发出请求前与返回结果前分别检查权限和版本。 */
-    private KnowledgeWorkflow.WebAnswer webStage(KnowledgeWorkflow.Subject subject, String question,
-                                                 Function<CampusSearchTerms.Query, KnowledgeWorkflow.WebAnswer> operation) {
+    private HutbKnowledge.WebAnswer webStage(HutbKnowledge.Subject subject, String question,
+                                                 Function<CampusSearchTerms.Query, HutbKnowledge.WebAnswer> operation) {
         var match = localMatch(subject, question);
         return store.publishWeb(subject, match, webAnswer(subject, question, match, operation));
     }
 
-    private KnowledgeWorkflow.WebAnswer webAnswer(KnowledgeWorkflow.Subject subject, String question, Match match,
-                                                  Function<CampusSearchTerms.Query, KnowledgeWorkflow.WebAnswer> operation) {
+    private HutbKnowledge.WebAnswer webAnswer(HutbKnowledge.Subject subject, String question, Match match,
+                                                  Function<CampusSearchTerms.Query, HutbKnowledge.WebAnswer> operation) {
         // 权限和当前版本决定请求能否发出。查询内容独立从用户提交的文本生成。
         if (!store.canSearchWeb(subject, match)) return null;
         var query = CampusSearchTerms.from(question, organizationDirectory);
-        return query.isPresent() ? operation.apply(query.orElseThrow()) : new KnowledgeWorkflow.WebAnswer("SKIPPED", "", List.of());
+        return query.isPresent() ? operation.apply(query.orElseThrow()) : new HutbKnowledge.WebAnswer("SKIPPED", "", List.of());
     }
 
     /** 问题为空或超过 160 个 Unicode 码点时返回 400。只对可读资料排名，语义与词法都无法选出唯一结果时返回 null。 */
-    private Match localMatch(KnowledgeWorkflow.Subject subject, String question) {
+    private Match localMatch(HutbKnowledge.Subject subject, String question) {
         if (question == null || question.isBlank() || question.length() > 320
                 || question.codePointCount(0, question.length()) > 160) throw new FileWorkflowException(400, "INVALID_INPUT");
         var ranked = rank(question, store.readable(subject));
@@ -106,7 +103,7 @@ public class HutbKnowledgeService {
         var match = semantic(question, ranked);
         // 句向量不可用且词法得分并列时，没有足够依据在两份资料之间任选其一。
         if (match == null && (ranked.size() == 1 || ranked.size() > 1 && ranked.get(0).score() > ranked.get(1).score())) {
-            match = new Match(ranked.getFirst().snapshot(), KnowledgeRetrieval.Method.LEXICAL);
+            match = new Match(ranked.getFirst().snapshot(), Method.LEXICAL);
         }
         return match;
     }
@@ -128,9 +125,9 @@ public class HutbKnowledgeService {
 
     /** 按双方片段总量归一化重合分数，每份资料只选得分最高的示例问法参与向量比较。 */
     private String closestAlias(String question, List<String> aliases) {
-        var query = words.terms(question);
+        var query = HutbQuestionMatcher.aliasTerms(question);
         return aliases.stream().max(Comparator.comparingDouble(alias -> {
-            var terms = words.terms(alias);
+            var terms = HutbQuestionMatcher.aliasTerms(alias);
             long shared = terms.stream().filter(query::contains).count();
             return 2.0 * shared / (terms.size() + query.size() + 1);
         })).orElseThrow();
@@ -149,7 +146,7 @@ public class HutbKnowledgeService {
         double bestScore = -1;
         double runnerUp = -1;
         for (int i = 0; i < ranked.size(); i++) {
-            double score = KnowledgeRetrieval.cosine(vectors[0], vectors[i + 1]);
+            double score = AppleKnowledgeEmbedding.cosine(vectors[0], vectors[i + 1]);
             if (score > bestScore) {
                 runnerUp = bestScore;
                 bestScore = score;
@@ -160,6 +157,6 @@ public class HutbKnowledgeService {
         }
         // 向量同样需要词法线索初筛，防止仅靠近似表达引用无关的校园规章。
         return bestScore >= SEMANTIC_MIN && bestScore - runnerUp >= SEMANTIC_GAP
-                ? new Match(ranked.get(best).snapshot(), KnowledgeRetrieval.Method.SEMANTIC) : null;
+                ? new Match(ranked.get(best).snapshot(), Method.SEMANTIC) : null;
     }
 }

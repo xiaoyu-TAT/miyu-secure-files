@@ -1,0 +1,9 @@
+# 在 Windows 检出后，WSL 2 和 MySQL 容器也需要使用 LF 的脚本。
+*.sh text eol=lf
+*.command text eol=lf
+*.py text eol=lf
+
+# 保持迁移和内置资料在各系统上的文本内容一致。
+*.sql text eol=lf
+backend/src/main/resources/classification/*.txt text eol=lf
+backend/src/main/resources/knowledge/*.tsv text eol=lf

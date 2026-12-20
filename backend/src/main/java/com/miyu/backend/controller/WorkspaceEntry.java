@@ -21,7 +21,7 @@ class WorkspaceEntry {
         index = new FileSystemResource(frontend.resolve("index.html").toAbsolutePath());
     }
 
-    @GetMapping({"/", "/employee", "/admin", "/auditor", "/files/{id}", "/login", "/shares", "/s", "/settings/roles", "/audit/overview", "/audit/denied", "/knowledge/{scope}",
+    @GetMapping({"/", "/employee", "/admin", "/auditor", "/files/{id}", "/login", "/shares", "/s", "/settings/roles", "/audit/overview", "/audit/denied", "/knowledge/hutb-public",
             "/knowledge/hutb-public/source/{documentId}/{versionId}"})
 
     /** 为已列出的前端路由提供同一份入口页，支持浏览器直接打开或刷新。未构建入口文件时返回 404。 */

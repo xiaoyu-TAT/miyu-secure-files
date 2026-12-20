@@ -34,7 +34,7 @@ const hasReminders = computed(() => {
   return user && ((user.permissions.includes('MANAGE_FILES') && user.menus.includes('FILES'))
     || (user.permissions.includes('APPROVE_ACCESS') && user.menus.includes('APPROVALS')))
 })
-const scopes = ref<KnowledgeScope[]>([])
+const knowledge = ref<KnowledgeScope>()
 // waiting 对应打开页面时的会话恢复，changing 对应强制改密，busy 用来阻止重复提交身份操作。
 const waiting = ref(true)
 const changing = ref(false)
@@ -51,8 +51,7 @@ const sourceDocument = computed(() => String(route.params.documentId ?? ''))
 const sourceVersion = computed(() => String(route.params.versionId ?? ''))
 // 分享标识取自地址片段，登录成功后仍能回到本次邀请。它不进入侧栏搜索或标题。
 const shareLink = computed(() => route.hash.slice(1))
-const selectedScope = computed(() => scopes.value.find(scope => scope.id === route.params.scopeId))
-const navigation = computed(() => workspaceLinks(profile.value, scopes.value))
+const navigation = computed(() => workspaceLinks(profile.value))
 const selected = computed(() => currentLink(navigation.value, route.path, route.query))
 const visible = computed(() => !!selected.value)
 // 初次显示长菜单时保留前两个常用分组，其他分组用数量提示。手动开合只属于当前登录。
@@ -60,7 +59,8 @@ const openGroups = ref<Record<string, boolean>>({})
 const menuFilter = ref('')
 const menuButton = ref<HTMLButtonElement>()
 // 权限收窄后搜索框可能消失，清除旧查询，避免其继续隐藏新菜单。
-const searchable = computed(() => navigation.value.length > 10)
+// 文件协作和知识库共十个入口，保留教师和资料员的菜单搜索。
+const searchable = computed(() => navigation.value.length >= 10)
 watch(searchable, enabled => { if (!enabled) menuFilter.value = '' })
 // 在已经按菜单权限过滤过的入口里搜索。搜索期间展开展示命中的分组，清空后恢复手动选择。
 const groups = computed(() => {
@@ -138,12 +138,15 @@ function loadAccess() {
     const current = await api<Profile>('/me')
     if (ticket !== generation) return
     if (!Array.isArray(current.menus) || !Array.isArray(current.roleNames)) throw new Error('工作台与服务端版本不一致，请更新本机服务。')
-    let available: KnowledgeScope[] = []
+    let available: KnowledgeScope | undefined
     scopeError.value = ''
     // 菜单和功能权限同时满足才加载知识库清单。普通目录故障只影响知识库，会话失效则通知整页。
-    if (current.permissions.includes('USE_KNOWLEDGE') && current.menus.some(code => code.endsWith('_KNOWLEDGE'))) {
-      try { available = await api<KnowledgeScope[]>('/knowledge-bases') }
-      catch (error) {
+    if (current.permissions.includes('USE_KNOWLEDGE') && current.menus.includes('CAMPUS_KNOWLEDGE')) {
+      try {
+        // 只接受湖南工商大学的权限，避免将未知范围的权限套用到当前知识库。
+        const scopes = await api<KnowledgeScope[]>('/knowledge-bases')
+        available = scopes.find(scope => scope.id === 'hutb-public')
+      } catch (error) {
         if (ticket !== generation) return
         if (error instanceof ApiError && error.status === 401) throw error
         scopeError.value = '知识库访问范围暂时无法读取。'
@@ -151,7 +154,7 @@ function loadAccess() {
     }
     if (ticket !== generation) return
     if (JSON.stringify(profile.value) !== JSON.stringify(current)) profile.value = current
-    scopes.value = available
+    knowledge.value = available
   })().finally(() => { if (ticket === generation) { pending = undefined; busyAccess.value = false } })
   return pending
 }
@@ -164,7 +167,7 @@ function clearSession() {
   generation++
   pending = undefined
   profile.value = undefined
-  scopes.value = []
+  knowledge.value = undefined
   scopeError.value = ''
   changing.value = false
   busyAccess.value = false
@@ -229,7 +232,9 @@ async function openSession(session: { mustChangePassword: boolean }) {
 }
 // 同一视图内分页或筛选时沿用菜单，实际切换入口前重新读取权限，必要时改去仍可见的页面。
 const removeGuard = router.beforeResolve(async (to, from) => {
-  if (!profile.value || (to.path === from.path && currentLink(navigation.value, to.path, to.query) === selected.value)) return
+  // 同一菜单内切换管理和问答也要复核。管理员可能刚在管理页移除了自己的阅读资格。
+  const checkKnowledge = to.name === 'knowledge' && to.query.view !== from.query.view
+  if (!profile.value || (!checkKnowledge && to.path === from.path && currentLink(navigation.value, to.path, to.query) === selected.value)) return
   await recheck()
   return fallbackFor(to)
 })
@@ -340,17 +345,19 @@ function focusContent() { document.getElementById('main-content')?.focus() }
       <div class="workspace-content live-content" :key="profile.id">
         <p v-if="message" class="notice" role="alert">{{ message }}</p>
         <p v-if="scopeError" class="notice" role="alert">{{ scopeError }} <button class="secondary-button" :disabled="busyAccess" @click="refreshPage">重试</button></p>
-        <FileDetails ref="detailPage" v-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
+        <!-- 旧引用携带独立的版本限制，不可移除参数后按普通文件读取当前版本。 -->
+        <p v-if="route.name === 'file' && 'version' in route.query" class="notice" role="alert">此引用链接已失效，请联系文件所有者获取新的文件入口。</p>
+        <FileDetails ref="detailPage" v-else-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
           :can-upload="profile.permissions.includes('UPLOAD_FILES')" :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @session-expired="sessionExpired" />
         <ShareInbox v-else-if="route.name === 'shared-file'" :key="shareLink" :link-token="shareLink" @session-expired="sessionExpired" />
-        <HutbKnowledgeSource v-else-if="route.name === 'hutb-source' && profile.permissions.includes('USE_KNOWLEDGE')" :key="profile.id + sourceVersion"
+        <HutbKnowledgeSource v-else-if="route.name === 'hutb-source' && profile.permissions.includes('USE_KNOWLEDGE')" :key="profile.id + sourceDocument + sourceVersion"
           :document-id="sourceDocument" :version-id="sourceVersion" @session-expired="sessionExpired" />
         <template v-else-if="visible">
           <RoleSettings v-if="route.name === 'role-settings'" @session-expired="sessionExpired" />
           <ShareManager v-else-if="route.name === 'shares'" @session-expired="sessionExpired" />
-          <KnowledgeWorkspace v-else-if="route.name === 'knowledge' && selectedScope" :key="profile.id + selectedScope.id" :scope="selectedScope" @session-expired="sessionExpired" />
+          <KnowledgeWorkspace v-else-if="route.name === 'knowledge' && knowledge" :scope="knowledge" @session-expired="sessionExpired" />
           <section v-else-if="route.name === 'knowledge' && !scopeError" class="panel workflow-panel">
-            <h1>{{ route.params.scopeId === 'hutb-public' ? '湖南工商大学知识库' : '团队知识库' }}</h1>
+            <h1>湖南工商大学知识库</h1>
             <p>此菜单已启用，当前账号暂无可用的知识库范围。请联系平台管理员核对开放状态和成员资格。</p>
           </section>
           <ReviewRequests ref="reviewPage" @decided="reminders?.refresh()" v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />

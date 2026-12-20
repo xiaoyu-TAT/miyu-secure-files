@@ -24,7 +24,7 @@ export const router = createRouter({
     { path: '/shares', name: 'shares', component: WorkspacePage },
     // 收件页从地址片段读取邀请标识。路径只负责定位页面，查看权由服务端按登录账号重新判断。
     { path: '/s', name: 'shared-file', component: WorkspacePage },
-    { path: '/knowledge/:scopeId', name: 'knowledge', component: WorkspacePage },
+    { path: '/knowledge/hutb-public', name: 'knowledge', component: WorkspacePage },
     // 校园引用绑定文档和确切版本，避免把新版内容当成旧问题的依据。
     { path: '/knowledge/hutb-public/source/:documentId/:versionId', name: 'hutb-source', component: WorkspacePage },
     { path: '/:pathMatch(.*)*', component: WorkspacePage },

@@ -1,8 +1,6 @@
 package com.miyu.backend.security;
 
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -24,11 +22,10 @@ import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 对已导入的校园演示准备库检查侧栏配置、目录和问答。业务操作随测试事务回滚。 */
+/** 复用 workspace_check.py --catalog 建立的隔离目录，验证角色菜单、资料和阅读权限。业务操作随测试事务回滚。 */
 @ActiveProfiles({"mysql", "https"})
-@EnabledIfEnvironmentVariable(named = "MIYU_VERIFY_KNOWLEDGE_MENUS", matches = "true")
-@SpringBootTest(properties = {"miyu.https.demo=true", "miyu.https.knowledge-demo=true",
-        "miyu.knowledge.hutb-enabled=true", "server.ssl.enabled=false"})
+@EnabledIfEnvironmentVariable(named = "MIYU_ISOLATED_WORKSPACE", matches = "true")
+@SpringBootTest(properties = {"miyu.https.demo=true", "server.ssl.enabled=false"})
 @Transactional
 class KnowledgeMenuAcceptance {
     @Autowired WebApplicationContext context;
@@ -48,67 +45,65 @@ class KnowledgeMenuAcceptance {
             tokens.put(item.getKey(), token);
             var menus = send(get("/api/v1/me").header("Authorization",token), 200).get("menus");
             var scopes = send(get("/api/v1/knowledge-bases").header("Authorization",token), 200);
-            if (item.getKey().equals("sj")) {
-                assertThat(scopes.size()).isZero();
-                assertThat(strings(menus)).doesNotContain("TEAM_KNOWLEDGE","CAMPUS_KNOWLEDGE");
-                send(get("/api/v1/knowledge-bases/campus-team/topics").header("Authorization",token),404);
-                continue;
+            assertThat(strings(menus)).doesNotContain("TEAM_KNOWLEDGE");
+            // 教务资料员拥有功能和菜单，验收夹具只将教师加入阅读范围。管理员只有维护资格。
+            boolean reader = item.getKey().equals("js");
+            boolean manager = item.getKey().equals("gl") || item.getKey().equals("sp");
+            assertThat(strings(menus).contains("CAMPUS_KNOWLEDGE")).isEqualTo(!item.getKey().equals("sj"));
+            assertThat(scopes.size()).isEqualTo(reader || manager ? 1 : 0);
+            if (reader || manager) {
+                var scope = scopes.get(0);
+                assertThat(scope.get("id").asString()).isEqualTo("hutb-public");
+                assertThat(scope.get("name").asString()).isEqualTo("湖南工商大学知识库");
+                assertThat(scope.get("canRead").asBoolean()).isEqualTo(reader);
+                assertThat(scope.get("manage").asBoolean()).isEqualTo(manager);
             }
-            assertThat(strings(menus)).contains("TEAM_KNOWLEDGE","CAMPUS_KNOWLEDGE");
-            assertThat(scopes.size()).isEqualTo(2);
-            var sources = send(get("/api/v1/knowledge-bases/campus-team/topics").header("Authorization",token),200);
-            assertThat(sources.size()).isPositive();
-            var source = sources.get(0);
-            var answer = send(post("/api/v1/knowledge-bases/campus-team/questions").header("Authorization",token)
-                    .contentType("application/json").content(json.writeValueAsBytes(Map.of("question",source.get("question").asString()))),200);
-            assertThat(answer.get("status").asString()).isEqualTo("ANSWERED");
-            assertThat(answer.get("citations").get(0).get("versionId").asString()).isEqualTo(source.get("versionId").asString());
-            if (item.getKey().equals("jw") || item.getKey().equals("js")) {
-                assertThat(send(get("/api/v1/knowledge-bases/hutb-public/topics").header("Authorization",token),200).size()).isPositive();
-            } else {
-                send(get("/api/v1/knowledge-bases/hutb-public/topics").header("Authorization",token),404);
-                send(get("/api/v1/knowledge-bases/hutb-public/management").header("Authorization",token),200);
-            }
+            send(get(BASE + "/topics").header("Authorization",token), reader ? 200 : 404);
+            send(get(BASE + "/management").header("Authorization",token), manager ? 200 : 403);
         }
-        // 管理员对资料员角色隐藏再打开菜单，同一登录会话应在两次 /me 请求中看到相应变化。
-        String manager = tokens.get("gl"), owner = tokens.get("jw");
-        var role = send(get("/api/v1/role-policies").header("Authorization",manager),200).get("roles")
-                .valueStream().filter(entry -> entry.get("code").asString().equals("EMPLOYEE")).findFirst().orElseThrow();
+        String manager = tokens.get("gl"), owner = tokens.get("jw"), teacher = tokens.get("js");
+        var catalog = send(get("/api/v1/role-policies").header("Authorization",manager),200);
+        assertThat(catalog.toString()).doesNotContain("TEAM_KNOWLEDGE");
+        var role = catalog.get("roles").valueStream()
+                .filter(entry -> entry.get("code").asString().equals("EMPLOYEE")).findFirst().orElseThrow();
         List<String> original = strings(role.get("menus"));
         var without = new ArrayList<>(original);
-        without.remove("TEAM_KNOWLEDGE");
+        without.remove("CAMPUS_KNOWLEDGE");
         var saved = save(manager,role,without);
-        assertThat(strings(send(get("/api/v1/me").header("Authorization",owner),200).get("menus"))).doesNotContain("TEAM_KNOWLEDGE");
+        assertThat(strings(send(get("/api/v1/me").header("Authorization",owner),200).get("menus")))
+                .doesNotContain("CAMPUS_KNOWLEDGE");
         save(manager,saved,original);
-        assertThat(strings(send(get("/api/v1/me").header("Authorization",owner),200).get("menus"))).contains("TEAM_KNOWLEDGE");
+        assertThat(strings(send(get("/api/v1/me").header("Authorization",owner),200).get("menus")))
+                .contains("CAMPUS_KNOWLEDGE");
+
+        // 只用本地合成问法，确认同一资料版本能打开，撤销阅读资格后旧引用也必须被拒绝。
+        var topics = send(get(BASE + "/topics").header("Authorization",teacher),200);
+        assertThat(topics.size()).isEqualTo(14);
+        var source = topics.get(0);
+        var body = json.writeValueAsBytes(Map.of("question",source.get("question").asString()));
+        var answer = send(post(BASE + "/questions").param("localOnly","true").header("Authorization",teacher)
+                .contentType("application/json").content(body),200);
+        assertThat(answer.get("status").asString()).isEqualTo("ANSWERED");
+        var cited = answer.get("citations").get(0);
+        assertThat(cited.get("fileId")).isEqualTo(source.get("fileId"));
+        assertThat(cited.get("versionId")).isEqualTo(source.get("versionId"));
+        String detail = BASE + "/sources/" + cited.get("fileId").asString() + "/versions/" + cited.get("versionId").asString();
+        send(get(detail).header("Authorization",teacher),200);
+        send(get(detail).header("Authorization",manager),404);
+        // 已移除的路径即使由有效成员直接访问，也不能将问题送入当前问答服务。
+        for (String old : List.of("campus-team", "reimbursement-demo")) {
+            String path = "/api/v1/knowledge-bases/" + old;
+            send(get(path + "/topics").header("Authorization",teacher),404);
+            send(post(path + "/questions").header("Authorization",teacher).contentType("application/json").content(body),404);
+        }
+        var account = send(get("/api/v1/me").header("Authorization",teacher),200).get("id").asString();
+        send(put(BASE + "/management/members/" + account).header("Authorization",manager)
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of("enabled",false))),200);
+        send(get(detail).header("Authorization",teacher),404);
+        assertThat(send(get("/api/v1/knowledge-bases").header("Authorization",teacher),200).size()).isZero();
     }
 
-    /** 用同名演练原件的已知摘要同时核验详情、内联预览和下载，单有一条文件记录不足以通过。 */
-    @Test
-    void teacherCanPreviewAndDownloadRoleReviewOriginal() throws Exception {
-        http = MockMvcBuilders.webAppContextSetup(context).build();
-        doReturn("N3Q7").when(captchas).newAnswer();
-        String token = login("js", "APPLICANT");
-        String name = "人事与岗位交接 · 岗位调整权限复核.txt";
-        String digest = "828fe846520dc46057df24745fe431903ec27540ec73d5bcdea4c0ab01f94fe5";
-        var found = send(get("/api/v1/files").header("Authorization", token).param("q", name), 200).get("items");
-        assertThat(found.size()).isEqualTo(1);
-        String path = "/api/v1/files/" + found.get(0).get("id").asString();
-        var detail = send(get(path).header("Authorization", token), 200);
-        assertThat(detail.get("name").asString()).isEqualTo(name);
-        assertThat(detail.get("sizeBytes").asLong()).isEqualTo(1226L);
-        assertThat(detail.get("sha256").asString()).isEqualTo(digest);
-        for (String action : List.of("preview", "download")) {
-            var result = http.perform(get(path + "/" + action).header("Authorization", token)
-                    .secure(true).with(r -> { r.setServerPort(8443); return r; }))
-                    .andExpect(status().isOk()).andReturn().getResponse();
-            assertThat(result.getHeader("Content-Disposition")).startsWith(action.equals("preview") ? "inline" : "attachment");
-            byte[] delivered = result.getContentAsByteArray();
-            assertThat(delivered.length).as(action).isEqualTo(1226);
-            assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(delivered)))
-                    .as(action).isEqualTo(digest);
-        }
-    }
+    private static final String BASE = "/api/v1/knowledge-bases/hutb-public";
 
     private String login(String name, String account) throws Exception {
         var challenge = send(post("/api/v1/auth/captcha").header("Origin", "https://localhost:8443"), 200);

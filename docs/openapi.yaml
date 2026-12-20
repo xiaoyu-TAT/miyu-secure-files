@@ -1,11 +1,9 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.23
+  version: 0.2.24
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
-- url: https://127.0.0.1:9443/api/v1
-  description: 企业演示工作台，仅团队知识库，角色选项不包含校园功能
 - url: https://localhost:8443/api/v1
   description: 密屿本机 HTTPS 工作台
 security:
@@ -20,6 +18,8 @@ tags:
 - name: 安全分享
 - name: 组织与策略
 - name: 审计与告警
+- name: 湖南工商大学知识库
+  description: 当前账号的可用权限由 GET /knowledge-bases 返回。停用知识库后访问 hutb-public 下的资源均返回 404。
 paths:
   /auth/captcha:
     post:
@@ -608,12 +608,8 @@ paths:
         schema: *id004
       - name: expectedVersionId
         in: query
-        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        description: 详情页已确认的版本。授权通过但已换版时返回 409。
         schema: {type: string, format: uuid}
-      - name: fromKnowledge
-        in: query
-        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
-        schema: {type: boolean, default: false}
     patch:
       tags:
       - 文件与目录
@@ -813,12 +809,8 @@ paths:
         schema: *id004
       - name: expectedVersionId
         in: query
-        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        description: 详情页已确认的版本。授权通过但已换版时返回 409。
         schema: {type: string, format: uuid}
-      - name: fromKnowledge
-        in: query
-        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
-        schema: {type: boolean, default: false}
       - name: page
         in: query
         required: false
@@ -874,12 +866,8 @@ paths:
         schema: *id004
       - name: expectedVersionId
         in: query
-        description: 详情页已确认的版本。普通访问在换版后收到 409，引用失效时收到 404。
+        description: 详情页已确认的版本。授权通过但已换版时返回 409。
         schema: {type: string, format: uuid}
-      - name: fromKnowledge
-        in: query
-        description: 来自团队引用时须提供 expectedVersionId，并复核该登记来源的可用性和成员资格。
-        schema: {type: boolean, default: false}
   /files/{fileId}/versions:
     get:
       tags:
@@ -2118,7 +2106,7 @@ paths:
       operationId: listWorkspaceRolePolicies
       tags: [组织与权限]
       summary: 读取工作台角色及可配置的权限和菜单目录
-      description: 由平台管理员读取，实际知识库入口另受可用范围约束。
+      description: 由平台管理员读取。CAMPUS_KNOWLEDGE 控制知识库入口是否可见，阅读和管理权限由服务端分别核验。
       responses:
         '200':
           description: 当前配置
@@ -2559,35 +2547,31 @@ paths:
           $ref: '#/components/responses/Error404'
   /knowledge-bases:
     get:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: listKnowledgeBases
-      summary: 查询当前账号可阅读或管理的本机知识库
-      description: 关闭演示或无范围资格时返回空数组。列表不含资料、版本或数量。
+      summary: 查询当前账号能否阅读或管理湖南工商大学知识库
+      description: 可阅读或管理时返回唯一的 hutb-public 条目，知识库停用或两项均不可用时返回空数组。列表不含资料、版本或数量。
       responses:
         '200':
-          description: 当前账号具有范围资格的知识库。
+          description: 当前账号可用的知识库。
           content:
             application/json:
               schema:
                 type: array
-                maxItems: 3
+                maxItems: 1
                 items:
                   $ref: '#/components/schemas/KnowledgeScope'
         '401':
           $ref: '#/components/responses/Error401'
-  /knowledge-bases/{scopeId}/topics:
+  /knowledge-bases/hutb-public/topics:
     get:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: listReadableKnowledgeTopics
       summary: 查看当前成员的资料目录与示例问题
-      parameters:
-      - name: scopeId
-        in: path
-        required: true
-        schema: {type: string, enum: [campus-team, hutb-public]}
+      description: 需要 USE_KNOWLEDGE 和有效成员资格。缺少任一项返回 404。
       responses:
         '200':
-          description: 当前成员可浏览的来源和版本。校园目录仅列出已发布资料，排除「公开师资」个人档案及其示例问句。
+          description: 仅列出已发布的当前版本，排除「公开师资」个人档案及其示例问句。fileId 表示校方资料编号。
           content:
             application/json:
               schema:
@@ -2605,22 +2589,16 @@ paths:
           $ref: '#/components/responses/Error401'
         '404':
           $ref: '#/components/responses/Error404'
-  /knowledge-bases/{scopeId}/questions:
+  /knowledge-bases/hutb-public/questions:
     post:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: askKnowledgeQuestion
-      summary: 按现行权限查询指定知识库
-      description: 只接受单轮问题。在可读的登记版本中检索并复核。校园库默认另外用清洗后的问题执行公开网页搜索。明确年份或办理细节缺少本地依据时，本地答复与引用为空，联网结果独立返回。
+      summary: 查询湖南工商大学知识库
+      description: 只接受单轮问题。在当前已发布的资料中检索并复核成员资格和资料版本。默认使用清洗后的搜索词查询公开网页，明确年份或办理细节缺少本地依据时，本地答复与引用为空，联网结果独立返回。
       parameters:
-      - name: scopeId
-        in: path
-        required: true
-        schema:
-          type: string
-          enum: [campus-team, reimbursement-demo, hutb-public]
       - name: localOnly
         in: query
-        description: 仅适用于校园知识库。为 true 时仅返回本地结果。
+        description: 为 true 时仅返回本地结果，不执行公开网页搜索。
         schema:
           type: boolean
           default: false
@@ -2629,15 +2607,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [question]
-              properties:
-                question:
-                  type: string
-                  minLength: 1
-                  maxLength: 160
-                  example: 报销需要哪些材料？
+              $ref: '#/components/schemas/CampusQuestion'
       responses:
         '200':
           description: 返回已复核的完整答复或空依据状态。
@@ -2651,20 +2621,11 @@ paths:
           $ref: '#/components/responses/Error401'
         '404':
           $ref: '#/components/responses/Error404'
-        '503':
-          description: 权限或数据源不可用。无部分答复或候选来源。
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                code: KNOWLEDGE_UNAVAILABLE
-                message: 暂时无法确认知识库依据，请稍后重试
-                requestId: 5ab3e836-9254-432c-9917-6204a2f60a39
-                details: {}
+        '500':
+          $ref: '#/components/responses/Error500'
   /knowledge-bases/hutb-public/web-results:
     post:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: searchCampusWebPages
       summary: 搜索公开网页
       description: 校园问答提交前提示服务端会把清洗后的搜索词发给 DeepSeek，勿输入个人信息、凭据或内部资料。清洗无法保证完全匿名。
@@ -2689,7 +2650,7 @@ paths:
           $ref: '#/components/responses/Error404'
   /knowledge-bases/hutb-public/web-summary:
     post:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: summarizeCampusWebPages
       summary: 整理刚取得的公开网页
       description: 使用服务端短期搜索缓存。摘要不可用时保留网页结果。
@@ -2723,7 +2684,7 @@ paths:
       required: true
       schema: {type: string, format: uuid}
     get:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: getHutbKnowledgeSource
       summary: 核对当前成员、发布状态和版本后显示校园资料来源
       responses:
@@ -2739,9 +2700,10 @@ paths:
           $ref: '#/components/responses/Error404'
   /knowledge-bases/hutb-public/management:
     get:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: listHutbManagement
-      summary: 本机管理员读取资料分类、发布状态和合成阅读成员
+      summary: 读取资料分类、发布状态和合成阅读成员
+      description: 所有管理操作需要 MANAGE_KNOWLEDGE。管理权不自动赋予阅读资格。
       responses:
         '200':
           description: 管理目录
@@ -2772,12 +2734,14 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /knowledge-bases/hutb-public/management/import:
     post:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: syncHutbCorpus
       summary: 同步预配置的本地清单和版本
-      description: 不接收路径或上传文件。相同快照不增版，新增和更新须审核发布，移出状态保留。
+      description: 不接收路径或上传文件。校验失败返回 400 HUTB_CORPUS_INVALID，保留原版本。相同快照不增版，新增和更新须审核发布，移出状态保留。
       responses:
         '200':
           description: 新增、换版和未变的条目数
@@ -2796,6 +2760,8 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
   /knowledge-bases/hutb-public/management/sources/{documentId}/versions/{versionId}:
     parameters:
     - name: documentId
@@ -2807,7 +2773,7 @@ paths:
       required: true
       schema: {type: string, format: uuid}
     put:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: publishHutbSourceVersion
       summary: 发布当前版本或移出检索
       requestBody:
@@ -2843,7 +2809,7 @@ paths:
                 $ref: '#/components/schemas/Error'
   /knowledge-bases/hutb-public/management/members/{accountId}:
     put:
-      tags: [团队知识库]
+      tags: [湖南工商大学知识库]
       operationId: changeHutbReadMembership
       summary: 设置校园阅读范围，重复设置不重复写入变更审计
       parameters:
@@ -3590,7 +3556,7 @@ components:
       enum: [MANAGE_FILES, UPLOAD_FILES, REQUEST_ACCESS, APPROVE_ACCESS, VIEW_AUDIT, EXPORT_AUDIT, USE_KNOWLEDGE, MANAGE_KNOWLEDGE, MANAGE_ROLES]
     WorkspaceMenu:
       type: string
-      enum: [FILES, SHARES, APPROVALS, AUDIT_OVERVIEW, AUDIT_EVENTS, AUDIT_DENIED, TEAM_KNOWLEDGE, CAMPUS_KNOWLEDGE, ROLE_SETTINGS]
+      enum: [FILES, SHARES, APPROVALS, AUDIT_OVERVIEW, AUDIT_EVENTS, AUDIT_DENIED, CAMPUS_KNOWLEDGE, ROLE_SETTINGS]
     WorkspacePolicyImpact:
       type: object
       required: [accounts, changedAccounts, menuChanges, gained, lost, endingShares, impactKey]
@@ -4811,16 +4777,16 @@ components:
       properties:
         id:
           type: string
-          enum: [campus-team, reimbursement-demo, hutb-public]
+          enum: [hutb-public]
         name:
           type: string
-          example: 团队协作资料库
+          enum: [湖南工商大学知识库]
         mode:
           type: string
           enum: [EXTRACTIVE]
-          description: 此范围默认提供的摘取模式。实际检索和答复模式以每轮结果为准。
-        canRead: {type: boolean}
-        manage: {type: boolean}
+          description: 本地答复使用已发布的事实原句。
+        canRead: {type: boolean, description: 有 USE_KNOWLEDGE 权限并已加入阅读范围}
+        manage: {type: boolean, description: 有 MANAGE_KNOWLEDGE 权限}
     HutbCatalogItem:
       type: object
       required: [id, versionId, key, revision, status, title, topic]
@@ -4871,7 +4837,7 @@ components:
         fileId:
           type: string
           format: uuid
-          description: 报销库为普通文件编号，校园库为独立资料编号。
+          description: 校方资料编号，用作来源接口的 documentId。
         versionId:
           type: string
           format: uuid
@@ -4889,7 +4855,7 @@ components:
           format: uuid
         mode:
           type: string
-          enum: [EXTRACTIVE, GENERATED]
+          enum: [EXTRACTIVE]
           description: 顶层答复文本的实际模式。本地无依据时沿用 EXTRACTIVE。
         status:
           type: string
@@ -4900,8 +4866,8 @@ components:
           description: 已发布答复所用的本机检索方式。无依据或失权结果统一为 NONE。
         generation:
           type: string
-          enum: [NOT_RUN, DISABLED, FALLBACK, LOCAL_MODEL, LOOPBACK_STUB, DEEPSEEK]
-          description: 答复整理状态。LOCAL_MODEL 表示校园本机模型选择了相关事实原句，mode 仍为 EXTRACTIVE。FALLBACK 表示模型不可用或输出不符合要求时使用摘取。LOOPBACK_STUB 只表示回环替身。无依据或失权结果统一为 NOT_RUN。
+          enum: [NOT_RUN, DISABLED, FALLBACK, LOCAL_MODEL]
+          description: 答复整理状态。LOCAL_MODEL 表示本机模型选择了事实原句。DISABLED 表示模型未启用。FALLBACK 表示模型不可用或结果无效时沿用摘取。没有可用依据时为 NOT_RUN。
         answer:
           type: array
           maxItems: 5
@@ -4924,6 +4890,7 @@ components:
           type: string
           minLength: 1
           maxLength: 160
+          example: 如何开具在读证明？
     CampusWebAnswer:
       type: object
       description: 校园库公开网页搜索。顶层本地结果与联网结果有各自的状态和引用。
@@ -5012,7 +4979,7 @@ components:
             分享闭环使用 SHARE_CREATED、SHARE_INSPECT、SHARE_REDEEM、SHARE_PREVIEW、SHARE_DOWNLOAD、SHARE_REVOKED。 自审拒绝记录 ACCESS_SELF_APPROVAL_DENIED。
             创建者失权终止和独立撤销邀请分别记录 SHARE_AUTHORITY_LOST、SHARE_INVITATION_REVOKED。
             请求模拟建议时记录 CLASSIFICATION_SUGGESTION，最终确认记录在 FILE_UPLOAD。
-            演示问答记录 KNOWLEDGE_QUESTION，实际引用以文件和版本编号记录。
+            知识库问答记录 KNOWLEDGE_QUESTION，资料管理记录 HUTB_CORPUS_IMPORT、HUTB_SOURCE_STATUS 或 HUTB_MEMBER_STATUS。
         actorName:
           type: string
           nullable: true
@@ -5116,6 +5083,16 @@ components:
           - KNOWLEDGE_SESSION_ENDED
           - KNOWLEDGE_SCOPE_DENIED
           - KNOWLEDGE_UNAVAILABLE
+          - HUTB_CORPUS_SYNCED
+          - HUTB_PUBLISHED
+          - HUTB_REMOVED
+          - HUTB_MEMBER_GRANTED
+          - HUTB_MEMBER_REVOKED
+          - HUTB_WEB_FOUND
+          - HUTB_WEB_ANSWERED
+          - HUTB_WEB_SKIPPED
+          - HUTB_WEB_NO_SOURCE
+          - HUTB_WEB_UNAVAILABLE
           - null
         permissions:
           type: array
@@ -5147,13 +5124,15 @@ components:
         policyVersion: {type: integer, format: int64, nullable: true}
         policyMenus:
           type: array
-          items: {$ref: '#/components/schemas/WorkspaceMenu'}
+          description: 事件发生时的菜单编码，可能包含已停用项。配置变更仅接受当前 WorkspaceMenu 枚举。
+          items: {type: string}
         knowledgeScope:
           type: string
           nullable: true
+          description: 当前知识库标识为 hutb-public。历史事件保留当时标识。
         knowledgeSources:
           type: array
-          description: 只记录成功发布时已复核的来源，未发布答复时为空数组。
+          description: 记录本次操作关联且复核通过的本地资料及版本编号，无关联时为空数组。
           items:
             type: object
             required: [fileId, versionId]

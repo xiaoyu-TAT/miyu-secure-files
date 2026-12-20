@@ -172,7 +172,6 @@ public class LifecycleServiceImpl implements LifecycleService {
 
     /**
      * 换版和回收都终止旧入口及待审申请。回收额外撤销全部尚有效直接授权。
-     * 旧团队来源还须同时匹配当前版本和启用标记，因此换版不会绑定新内容，原地恢复也不会重新发布。
      */
     private void endAccessPaths(RequestContext call, UUID file, boolean trash, LocalDateTime now) {
         String code = trash ? "FILE_TRASHED" : "VERSION_CHANGED";

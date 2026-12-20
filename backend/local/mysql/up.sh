@@ -13,11 +13,9 @@ if [[ "$docker_endpoint" != unix://* || "${DOCKER_HOST:-$docker_endpoint}" != un
     printf '启动失败：请将 Docker 切到本机 context。\n' >&2
     exit 1
 fi
-
-# 容器状态检查只在确认 Docker 连接本机后执行。拒绝以新密钥读取旧实例。
-if [[ "$project" == miyu-enterprise ]] && docker volume inspect "${project}_mysql-data" >/dev/null 2>&1 &&
-    [[ ! -s "$MIYU_HTTPS_DIRECTORY/runtime.env" || ! -s "$MIYU_HTTPS_DIRECTORY/demo.env" ]]; then
-    printf '原有企业演示卷缺少配套凭据或存储密钥。请恢复该卷对应的配置。\n' >&2
+# 先验证本机引擎可达，避免把连不上 Docker 误判为卷不存在而创建不匹配的口令。
+if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    printf '启动失败：请确认 Docker 引擎和 Compose 可用。Windows 请在 Docker Desktop 启用当前发行版的 WSL 集成。\n' >&2
     exit 1
 fi
 

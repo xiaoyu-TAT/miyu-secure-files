@@ -4,14 +4,12 @@ import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.vo.FileInfo;
 import com.miyu.backend.pojo.vo.FilePayload;
 import com.miyu.backend.pojo.vo.FileView;
-import com.miyu.backend.pojo.vo.KnowledgeText;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.User;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
-/** 处理文件上传、预览、下载和知识库来源复核。 */
+/** 处理文件上传、预览和下载。 */
 public interface FileService {
     /** 按当前会话计算本人所有保留版本的配额占用。 */
     long usedBytes(RequestContext call);
@@ -29,7 +27,7 @@ public interface FileService {
     FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId,
                     UUID suggestionRequest, UUID parent);
 
-    /** 页面可将请求限定到刚核对的版本。来自团队引用时版本必填，且需复查来源。 */
+    /** 页面可将请求限定到刚核对的版本。旧客户端携带的知识库引用标志仅用于拒绝旧链接，防止误读普通文件。 */
     record ReadCondition(UUID expectedVersionId, boolean fromKnowledge) {
         public static final ReadCondition CURRENT = new ReadCondition(null, false);
     }
@@ -54,15 +52,6 @@ public interface FileService {
 
     /** 分页与下载逐次核对版本条件，条件只能进一步缩小可读范围。 */
     FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page, ReadCondition condition);
-
-    /**
-     * 在知识库事务中核对版本、权限和密级，必要时读取文本。
-     * read 为 false 时仅复核可用性。资料失权、换版或密级不同会返回空结果，不再作为问答依据。
-     */
-    Optional<KnowledgeText> knowledgeText(UUID actor, UUID id, UUID versionId, String approvedLevel, boolean read);
-
-    /** 团队资料登记时校验实际加密正文及版本。 */
-    Optional<FileInfo> verifyTeamSource(UUID actor, UUID id, UUID versionId, String approvedLevel);
 
     /** 按当前账号可见范围回读文件投影。 */
     FileView file(RequestContext call, UUID id);

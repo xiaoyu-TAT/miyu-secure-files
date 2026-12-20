@@ -4,22 +4,20 @@ import { RouterLink } from 'vue-router'
 import { api, ApiError, errorMessage } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 
-/** 目录只使用服务端按成员和原件版本筛出的结果。浏览器内筛选和分页不扩展可见范围。 */
+/** 目录只使用服务端按成员和发布版本筛出的结果。浏览器内筛选和分页不扩展可见范围。 */
 interface Source {
   topic: string;     // 资料所属主题
   title: string;     // 在目录中显示并参与搜索的标题
   question: string;  // 选择后交给问答框的示例问题
-  fileId: string;    // 来源原件的文件编号
-  versionId: string  // 本条资料登记的原件版本，打开时校验
+  fileId: string;    // 资料编号
+  versionId: string  // 本条资料的发布版本，打开时校验
 }
 
 const props = defineProps<{
-  scopeId: string  // 当前知识库标识，用来选择可见目录
   draft: string // 已输入的问题，选择不同示例时先确认
 }>()
 const emit = defineEmits<{
   example: [question: string];  // 把示例问题回填到上层输入框，由用户确认是否发送
-  refreshed: [sources: Source[]] // 重读后由上层核对已展示的团队引用
   sessionExpired: []            // 登录已失效，通知工作台清理当前身份
 }>()
 const sources = ref<Source[]>([])
@@ -75,23 +73,21 @@ async function load() {
   // 切回窗口或重试时先移除旧目录，直到本轮查询完成再展示授权范围。
   sources.value = []
   try {
-    const result = await api<Source[]>('/knowledge-bases/' + encodeURIComponent(props.scopeId) + '/topics', { signal: current.signal })
+    const result = await api<Source[]>('/knowledge-bases/hutb-public/topics', { signal: current.signal })
     if (current.signal.aborted) return
     sources.value = result
-    emit('refreshed', result)
     if (!categories.value.includes(topic.value)) topic.value = ''
     page.value = Math.min(page.value, Math.max(1, Math.ceil(filtered.value.length / pageSize)))
   } catch (cause) {
     if (current.signal.aborted) return
     if (cause instanceof ApiError && cause.status === 401) emit('sessionExpired')
     else error.value = errorMessage(cause)
-    emit('refreshed', [])
   } finally {
     if (!current.signal.aborted) loading.value = false
   }
 }
 
-/** 用户从原件页返回时，资料或成员范围可能已变化，因此重新核对目录。 */
+/** 用户从资料页返回时，资料或成员范围可能已变化，因此重新核对目录。 */
 function visibleAgain() { if (!document.hidden) void load() }
 onMounted(() => { void load(); document.addEventListener('visibilitychange', visibleAgain) })
 onBeforeUnmount(() => { request?.abort(); document.removeEventListener('visibilitychange', visibleAgain) })
@@ -117,9 +113,7 @@ onBeforeUnmount(() => { request?.abort(); document.removeEventListener('visibili
       <ul v-if="rows.length" class="workflow-list">
         <li v-for="item in rows" :key="item.versionId">
           <div>
-            <RouterLink :to="scopeId === 'hutb-public'
-              ? { name: 'hutb-source', params: { documentId: item.fileId, versionId: item.versionId } }
-              : { name: 'file', params: { fileId: item.fileId }, query: { version: item.versionId } }" target="_blank" rel="noopener">{{ item.title }}</RouterLink>
+            <RouterLink :to="{ name: 'hutb-source', params: { documentId: item.fileId, versionId: item.versionId } }" target="_blank" rel="noopener">{{ item.title }}</RouterLink>
             <small>{{ item.topic }}<span v-if="item.question"> · {{ item.question }}</span></small>
           </div>
           <div v-if="confirming === item.versionId" class="replace-question" role="group" aria-label="替换当前问题" @keydown.esc="cancelReplacement">

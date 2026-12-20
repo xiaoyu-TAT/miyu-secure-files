@@ -38,7 +38,7 @@ export interface FileView {
   downloadUntil: string | null;       // 当前查看与下载同时有效的截止值，收件人邀请另计
   sizeBytes: number;                  // 文件大小，单位为字节
   securityLevel: string;              // 上传人确认的密级代码，对照 securityLevelNames 显示
-  currentVersionId: string;           // 当前文件版本编号，用于核对知识库引用是否仍然有效
+  currentVersionId: string;           // 当前文件版本编号，用于核对预览、下载时文件是否已换版
   previewAvailable: boolean;          // 文件格式是否支持在线预览，实际查看还需要授权
   requestApplicant: User | null;      // 所有者在详情中核对的指定成员，失去申请资格时为空
   requestApplicantId: string | null;  // 被指定可申请访问的账号编号，未指定时为 null
@@ -191,7 +191,7 @@ export interface Page<T> {
 
 /** 当前会话的知识库入口，阅读资格和管理资格分别判断。 */
 export interface KnowledgeScope {
-  id: string;          // 知识库标识，拼接目录和问答路径时使用
+  id: 'hutb-public';   // 唯一允许加载的知识库标识
   name: string;        // 工作台显示的知识库名称
   mode: 'EXTRACTIVE';  // 目录声明的检索模式，实际答复模式见 KnowledgeAnswer
   canRead: boolean;    // 当前账号能否浏览和提问
@@ -215,15 +215,15 @@ export interface CampusWebAnswer {
 /** 知识库一次提问的结果。检索和生成可分别降级，界面根据实际结果说明资料来源。 */
 export interface KnowledgeAnswer {
   requestId: string;                    // 本次问答请求的追踪号
-  mode: 'EXTRACTIVE' | 'GENERATED';     // 摘录原文或生成答复
+  mode: 'EXTRACTIVE';                  // 本机提取已发布资料中的事实条目
   status: 'ANSWERED' | 'INSUFFICIENT_EVIDENCE';  // 已回答或资料依据不足，后者仍可能是成功请求
   retrieval: 'NONE' | 'LEXICAL' | 'SEMANTIC';  // 检索方式，区分未检索、关键词和语义匹配
-  // 生成阶段可能未运行、已禁用、回退到摘录，或由本地替身、远程模型、本机模型处理。
-  generation: 'NOT_RUN' | 'DISABLED' | 'FALLBACK' | 'LOOPBACK_STUB' | 'DEEPSEEK' | 'LOCAL_MODEL';
+  // 本机整理阶段可能未运行、已禁用、回退到摘录，或由本机模型选择原句。
+  generation: 'NOT_RUN' | 'DISABLED' | 'FALLBACK' | 'LOCAL_MODEL';
   answer: string[];                     // 按展示顺序排列的答复片段
-  // 打开引用时需要同时匹配文件和版本。
+  // 打开引用时需要同时匹配资料和版本。
   citations: Array<{
-    fileId: string;       // 知识库来源文件或校园资料编号
+    fileId: string;       // 校园资料编号
     versionId: string;    // 本轮答复引用的确切版本
     title: string;        // 用于呈现引用链接的名称
     publishedAt?: string  // 资料标注的发布时间
@@ -398,9 +398,9 @@ export function patchJson<T>(path: string, data: unknown): Promise<T> {
 }
 
 /** 一次提问只提交当前问题，不附带历史答复、权限或文件编号。 */
-export function askKnowledge(scope: string, question: string, signal: AbortSignal) {
-  const localOnly = scope === 'hutb-public' ? '?localOnly=true' : ''
-  return api<KnowledgeAnswer>(`/knowledge-bases/${encodeURIComponent(scope)}/questions${localOnly}`,
+export function askKnowledge(question: string, signal: AbortSignal) {
+  // 公开网页另行查询，避免重复检索，也让本机结果能先返回。
+  return api<KnowledgeAnswer>('/knowledge-bases/hutb-public/questions?localOnly=true',
     { ...json('POST', { question }), signal })
 }
 
@@ -483,18 +483,17 @@ export async function setFavorite(id: string, favorite: boolean) {
   await request('/files/' + encodeURIComponent(id) + '/favorite', json('PUT', { favorite }))
 }
 
-/** 普通打开沿用原来的直接文件入口。团队引用必须在详情、每页预览与下载都带上来源条件。 */
-export function readQuery(version?: string, fromKnowledge = false, page?: number) {
+/** 每页预览与下载都核对详情返回的当前版本，防止换版后误读另一份正文。 */
+function readQuery(version?: string, page?: number) {
   const query = new URLSearchParams()
   if (version) query.set('expectedVersionId', version)
-  if (fromKnowledge) query.set('fromKnowledge', 'true')
   if (page !== undefined) query.set('page', String(page))
   return query.size ? '?' + query.toString() : ''
 }
 
 /** 取指定页的预览内容，页码和总页数以响应头为准，未分页的内容默认一页。 */
-export async function previewPage(id: string, page: number, version?: string, fromKnowledge = false) {
-  const response = await request('/files/' + id + '/preview' + readQuery(version, fromKnowledge, page))
+export async function previewPage(id: string, page: number, version?: string) {
+  const response = await request('/files/' + id + '/preview' + readQuery(version, page))
   return { blob: await response.blob(), page: Number(response.headers.get('X-Preview-Page') ?? '1'),
     total: Number(response.headers.get('X-Preview-Pages') ?? '1') }
 }
@@ -511,8 +510,8 @@ export async function exportAudit(params: string, signal: AbortSignal) {
 }
 
 /** 通过普通文件授权请求原件。返回二进制对象，由页面选择下载文件名。 */
-export async function downloadFile(id: string, version?: string, fromKnowledge = false): Promise<Blob> {
-  return (await request('/files/' + id + '/download' + readQuery(version, fromKnowledge))).blob()
+export async function downloadFile(id: string, version?: string): Promise<Blob> {
+  return (await request('/files/' + id + '/download' + readQuery(version))).blob()
 }
 
 /** 返回创建回执和当前页面可交付的链接，后续查询只能使用内部业务编号。 */

@@ -52,8 +52,8 @@ const upload = { title: '上传文件', detail: '上传资料后核对密级和�
 const request = { title: '提交访问申请', detail: '说明文件用途，申请查看或下载。' }
 const approval = { title: '审批访问申请', detail: '审批他人的申请，核对授权期限或说明驳回理由。' }
 const audit = { title: '查阅审计', detail: '检索操作记录，追踪拒绝原因。' }
-const knowledge = { title: '使用知识库', detail: '在已开放的资料范围内搜索和提问。' }
-const manage = { title: '管理校园资料库', detail: '维护资料版本和成员。' }
+const knowledge = { title: '使用知识库', detail: '加入阅读范围后可在湖南工商大学知识库搜索和提问。' }
+const manage = { title: '管理知识库', detail: '维护资料版本和成员。' }
 const policies = { title: '管理角色配置', detail: '配置其他岗位的业务权限与可见菜单。' }
 
 export const workspaces = [

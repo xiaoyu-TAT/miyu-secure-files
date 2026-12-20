@@ -8,10 +8,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.miyu.backend.ai.knowledge.AppleKnowledgeEmbedding;
-import com.miyu.backend.ai.knowledge.KnowledgeRetrieval;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
-import com.miyu.backend.ai.knowledge.LocalKnowledgeAnswer;
 import com.miyu.backend.pojo.dto.RequestContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +31,7 @@ import static org.mockito.Mockito.when;
 
 /** 使用合成的已发布资料快照验证候选选择，实际发布状态与会话的复核仍由存储层负责。 */
 class HutbKnowledgeServiceTests {
-    private static final KnowledgeWorkflow.Subject SUBJECT = new KnowledgeWorkflow.Subject(
+    private static final HutbKnowledge.Subject SUBJECT = new HutbKnowledge.Subject(
             new RequestContext(id("测试账号"), id("测试请求"), "127.0.0.1"), id("测试会话"));
     private static final String EXAMPLE_COLLEGE = "https://example.hutb.edu.cn/";
 
@@ -85,7 +81,7 @@ class HutbKnowledgeServiceTests {
         var organizationIndex = temporary.resolve("organizations.tsv");
         Files.writeString(organizationIndex, "计算机学院\t" + EXAMPLE_COLLEGE + "\n"
                 + "示例管理学院\thttps://sample.hutb.edu.cn/\n");
-        service = new HutbKnowledgeService(store, new LocalKnowledgeAnswer(), embedding, campusModel, webSearch,
+        service = new HutbKnowledgeService(store, embedding, campusModel, webSearch,
                 new HutbOrganizationDirectory(organizationIndex));
         when(store.readable(SUBJECT)).thenReturn(List.of(
                 CERTIFICATE, TRANSCRIPT, CAMPUS, SCHOOL, ENROLLMENT, LIBRARY, LIBRARY_SPACES, ADMISSIONS));
@@ -148,7 +144,7 @@ class HutbKnowledgeServiceTests {
     /** 关闭模型后仍可按本机材料提取原文片段。 */
     @Test
     void disabledModelKeepsTheNormalExcerptPath() {
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
 
         service.ask(SUBJECT, "怎么打印学籍证明", true);
 
@@ -160,7 +156,7 @@ class HutbKnowledgeServiceTests {
     /** 若候选资料已变化，停止使用该批事实并避免发起模型调用。 */
     @Test
     void changedSourceStopsTheModelBeforePublicationRecheck() {
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
         when(campusModel.enabled()).thenReturn(true);
         when(store.generationEvidence(SUBJECT, match)).thenReturn(Optional.empty());
 
@@ -175,7 +171,7 @@ class HutbKnowledgeServiceTests {
     @Test
     void modelReceivesRecheckedFactsAndPassesSelectionToPublication() {
         String question = "怎么打印学籍证明";
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
         var latestFacts = List.of("合成验收资料中的打印步骤。", "合成验收资料中的办理地点。");
         var verified = new HutbCorpus.Document("合成学籍证明资料", "学生服务", List.of(question), latestFacts, List.of());
         var selection = new CampusKnowledgeModel.Selection("LOCAL_MODEL", List.of(2, 1));
@@ -195,8 +191,8 @@ class HutbKnowledgeServiceTests {
     @Test
     void aPublicCampusTopicCanUseWebSearchAfterNoLocalHit() {
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
-        var supplement = new KnowledgeWorkflow.WebAnswer("ANSWERED", "合成校园网指南。",
-                List.of(new KnowledgeWorkflow.WebCitation("合成资料", "https://nic.hutb.edu.cn/")));
+        var supplement = new HutbKnowledge.WebAnswer("ANSWERED", "合成校园网指南。",
+                List.of(new HutbKnowledge.WebCitation("合成资料", "https://nic.hutb.edu.cn/")));
         when(webSearch.search(any())).thenReturn(supplement);
 
         service.ask(SUBJECT, "校园网");
@@ -213,9 +209,9 @@ class HutbKnowledgeServiceTests {
     /** 同一问题既有本地资料又有公开补充时，核对两类来源。 */
     @Test
     void aLocalMatchAndWebSupplementArePublishedTogether() {
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
-        var external = new KnowledgeWorkflow.WebCitation("合成联网资料", "https://example.org/student-service");
-        var supplement = new KnowledgeWorkflow.WebAnswer("ANSWERED", "合成联网说明。", List.of(external));
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
+        var external = new HutbKnowledge.WebCitation("合成联网资料", "https://example.org/student-service");
+        var supplement = new HutbKnowledge.WebAnswer("ANSWERED", "合成联网说明。", List.of(external));
         when(store.canSearchWeb(SUBJECT, match)).thenReturn(true);
         when(webSearch.search(any())).thenReturn(supplement);
 
@@ -235,8 +231,8 @@ class HutbKnowledgeServiceTests {
     @Test
     void arbitraryPublicQuestionCanReachWebSearchWithoutLocalEvidence() {
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
-        var internet = new KnowledgeWorkflow.WebAnswer("FOUND", "", List.of(
-                new KnowledgeWorkflow.WebCitation("合成外部资料", "https://example.org/astronomy")));
+        var internet = new HutbKnowledge.WebAnswer("FOUND", "", List.of(
+                new HutbKnowledge.WebCitation("合成外部资料", "https://example.org/astronomy")));
         when(webSearch.find(any())).thenReturn(internet);
         when(store.publishWeb(SUBJECT, null, internet)).thenReturn(internet);
 
@@ -253,7 +249,7 @@ class HutbKnowledgeServiceTests {
     /** 本地依据已失效时停止处理，防止借外部查询绕过资料复核。 */
     @Test
     void outdatedLocalSourcePreventsWebSearch() {
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
         when(store.canSearchWeb(SUBJECT, match)).thenReturn(false);
 
         service.ask(SUBJECT, "怎么打印学籍证明");
@@ -273,10 +269,10 @@ class HutbKnowledgeServiceTests {
                 List.of("例文甲任职于合成示例学院。"), List.of(officialSource));
         var profile = new HutbKnowledgeStore.Snapshot(id("test-faculty"), id("test-faculty-v1"), "test-faculty",
                 1, "PUBLISHED", "test-digest", document);
-        var match = new HutbKnowledgeService.Match(profile, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(profile, HutbKnowledgeService.Method.LEXICAL);
         when(store.readable(SUBJECT)).thenReturn(List.of(profile));
         when(store.canSearchWeb(SUBJECT, match)).thenReturn(true);
-        var supplement = new KnowledgeWorkflow.WebAnswer("ANSWERED", "合成任职信息。", List.of());
+        var supplement = new HutbKnowledge.WebAnswer("ANSWERED", "合成任职信息。", List.of());
         when(webSearch.search(any())).thenReturn(supplement);
 
         service.ask(SUBJECT, question);
@@ -305,7 +301,7 @@ class HutbKnowledgeServiceTests {
     /** 验证本机回答可先交付，不会被联网阶段阻塞。 */
     @Test
     void localAnswerDoesNotWaitForTheWebSearch() {
-        var match = new HutbKnowledgeService.Match(CERTIFICATE, KnowledgeRetrieval.Method.LEXICAL);
+        var match = new HutbKnowledgeService.Match(CERTIFICATE, HutbKnowledgeService.Method.LEXICAL);
 
         service.ask(SUBJECT, "怎么打印学籍证明", true);
 
@@ -317,7 +313,7 @@ class HutbKnowledgeServiceTests {
     /** 分别核对检索与摘要的访问资格，前一步成功不代表后一步自动放行。 */
     @Test
     void searchingAndSummarizingAreSeparateAuthorizedStages() {
-        var result = new KnowledgeWorkflow.WebAnswer("FOUND", "", List.of());
+        var result = new HutbKnowledge.WebAnswer("FOUND", "", List.of());
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
         when(webSearch.summarize(any())).thenReturn(result);
         when(store.publishWeb(SUBJECT, null, result)).thenReturn(result);
@@ -342,8 +338,8 @@ class HutbKnowledgeServiceTests {
     void verifiedOrganizationsCanSearchWithoutMatchingLocalDocuments(String question, String canonicalName) {
         when(store.readable(SUBJECT)).thenReturn(List.of());
         when(store.canSearchWeb(SUBJECT, null)).thenReturn(true);
-        var result = new KnowledgeWorkflow.WebAnswer("FOUND", "", List.of(
-                new KnowledgeWorkflow.WebCitation(canonicalName, EXAMPLE_COLLEGE)));
+        var result = new HutbKnowledge.WebAnswer("FOUND", "", List.of(
+                new HutbKnowledge.WebCitation(canonicalName, EXAMPLE_COLLEGE)));
         when(webSearch.find(any())).thenReturn(result);
         when(store.publishWeb(SUBJECT, null, result)).thenReturn(result);
 
@@ -408,7 +404,7 @@ class HutbKnowledgeServiceTests {
         service.findWeb(SUBJECT, "密码：计算机学院 https://example.invalid/计算机学院");
 
         verify(webSearch, never()).find(any());
-        verify(store).publishWeb(SUBJECT, null, new KnowledgeWorkflow.WebAnswer("SKIPPED", "", List.of()));
+        verify(store).publishWeb(SUBJECT, null, new HutbKnowledge.WebAnswer("SKIPPED", "", List.of()));
     }
 
     /** 机构已被识别也要单独检查发起检索的资格。 */

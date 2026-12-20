@@ -40,19 +40,6 @@ public class FileRepository {
         this.db = db;
     }
 
-    /** 持有文件锁并检查文件授权后，再用同一次查询确认团队成员、登记信息及版本状态。
-     * 回收后恢复可能仍是同一版本，须独立核对暂停标记。此处不返回任何资料内容。 */
-    public boolean activeTeamSource(UUID actor, UUID file, UUID version, String level) {
-        return db.sql("""
-                SELECT EXISTS(SELECT 1 FROM knowledge_demo_sources s
-                    JOIN knowledge_demo_members m ON m.scope_id=s.scope_id AND m.account_id=?
-                    JOIN file_versions v ON v.file_id=s.file_id AND v.id=s.version_id
-                    WHERE s.scope_id=? AND s.file_id=? AND s.version_id=? AND s.approved_level=?
-                      AND NOT v.knowledge_paused AND v.integrity_status='VERIFIED' AND v.cipher_nonce IS NOT NULL)
-                """).params(actor.toString(), com.miyu.backend.ai.knowledge.KnowledgeWorkflow.TEAM_SCOPE, file.toString(),
-                        version.toString(), level).query(Boolean.class).single();
-    }
-
     // 同一账号可分批获批查看和下载。按文件汇总各有效授权的动作，避免一份文件出现在列表多行。
     private static final String FILE_FROM = """
             FROM file_entries f JOIN accounts o ON o.id = f.owner_id JOIN departments d ON d.id = f.department_id
@@ -126,18 +113,13 @@ public class FileRepository {
 
     /** 用文件编号和版本编号查询正文存储信息，供已在外层锁定文件的预览或下载流程使用。 */
     public ContentVersion contentVersion(UUID file, UUID version) {
-        return contentVersion(file, version, false);
-    }
-
-    /** 同时匹配文件和版本，读取存储位置、解密和完整性校验所需信息。lock 为真时加共享锁，供知识库复核。 */
-    public ContentVersion contentVersion(UUID file, UUID version, boolean lock) {
         return db.sql("""
-                SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status, knowledge_paused
+                SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status
                 FROM file_versions WHERE id = ? AND file_id = ?
-                """ + (lock ? " FOR SHARE" : "")).params(version.toString(), file.toString()).query((row, index) ->
+                """).params(version.toString(), file.toString()).query((row, index) ->
                         new ContentVersion(new PrivateFileStorage.Stored(id(row, "storage_key"), row.getBytes("cipher_nonce"),
                                 row.getBytes("sha256"), row.getLong("size_bytes")), row.getString("media_type"),
-                                row.getBoolean("knowledge_paused"), row.getString("integrity_status"))).single();
+                                row.getString("integrity_status"))).single();
     }
 
     /** 只锁定仍为有效状态的普通文件。未命中时返回空结果，具体错误和拒绝审计由调用方处理。 */

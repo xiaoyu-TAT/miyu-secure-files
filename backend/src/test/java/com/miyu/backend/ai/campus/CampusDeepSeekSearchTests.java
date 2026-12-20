@@ -16,7 +16,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -55,8 +54,8 @@ class CampusDeepSeekSearchTests {
         assertThat(results.status()).isEqualTo("FOUND");
         assertThat(results.answer()).isEmpty();
         assertThat(results.citations()).containsExactly(
-                new KnowledgeWorkflow.WebCitation("合成公开测试指南", GUIDE, "2026-12-06T00:00:00Z", "合成公开测试摘要。"),
-                new KnowledgeWorkflow.WebCitation("合成公开测试指南", oldPdf, "2026-12-06T00:00:00Z", "合成公开测试摘要。"));
+                new HutbKnowledge.WebCitation("合成公开测试指南", GUIDE, "2026-12-06T00:00:00Z", "合成公开测试摘要。"),
+                new HutbKnowledge.WebCitation("合成公开测试指南", oldPdf, "2026-12-06T00:00:00Z", "合成公开测试摘要。"));
     }
 
     /** 来源可访问但没有可用摘要时，仍允许用户查看原始链接。 */
@@ -65,7 +64,7 @@ class CampusDeepSeekSearchTests {
         var result = CampusDeepSeekSearch.decodeSearch(searchOutput(Map.of("url", GUIDE, "title", "合成公开测试指南")));
 
         assertThat(result.status()).isEqualTo("FOUND");
-        assertThat(result.citations()).containsExactly(new KnowledgeWorkflow.WebCitation("合成公开测试指南", GUIDE));
+        assertThat(result.citations()).containsExactly(new HutbKnowledge.WebCitation("合成公开测试指南", GUIDE));
     }
 
     /** 摘要换用近义词时不自行打乱服务返回的顺序。 */
@@ -76,7 +75,7 @@ class CampusDeepSeekSearchTests {
                 Map.of("url", GUIDE + "/opening-hours", "title", "合成开门时间", "rerank_score", 1.01))));
         var found = CampusDeepSeekSearch.decodeSearch(response);
 
-        assertThat(found.citations()).extracting(KnowledgeWorkflow.WebCitation::url)
+        assertThat(found.citations()).extracting(HutbKnowledge.WebCitation::url)
                 .containsExactly(GUIDE, GUIDE + "/opening-hours");
     }
 
@@ -87,7 +86,7 @@ class CampusDeepSeekSearchTests {
                 page("https://public.example.org:8080/guide"), page("https://例子.中国/网址"),
                 page("https://8.8.8.8/guide"), page("https://[2606:4700:4700::1111]/guide")));
 
-        assertThat(found.citations()).extracting(KnowledgeWorkflow.WebCitation::url).containsExactly(
+        assertThat(found.citations()).extracting(HutbKnowledge.WebCitation::url).containsExactly(
                 "https://public.example.org:8080/guide", "https://xn--fsqu00a.xn--fiqs8s/%E7%BD%91%E5%9D%80",
                 "https://8.8.8.8/guide", "https://[2606:4700:4700::1111]/guide");
     }

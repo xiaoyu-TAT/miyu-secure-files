@@ -124,7 +124,7 @@ async function take(version: FileVersion) {
       </label>
       <strong v-else>以版本 {{ mode.number }} 的内容创建新版本</strong>
       <label>版本说明（可选）<input v-model="note" :disabled="busy" maxlength="500" placeholder="例如，更新本月交付数量" /></label>
-      <p>当前为版本 {{ file.versionNumber }}。新旧版本均计入容量，文件名不变。有效的文件授权继续适用，原分享与领取凭证终止，待审申请关闭，旧知识来源停用。</p>
+      <p>当前为版本 {{ file.versionNumber }}。新旧版本均计入容量，文件名不变。有效的文件授权继续适用，原分享与领取凭证终止，待审申请关闭。</p>
       <label class="acknowledge"><input v-model="confirmed" type="checkbox" required :disabled="busy" />已核对权限和分享影响</label>
       <div class="workflow-actions">
         <button class="secondary-button" type="button" :disabled="busy" @click="choose()">取消</button>

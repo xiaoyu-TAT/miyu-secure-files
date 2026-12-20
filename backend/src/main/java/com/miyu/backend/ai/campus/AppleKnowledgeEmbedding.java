@@ -1,4 +1,4 @@
-package com.miyu.backend.ai.knowledge;
+package com.miyu.backend.ai.campus;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,7 +33,7 @@ public class AppleKnowledgeEmbedding {
     }
 
     /**
-     * 合成资料与校园检索都按输入顺序取回向量。每项须为 640 维有效向量，任一项出错就舍弃整批，
+     * 校园检索按输入顺序取回向量。每项须为 640 维有效向量，任一项出错就舍弃整批，
      * 以免问题和候选错位。模型未启用、超时或结果格式异常时返回空，由调用方继续词法匹配。
      */
     public Optional<double[][]> vectors(List<String> texts) {
@@ -70,7 +70,7 @@ public class AppleKnowledgeEmbedding {
     }
 
     private static void writeInput(Process model, byte[] input) throws IOException {
-        // 每批以问题开头，后接合成条目及其问法，或校园候选的示例问法。关闭管道表示本轮输入结束。
+        // 每批以问题开头，后接校园候选的示例问法。关闭管道表示本轮输入结束。
         try (var stdin = model.getOutputStream()) {
             stdin.write(input);
         }
@@ -84,5 +84,13 @@ public class AppleKnowledgeEmbedding {
         double magnitude = Math.sqrt(squared);
         for (int i = 0; i < vector.length; i++) vector[i] /= magnitude;
         return true;
+    }
+
+    /** 调用方传入维度相同且已归一化的句向量，返回相似度供候选资料重排使用。 */
+    static double cosine(double[] left, double[] right) {
+        // 进程返回后已经归一化，单位向量点积就是余弦相似度。
+        double score = 0;
+        for (int i = 0; i < left.length; i++) score += left[i] * right[i];
+        return score;
     }
 }

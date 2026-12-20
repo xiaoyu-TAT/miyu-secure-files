@@ -11,10 +11,8 @@ import com.miyu.backend.pojo.entity.Grant;
 import com.miyu.backend.pojo.vo.FileInfo;
 import com.miyu.backend.pojo.vo.FilePayload;
 import com.miyu.backend.pojo.vo.FileView;
-import com.miyu.backend.pojo.vo.KnowledgeText;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.User;
-import com.miyu.backend.repository.ApprovalRepository;
 import com.miyu.backend.repository.AuditEventRepository;
 import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.repository.UserRepository;
@@ -28,20 +26,17 @@ import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.storage.UploadPolicy;
 import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.utils.SearchTerm;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 处理文件上传、预览、下载和知识库来源复核。业务拒绝保留审计，意外错误回滚。 */
+/** 处理文件上传、预览和下载。业务拒绝保留审计，意外错误回滚。 */
 @Service
 @Profile("mysql")
 @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
@@ -51,25 +46,20 @@ public class FileServiceImpl implements FileService {
     private final WorkspacePolicy policy;
     private final FileRepository files;
     private final UserRepository users;
-    private final ApprovalRepository approvals;
     private final FileAccessPolicy access;
     private final IntegrityService integrity;
     private final PrivateFileStorage storage;
     private final UploadPolicy uploadPolicy;
     private final AuditEventRepository events;
     private final BusinessTime time;
-    private final boolean teamEnabled;
 
-    public FileServiceImpl(FileRepository files, UserRepository users, ApprovalRepository approvals,
+    public FileServiceImpl(FileRepository files, UserRepository users,
             FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadPolicy uploadPolicy,
-            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy,
-            @Value("${miyu.https.demo:false}") boolean demo, @Value("${miyu.https.knowledge-demo:false}") boolean knowledge) {
-        this.teamEnabled = demo && knowledge;
+            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy) {
         this.workspace = workspace;
         this.policy = policy;
         this.files = files;
         this.users = users;
-        this.approvals = approvals;
         this.access = access;
         this.integrity = integrity;
         this.storage = storage;
@@ -199,13 +189,8 @@ public class FileServiceImpl implements FileService {
             if (condition.fromKnowledge()) throw new FileWorkflowException(400, "INVALID_INPUT");
             return;
         }
-        boolean stale = !expected.equals(file.versionId());
-        if (condition.fromKnowledge()) {
-            // 恢复同一份原件也不能复活旧引用。普通文件访问由当前文件权限独立判断。
-            stale = stale || !teamEnabled || !actor.permissions().contains("USE_KNOWLEDGE")
-                    || !files.activeTeamSource(actor.id(), file.id(), expected, file.securityLevel());
-        }
-        if (!stale) return;
+        // 已退役的文件引用一律拒绝并留存拒绝记录，避免将旧引用降级为普通文件访问。
+        if (!condition.fromKnowledge() && expected.equals(file.versionId())) return;
         Grant source = rights.source();
         String reason = condition.fromKnowledge() ? "KNOWLEDGE_SOURCE_CHANGED" : "VERSION_CHANGED";
         events.append(call, action, "DENIED", file.id(), actor.id(), source == null ? null : source.request(),
@@ -252,39 +237,6 @@ public class FileServiceImpl implements FileService {
         workspace.visited(caller.id(), fileId, time.now());
         access.auditRead(call, fileId, file.info().versionId(), payload.previewPage(), rights, action);
         return payload;
-    }
-
-    /**
-     * 知识库事务先确认范围和会话，再读取单个登记版本。文件锁与 ACL 写入共用；
-     * 直接 VIEW 或所有者权限通过后才读取正文。失权或换版的源不进入检索，也不写单文件拒绝审计。
-     */
-    @Override
-    public Optional<KnowledgeText> knowledgeText(UUID actor, UUID id, UUID versionId, String approvedLevel, boolean read) {
-        var selected = files.findLockedFile(id);
-        if (selected.isEmpty()) return Optional.empty();
-        FileInfo file = selected.orElseThrow().info();
-        if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
-        if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
-        var version = files.contentVersion(id, versionId, true);
-        if (version.knowledgePaused() || !"text/plain".equals(version.mediaType()) || !"VERIFIED".equals(version.integrity())
-                || version.metadata().size() < 1 || version.metadata().size() > 4096 || version.metadata().nonce() == null) return Optional.empty();
-        // 发布前仅复核资格时 read 为 false，保留文件信息，避免再次把原文读入内存。
-        return Optional.of(new KnowledgeText(file, read ? new String(storage.read(version.metadata()), StandardCharsets.UTF_8) : null));
-    }
-
-    /** 团队目录只登记已核验的具体版本。发布前按原文件行锁复核，并认证磁盘正文。 */
-    @Override
-    public Optional<FileInfo> verifyTeamSource(UUID actor, UUID id, UUID versionId, String approvedLevel) {
-        var selected = files.findLockedFile(id);
-        if (selected.isEmpty()) return Optional.empty();
-        FileInfo file = selected.orElseThrow().info();
-        if (!versionId.equals(file.versionId()) || !approvedLevel.equals(file.securityLevel())) return Optional.empty();
-        if (!file.owner().equals(actor) && FileAccessPolicy.activeView(approvals.grants(id, actor), time.now()).isEmpty()) return Optional.empty();
-        var version = files.contentVersion(id, versionId, true);
-        if (version.knowledgePaused() || !"VERIFIED".equals(version.integrity()) || version.metadata().nonce() == null) return Optional.empty();
-        // 即使数据库记录为已验证，也要确认当前磁盘对象仍能读取并通过完整性校验。
-        storage.read(version.metadata());
-        return Optional.of(file);
     }
 
     /** 上传完成后按可见范围回读响应。此处不重复产生 FILE_DETAIL 事件。 */

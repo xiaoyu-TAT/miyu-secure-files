@@ -3,7 +3,6 @@ package com.miyu.backend.config;
 import com.miyu.backend.repository.DemoAccountRepository;
 
 import java.util.List;
-import java.util.Locale;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,12 +24,11 @@ public class LocalDemoAccounts implements ApplicationRunner {
 
     private static final String DEPARTMENT = "00000000-0000-4000-8000-000000000010";
     public static final String UPLOAD_EMPLOYEE = "00000000-0000-4000-8000-000000000011";
-    static final String APPLICANT_EMPLOYEE = "00000000-0000-4000-8000-000000000012";
     private final Environment environment;
 
     LocalDemoAccounts(Environment environment) { this.environment = environment; }
 
-    /** 先于知识库初始化执行。用独立迁移连接在同一事务中补齐账号，缺少必需配置或创建失败时终止启动。 */
+    /** 用独立迁移连接在同一事务中补齐账号，缺少必需配置或创建失败时终止启动。 */
     @Override
     public void run(ApplicationArguments args) {
         var dataSource = new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
@@ -43,23 +41,16 @@ public class LocalDemoAccounts implements ApplicationRunner {
                 new Demo("AUDITOR", "14", "sj", "校务审计员", "审计分析员", "AUDITOR"),
                 new Demo("SUPERADMIN", "15", "gl", "校园平台管理员", "平台管理员", "SUPER_ADMIN"));
         new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(tx -> {
-            // 新演示库使用校园账号。旧实例沿用原来的邮箱命名，补建单个账号时也保持同一套命名。
-            boolean legacy = accounts.hasLegacyAccounts(DEPARTMENT);
-            boolean enterprise = environment.getProperty("miyu.https.enterprise-demo", Boolean.class, false);
-            boolean campus = !enterprise && environment.getProperty("MIYU_CAMPUS_ACCOUNTS", Boolean.class, !legacy);
-            if (enterprise) accounts.prepareEnterprise(DEPARTMENT, "澄湾商贸（企业演示）");
-            accounts.ensureDepartment(DEPARTMENT, enterprise ? "澄湾商贸（企业演示）" : campus ? "湖南工商大学（校园演示）" : "合成验收部");
+            accounts.ensureDepartment(DEPARTMENT, "湖南工商大学");
             fixtures.forEach(fixture -> {
                 // 角色配置页与个人工作台共用角色名；仅替换迁移内的默认称谓，保留自定义名称。
-                if (campus) accounts.renameDefaultRole(fixture.role(), fixture.legacyName(), fixture.campusName());
+                accounts.renameDefaultRole(fixture.role(), fixture.defaultRole(), fixture.displayName());
                 String id = "00000000-0000-4000-8000-0000000000" + fixture.suffix();
                 // 固定编号已存在说明该账号已经初始化，重启时保留既有名称、密码、状态和角色。
                 if (accounts.exists(id)) return;
-                String user = campus ? fixture.shortName() : fixture.key().toLowerCase(Locale.ROOT);
-                String email = user + (campus ? "@hutb.example" : "@miyu.example");
-                String displayName = campus ? fixture.campusName() : fixture.legacyName();
                 String hash = passwords.encode(environment.getRequiredProperty("MIYU_DEMO_" + fixture.key()));
-                accounts.create(id, DEPARTMENT, user, displayName, email, hash, fixture.role());
+                accounts.create(id, DEPARTMENT, fixture.shortName(), fixture.displayName(),
+                        fixture.shortName() + "@hutb.example", hash, fixture.role());
             });
         });
     }
@@ -69,8 +60,8 @@ public class LocalDemoAccounts implements ApplicationRunner {
             String key,        // 查找本机演示凭据所用的变量后缀
             String suffix,     // 拼接固定演示账号 ID 的末两位
             String shortName,  // 校园演示账号短名，也是邮箱前缀
-            String campusName, // 校园模式下展示的名称
-            String legacyName, // 兼容旧演示环境的名称
+            String displayName, // 湖南工商大学演示账号及对应角色的展示名称
+            String defaultRole, // 迁移中给定的初始角色名称，用于识别管理员是否自定义过
             String role        // 创建账号时分配的角色代码
     ) {}
 }

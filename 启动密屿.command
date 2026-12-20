@@ -5,28 +5,16 @@ project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 cd "$project_dir"
 export PATH="${PATH:-/usr/bin:/bin}:/opt/homebrew/bin:/usr/local/bin:$HOME/.docker/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/sbin"
 
-# 默认沿用已有工作台。--enterprise 单独运行企业资料示例，两个实例使用不同的浏览器主机和私有状态。
+# 单一工作台复用已有的本地证书、账号和数据库。
 open_page=true
-mode=https
-host=localhost
-for option in "$@"; do
-    case "$option" in
-        --enterprise) mode=enterprise ;;
-        --no-open) open_page=false ;;
-        *) printf '用法 %s [--enterprise] [--no-open]\n' "${0##*/}" >&2; exit 2 ;;
-    esac
-done
-if [[ "$mode" == enterprise ]]; then
-    source backend/local/enterprise/environment.sh
-    host=127.0.0.1
-    if [[ -L "$project_dir/backend/.local" || -L "$MIYU_LOCAL_STATE_DIRECTORY" ]]; then
-        echo '企业工作台不能使用链接指向其他实例。' >&2
-        exit 1
-    fi
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --no-open ) ]]; then
+    printf '用法 %s [--no-open]\n' "${0##*/}" >&2
+    exit 2
 fi
+if [[ $# -eq 1 ]]; then open_page=false; fi
 port="${MIYU_HTTPS_PORT:-8443}"
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo 'HTTPS 端口须为 1 至 65535 的整数。' >&2; exit 2; }
-url="https://$host:$port/"
+url="https://localhost:$port/"
 state_dir="${MIYU_LOCAL_STATE_DIRECTORY:-$project_dir/backend/.local}"
 cert_dir="${MIYU_HTTPS_DIRECTORY:-$project_dir/backend/.local/https}"
 [[ "$cert_dir" == /* ]] || cert_dir="$project_dir/$cert_dir"
@@ -104,4 +92,4 @@ launcher_pid=$$
         sleep 1
     done
 ) &
-exec /bin/bash "$project_dir/start.sh" "$mode"
+exec /bin/bash "$project_dir/start.sh" https

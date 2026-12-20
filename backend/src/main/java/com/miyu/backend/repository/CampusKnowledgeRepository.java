@@ -2,10 +2,12 @@ package com.miyu.backend.repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.miyu.backend.pojo.dto.RequestContext;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -140,7 +142,7 @@ public class CampusKnowledgeRepository {
                 .param(account.toString()).query(String.class).optional().isPresent();
     }
 
-    /** 按账号移除校园库成员关系，保留账号本身及其他知识库中的资格。 */
+    /** 按账号移除校园库成员关系，保留账号本身和文件授权。 */
     public int removeMember(UUID account) {
         return db.sql("DELETE FROM hutb_kb_members WHERE account_id = ?").param(account.toString()).update();
     }
@@ -154,6 +156,45 @@ public class CampusKnowledgeRepository {
     public boolean lockMember(UUID account) {
         return db.sql("SELECT account_id FROM hutb_kb_members WHERE account_id = ? FOR SHARE")
                 .param(account.toString()).query(String.class).optional().isPresent();
+    }
+
+    /** 仅当账号启用且已完成必要的密码修改时取得共享锁，防止读取中途账号状态被改写。 */
+    public boolean lockActiveAccount(UUID actor) {
+        return db.sql("""
+                SELECT id FROM accounts WHERE id = ? AND status = 'ACTIVE' AND NOT must_change_password FOR SHARE
+                """).param(actor.toString()).query(String.class).optional().isPresent();
+    }
+
+    /** 当前时间在取得账号锁之后传入，防止排队期间已经到期的会话继续使用。 */
+    public boolean lockSession(UUID actor, UUID session, LocalDateTime now) {
+        return db.sql("""
+                SELECT id FROM account_sessions
+                WHERE id = ? AND account_id = ? AND revoked_at IS NULL AND expires_at > ? FOR SHARE
+                """).params(session.toString(), actor.toString(), now).query(String.class).optional().isPresent();
+    }
+
+    /** 审计只接收已核准的业务编号。没有可返回的来源时，数据库保存空数组。 */
+    public void audit(RequestContext call, String scope, String action, String reason,
+                      UUID document, UUID version, LocalDateTime now) {
+        db.sql("""
+                INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, reason_code, source_ip,
+                    permissions, occurred_at, knowledge_scope, knowledge_sources)
+                VALUES (?, ?, 'KNOWLEDGE', ?, 'SUCCESS', ?, ?, ?, JSON_ARRAY(), ?, ?,
+                    CASE WHEN ? IS NULL THEN JSON_ARRAY() ELSE JSON_ARRAY(JSON_OBJECT('fileId', ?, 'versionId', ?)) END)
+                """).params(UUID.randomUUID().toString(), call.requestId().toString(), action, call.actorId().toString(),
+                        reason, call.sourceIp(), now, scope, document == null ? null : document.toString(),
+                        document == null ? null : document.toString(), version == null ? null : version.toString()).update();
+    }
+
+    /** 记录受影响的账号。关系变更不涉及某份资料，保持来源和文件权限为空。 */
+    public void auditMembership(RequestContext call, String scope, UUID member, boolean enabled, LocalDateTime now) {
+        db.sql("""
+                INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, subject_id, reason_code,
+                    source_ip, permissions, occurred_at, knowledge_scope, knowledge_sources)
+                VALUES (?, ?, 'KNOWLEDGE', 'HUTB_MEMBER_STATUS', 'SUCCESS', ?, ?, ?, ?, JSON_ARRAY(), ?, ?, JSON_ARRAY())
+                """).params(UUID.randomUUID().toString(), call.requestId().toString(), call.actorId().toString(),
+                        member.toString(), enabled ? "HUTB_MEMBER_GRANTED" : "HUTB_MEMBER_REVOKED", call.sourceIp(),
+                        now, scope).update();
     }
 
     private static UUID id(ResultSet row, String field) throws SQLException { return UUID.fromString(row.getString(field)); }

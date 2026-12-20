@@ -23,7 +23,7 @@ type Catalog = {
     memberCode: string; // 显示给管理员核对的稳定成员号
     active: boolean; // 是否加入当前范围
     useEnabled: boolean; // 角色并集给予知识库使用权
-    menuVisible: boolean; // 角色勾选入口，实际显示还需功能与范围
+    menuVisible: boolean; // 角色勾选的入口，缺少阅读范围时仍显示权限说明
     canRead: boolean // 本次查询时的有效阅读能力
   }>
 }
@@ -104,8 +104,8 @@ onBeforeUnmount(() => request.abort())
 </script>
 
 <template>
-  <section class="panel workflow-panel" aria-label="校园知识库管理">
-    <h2>校园知识库管理</h2>
+  <section class="panel workflow-panel" aria-label="资料与成员管理">
+    <h2>资料与成员管理</h2>
     <div role="group" aria-label="管理内容" class="workflow-actions management-nav">
       <button type="button" class="secondary-button" :aria-pressed="view === 'documents'"
         @click="view = 'documents'; confirmingMember = undefined">资料</button>

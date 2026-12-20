@@ -1,5 +1,5 @@
 import type { LocationQuery } from 'vue-router'
-import type { KnowledgeScope, Profile } from '../api/workflow'
+import type { Profile } from '../api/workflow'
 
 /**
  * 主菜单由服务端配置。同一个主菜单可包含多个常用视图，它们共享路径和权限，
@@ -41,21 +41,13 @@ const catalog = [
   entry('AUDIT_DENIED', '安全审计', '/audit/denied', '拒绝事件'),
   entry('AUDIT_EVENTS', '安全审计', '/auditor', '失败事件', 'failed', { outcome: 'FAILURE' }),
   entry('AUDIT_EVENTS', '安全审计', '/auditor', '权限变更', 'changes', { action: 'ROLE_POLICY_UPDATED' }),
+  // 入口只受角色菜单控制，阅读资格与资料管理权由库内分别判断。
+  entry('CAMPUS_KNOWLEDGE', '知识库', '/knowledge/hutb-public', '湖南工商大学知识库'),
 ]
 
 /** 岗位仅决定已启用入口的顺序。自定义角色、多个角色和空菜单都使用实际可见集合。 */
-export function workspaceLinks(profile: Profile | undefined, scopes: KnowledgeScope[]) {
+export function workspaceLinks(profile: Profile | undefined) {
   if (!profile) return []
-  const teams = scopes.filter(scope => scope.id !== 'hutb-public')
-  const campus = scopes.find(scope => scope.id === 'hutb-public')
-  const teamLinks = (teams.length ? teams : [{ id: 'campus-team', name: '团队知识库' }]).map(scope =>
-    entry('TEAM_KNOWLEDGE', '知识库', '/knowledge/' + encodeURIComponent(scope.id), teams.length > 1 ? scope.name : '团队知识库'))
-  const links = [...catalog, ...teamLinks,
-    entry('CAMPUS_KNOWLEDGE', '知识库', '/knowledge/hutb-public', '湖南工商大学知识库')]
-  // 无阅读资格但可以管理时，原本的校园入口已直接呈现管理页，避免出现两个相同入口。
-  if (campus?.manage && campus.canRead) {
-    links.push(entry('CAMPUS_KNOWLEDGE', '知识库', '/knowledge/hutb-public', '校园资料管理', 'library', { view: 'manage' }))
-  }
   // 优先排序整个业务组，保留组内目录顺序。教师有申请能力时从本人申请开始。
   const roles = profile.roleCodes ?? []
   const priority = (item: WorkspaceLink) => {
@@ -65,7 +57,7 @@ export function workspaceLinks(profile: Profile | undefined, scopes: KnowledgeSc
     if (roles.includes('COLLABORATOR') && profile.permissions.includes('REQUEST_ACCESS') && item.query?.tab === 'requests') return 3
     return 4
   }
-  return links.filter(item => profile.menus.includes(item.code)).sort((left, right) => priority(left) - priority(right))
+  return catalog.filter(item => profile.menus.includes(item.code)).sort((left, right) => priority(left) - priority(right))
 }
 
 /** RouterLink 默认只比较路径参数。这里按业务视图确定唯一选中项，允许明细附带日期或申请编号。 */

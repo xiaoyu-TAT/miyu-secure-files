@@ -4,9 +4,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.miyu.backend.ai.knowledge.KnowledgeAccess;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
 import com.miyu.backend.exception.FileWorkflowException;
+import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.repository.CampusKnowledgeRepository;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -21,15 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("mysql")
 @Transactional(isolation = Isolation.READ_COMMITTED)
 public class HutbKnowledgeStore {
-    public static final String SCOPE = KnowledgeWorkflow.CAMPUS_SCOPE;
+    public static final String SCOPE = "hutb-public";
     public static final String NAME = "湖南工商大学知识库";
     private final CampusKnowledgeRepository repository;
-    private final KnowledgeAccess access;
+    private final BusinessTime time;
     private final HutbCorpus corpus;
 
-    HutbKnowledgeStore(CampusKnowledgeRepository repository, KnowledgeAccess access, HutbCorpus corpus) {
+    HutbKnowledgeStore(CampusKnowledgeRepository repository, BusinessTime time, HutbCorpus corpus) {
         this.repository = repository;
-        this.access = access;
+        this.time = time;
         this.corpus = corpus;
     }
 
@@ -100,13 +99,13 @@ public class HutbKnowledgeStore {
     ) {}
 
     /** 工作台列出可访问范围时调用。会话有效后分别计算使用和管理能力，二者互不替代。 */
-    public Permissions permissions(KnowledgeWorkflow.Subject subject) {
-        access.lockSession(subject);
+    public Permissions permissions(HutbKnowledge.Subject subject) {
+        lockSession(subject);
         return new Permissions(member(subject), administrator(subject));
     }
 
     /** 管理员查看所有资料状态及可授权账号。缺少管理权限返回 403，不向普通成员展示草稿。 */
-    public Catalog catalog(KnowledgeWorkflow.Subject subject) {
+    public Catalog catalog(HutbKnowledge.Subject subject) {
         requireAdmin(subject);
         var documents = repository.catalog().stream().map(this::snapshot).map(this::catalogItem).toList();
         // 候选成员限于本机合成员工。不返回企业账号、邮箱和其他个人资料。
@@ -117,10 +116,10 @@ public class HutbKnowledgeStore {
     }
 
     /** 核对管理员身份后读取预配置清单，整批通过才同步版本。同步计数与成功审计随事务一起提交。 */
-    public Imported importCorpus(KnowledgeWorkflow.Subject subject) {
+    public Imported importCorpus(HutbKnowledge.Subject subject) {
         requireAdmin(subject);
         var imported = synchronize(corpus.read());
-        access.hutbAudit(subject, "HUTB_CORPUS_IMPORT", "HUTB_CORPUS_SYNCED", null, null);
+        audit(subject, "HUTB_CORPUS_IMPORT", "HUTB_CORPUS_SYNCED", null, null);
         return imported;
     }
 
@@ -151,7 +150,7 @@ public class HutbKnowledgeStore {
     }
 
     /** 按管理员选定的版本发布或移出，版本已变返回 409。重复设置同一状态时只读取现状，避免重复记录变更。 */
-    public CatalogItem changeStatus(KnowledgeWorkflow.Subject subject, UUID document, UUID expectedVersion, boolean publish) {
+    public CatalogItem changeStatus(HutbKnowledge.Subject subject, UUID document, UUID expectedVersion, boolean publish) {
         requireAdmin(subject);
         repository.lockUpdates();
         var current = document(document).orElseThrow(HutbKnowledgeStore::notFound);
@@ -160,13 +159,13 @@ public class HutbKnowledgeStore {
         String status = publish ? "PUBLISHED" : "REMOVED";
         if (!status.equals(current.status())) {
             repository.updateStatus(document, status);
-            access.hutbAudit(subject, "HUTB_SOURCE_STATUS", publish ? "HUTB_PUBLISHED" : "HUTB_REMOVED", document, expectedVersion);
+            audit(subject, "HUTB_SOURCE_STATUS", publish ? "HUTB_PUBLISHED" : "HUTB_REMOVED", document, expectedVersion);
         }
         return catalogItem(document(document).orElseThrow(HutbKnowledgeStore::notFound));
     }
 
     /** 仅处理允许管理的合成账号。新增成员时复核账号仍启用，移除成员后后续检索和答复发布都会重新判断资格。 */
-    public void changeMember(KnowledgeWorkflow.Subject subject, UUID account, boolean enabled) {
+    public void changeMember(HutbKnowledge.Subject subject, UUID account, boolean enabled) {
         requireAdmin(subject);
         if (!account.equals(HutbKnowledgeService.OWNER) && !account.equals(HutbKnowledgeService.APPLICANT)) throw notFound();
         repository.lockUpdates();
@@ -180,42 +179,42 @@ public class HutbKnowledgeStore {
             return;
         }
         // PUT 重试只确认目标状态，只有实际发生的范围变更才产生审计。
-        access.hutbMemberAudit(subject, account, enabled);
+        repository.auditMembership(subject.call(), SCOPE, account, enabled, time.now());
     }
 
     /** 校园检索的读取入口。确认当前成员身份后只读取已发布版本，返回值仅供本轮候选排序。 */
-    List<Snapshot> readable(KnowledgeWorkflow.Subject subject) {
+    List<Snapshot> readable(HutbKnowledge.Subject subject) {
         requireRead(subject);
         // 检索拿不到未发布资料的内容、名称和地址，也不会产生一份可跨请求复用的答案。
         return repository.published().stream().map(this::snapshot).toList();
     }
 
     /** 只在成员浏览目录时排除教师个人档案，避免推荐具体教师，同时保留主动提问时的院系匹配。 */
-    public List<KnowledgeWorkflow.Topic> topics(KnowledgeWorkflow.Subject subject) {
+    public List<HutbKnowledge.Topic> topics(HutbKnowledge.Subject subject) {
         return readable(subject).stream()
                 .filter(row -> !HutbFacultyProfile.isProfile(row.document()))
-                .map(row -> new KnowledgeWorkflow.Topic(row.document().topic(), row.document().title(),
+                .map(row -> new HutbKnowledge.Topic(row.document().topic(), row.document().title(),
                         row.document().questions().getFirst(), row.id(), row.versionId()))
                 .toList();
     }
 
     /** 用资料编号和引用版本共同定位。失去成员资格、资料下架或版本已更新时均返回 404。 */
-    public Detail detail(KnowledgeWorkflow.Subject subject, UUID document, UUID version) {
+    public Detail detail(HutbKnowledge.Subject subject, UUID document, UUID version) {
         requireRead(subject);
         var current = currentPublished(document, version).orElseThrow(HutbKnowledgeStore::notFound);
-        access.lockSession(subject);
+        lockSession(subject);
         return new Detail(current.id(), current.versionId(), current.revision(), current.document());
     }
 
     /** 推理前读取同一当前已发布版本，调用方只向模型提供标题和事实。 */
-    Optional<HutbCorpus.Document> generationEvidence(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match) {
+    Optional<HutbCorpus.Document> generationEvidence(HutbKnowledge.Subject subject, HutbKnowledgeService.Match match) {
         requireRead(subject);
         var selected = match.snapshot();
         return currentPublished(selected.id(), selected.versionId()).map(Snapshot::document);
     }
 
     /** 外部请求前重新检查会话、成员及本地命中的版本，释放锁后才等待联网结果。 */
-    boolean canSearchWeb(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match) {
+    boolean canSearchWeb(HutbKnowledge.Subject subject, HutbKnowledgeService.Match match) {
         requireRead(subject);
         if (match == null) return true;
         var selected = match.snapshot();
@@ -223,10 +222,10 @@ public class HutbKnowledgeStore {
     }
 
     /** 已取得的公开网页和摘要发布前仍复核当前成员与所选本地版本，审计记录结果码及可用的本地资料与版本号，不保存网页正文。 */
-    KnowledgeWorkflow.WebAnswer publishWeb(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
-                                           KnowledgeWorkflow.WebAnswer web) {
+    HutbKnowledge.WebAnswer publishWeb(HutbKnowledge.Subject subject, HutbKnowledgeService.Match match,
+                                           HutbKnowledge.WebAnswer web) {
         boolean current = canSearchWeb(subject, match);
-        if (!current || web == null) web = new KnowledgeWorkflow.WebAnswer("UNAVAILABLE", "", List.of());
+        if (!current || web == null) web = new HutbKnowledge.WebAnswer("UNAVAILABLE", "", List.of());
         String reason = switch (web.status()) {
             case "FOUND" -> "HUTB_WEB_FOUND";
             case "ANSWERED" -> "HUTB_WEB_ANSWERED";
@@ -235,7 +234,7 @@ public class HutbKnowledgeStore {
             default -> "HUTB_WEB_UNAVAILABLE";
         };
         var source = current && match != null ? match.snapshot() : null;
-        access.hutbAudit(subject, "KNOWLEDGE_QUESTION", reason, source == null ? null : source.id(),
+        audit(subject, "KNOWLEDGE_QUESTION", reason, source == null ? null : source.id(),
                 source == null ? null : source.versionId());
         return web;
     }
@@ -244,8 +243,8 @@ public class HutbKnowledgeStore {
      * 问答发布的最后一步。重新核验成员资格和版本，从复核后的资料提取原句，并在同一事务写入审计。
      * 未命中本地资料时可独立展示网页答复。已命中的版本失效时丢弃本轮答复，避免交付旧引用。
      */
-    KnowledgeWorkflow.Answer answer(KnowledgeWorkflow.Subject subject, HutbKnowledgeService.Match match,
-                                    CampusKnowledgeModel.Selection selection, KnowledgeWorkflow.WebAnswer web) {
+    HutbKnowledge.Answer answer(HutbKnowledge.Subject subject, HutbKnowledgeService.Match match,
+                                    CampusKnowledgeModel.Selection selection, HutbKnowledge.WebAnswer web) {
         requireRead(subject);
         if (match == null) {
             String reason = web == null ? "KNOWLEDGE_NO_EVIDENCE" : switch (web.status()) {
@@ -258,7 +257,7 @@ public class HutbKnowledgeStore {
         var selected = match.snapshot();
         var current = currentPublished(selected.id(), selected.versionId());
         // 此处重新锁定发布状态和版本。换版或撤下发生在搜索期间时，答复与引用一并丢弃。
-        access.lockSession(subject);
+        lockSession(subject);
         if (current.isEmpty()) return empty(subject, "KNOWLEDGE_SOURCE_CHANGED", null);
         var verified = current.orElseThrow();
         var facts = verified.document().facts();
@@ -267,18 +266,18 @@ public class HutbKnowledgeStore {
             // 从复核后的原句选择条目。模型输出和本机回退都使用同一资料版本。
             facts = selection.indices().stream().map(index -> verified.document().facts().get(index - 1)).toList();
         }
-        access.hutbAudit(subject, "KNOWLEDGE_QUESTION", "KNOWLEDGE_ANSWERED", verified.id(), verified.versionId());
+        audit(subject, "KNOWLEDGE_QUESTION", "KNOWLEDGE_ANSWERED", verified.id(), verified.versionId());
         var dates = verified.document().sources().stream().map(HutbCorpus.Source::published).distinct().toList();
-        var citation = new KnowledgeWorkflow.Citation(verified.id(), verified.versionId(), verified.document().title(),
+        var citation = new HutbKnowledge.Citation(verified.id(), verified.versionId(), verified.document().title(),
                 dates.size() == 1 ? dates.getFirst() : null);
-        return new KnowledgeWorkflow.Answer(subject.call().requestId(), "EXTRACTIVE", "ANSWERED", match.method().name(),
+        return new HutbKnowledge.Answer(subject.call().requestId(), "EXTRACTIVE", "ANSWERED", match.method().name(),
                 generation, facts, List.of(citation), web);
     }
 
     /** 本地依据不足时仅保留结果码与允许展示的联网结果，不暴露本地候选或模型运行细节。 */
-    private KnowledgeWorkflow.Answer empty(KnowledgeWorkflow.Subject subject, String reason, KnowledgeWorkflow.WebAnswer web) {
-        access.hutbAudit(subject, "KNOWLEDGE_QUESTION", reason, null, null);
-        return new KnowledgeWorkflow.Answer(subject.call().requestId(), "EXTRACTIVE", "INSUFFICIENT_EVIDENCE",
+    private HutbKnowledge.Answer empty(HutbKnowledge.Subject subject, String reason, HutbKnowledge.WebAnswer web) {
+        audit(subject, "KNOWLEDGE_QUESTION", reason, null, null);
+        return new HutbKnowledge.Answer(subject.call().requestId(), "EXTRACTIVE", "INSUFFICIENT_EVIDENCE",
                 "NONE", "NOT_RUN", List.of(), List.of(), web);
     }
 
@@ -307,24 +306,37 @@ public class HutbKnowledgeStore {
         repository.insertVersion(document, revision, source.digest(), source.snapshot());
     }
 
+    /** 先锁账号，再按最新时间锁会话。登录已过期、账号停用或已退出时不能发布结果。 */
+    private void lockSession(HutbKnowledge.Subject subject) {
+        UUID actor = subject.call().actorId();
+        if (!repository.lockActiveAccount(actor) || !repository.lockSession(actor, subject.sessionId(), time.now())) {
+            throw new FileWorkflowException(401, "UNAUTHENTICATED");
+        }
+    }
+
+    /** 只记操作、结果和获准的版本编号，不保存问题、来源 URL 或摘取正文。 */
+    private void audit(HutbKnowledge.Subject subject, String action, String reason, UUID document, UUID version) {
+        repository.audit(subject.call(), SCOPE, action, reason, document, version, time.now());
+    }
+
     /** 管理操作只看当前会话与管理权限，未获授权的已登录用户收到 403。 */
-    private void requireAdmin(KnowledgeWorkflow.Subject subject) {
-        access.lockSession(subject);
+    private void requireAdmin(HutbKnowledge.Subject subject) {
+        lockSession(subject);
         if (!administrator(subject)) throw new FileWorkflowException(403, "FORBIDDEN");
     }
 
     /** 读取须同时具备功能权限和成员资格，缺少任一项都按资料不存在处理。 */
-    private void requireRead(KnowledgeWorkflow.Subject subject) {
-        access.lockSession(subject);
+    private void requireRead(HutbKnowledge.Subject subject) {
+        lockSession(subject);
         if (!member(subject)) throw notFound();
     }
 
-    private boolean administrator(KnowledgeWorkflow.Subject subject) {
+    private boolean administrator(HutbKnowledge.Subject subject) {
         return repository.hasPermission(subject.call().actorId(), "MANAGE_KNOWLEDGE");
     }
 
     /** 分别核对角色功能和校园知识库成员资格。锁住成员记录，使同一事务内的判断与并发移除操作有先后顺序。 */
-    private boolean member(KnowledgeWorkflow.Subject subject) {
+    private boolean member(HutbKnowledge.Subject subject) {
         return repository.hasPermission(subject.call().actorId(), "USE_KNOWLEDGE")
                 && repository.lockMember(subject.call().actorId());
     }

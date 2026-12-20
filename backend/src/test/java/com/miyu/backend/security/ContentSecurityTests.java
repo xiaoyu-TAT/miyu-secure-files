@@ -96,7 +96,6 @@ class ContentSecurityTests {
     @Autowired com.miyu.backend.service.IntegrityService integrity;
     @Autowired com.miyu.backend.config.IntegrityDispatcher dispatcher;
     @Autowired com.miyu.backend.repository.CampusKnowledgeRepository campus;
-    @Autowired com.miyu.backend.repository.KnowledgeRepository knowledge;
     @MockitoBean Clock clock;
 
     private final UUID department = UUID.randomUUID();
@@ -361,7 +360,7 @@ class ContentSecurityTests {
         assertThat(send(me, get(path).param("scope","FILES"),200).path("total").asInt()).isZero();
     }
 
-    /** 同一人、同一文件，普通请求可读。错误版本、未登记来源及缺版本条件均不得交付正文。 */
+    /** 同一人、同一文件，普通请求可读。错误版本、已停用的文件引用及缺版本条件均不得交付正文。 */
     @Test
     void previewDownloadAndDetailsRespectPageVersion() throws Exception {
         when(clock.instant()).thenReturn(START);
@@ -399,7 +398,7 @@ class ContentSecurityTests {
         assertThat(campus.removeMember(reader)).isOne();
         assertThat(campus.removeMember(reader)).isZero();
         var change = call(approver);
-        knowledge.auditMembership(change, "hutb-public", reader, false, LocalDateTime.ofInstant(START, ZoneOffset.UTC));
+        campus.auditMembership(change, "hutb-public", reader, false, LocalDateTime.ofInstant(START, ZoneOffset.UTC));
         var event = send(login(auditor), get("/api/v1/audit-events").param("q", change.requestId().toString()),200)
                 .path("items").get(0);
         assertThat(event.path("subjectId").asString()).isEqualTo(reader.toString());
@@ -1249,7 +1248,7 @@ class ContentSecurityTests {
         var invite = invite("DOWNLOAD");
         invite.redeem(subject);
         approve("VIEW");
-        assertThat(files.knowledgeText(reader, file.id(), file.versionId(), "INTERNAL", true)).isPresent();
+        send(subject, get(item), 200);
         var pending = accessRequests.request(call(reader), file.id(), false, true, "计划使用");
         send(issuer, delete(parent),409);
         send(subject, delete(item),404);
@@ -1273,7 +1272,7 @@ class ContentSecurityTests {
                 .content("{\"name\":\"已恢复.txt\",\"parentId\":null}"),200);
         assertThat(saved.path("requestApplicantId").isNull()).isTrue();
         assertThat(files.download(call(owner), file.id())).isEqualTo(BODY);
-        assertThat(files.knowledgeText(owner, file.id(), file.versionId(), "INTERNAL", true)).isEmpty();
+        send(issuer, get(item).param("fromKnowledge","true").param("expectedVersionId",file.versionId().toString()),404);
         send(subject,get(item),404);
         send(subject,get(item + "/download"),404);
         verify(Route.SHARE_DOWNLOAD,subject,invite,null,410,"SHARE_UNAVAILABLE","FILE_TRASHED");

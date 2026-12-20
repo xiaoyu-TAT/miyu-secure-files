@@ -16,13 +16,13 @@ const menus = [
   ['FILES', '文件工作台', 'MANAGE_FILES'], ['SHARES', '我的分享', 'MANAGE_FILES'],
   ['APPROVALS', '审批工作台', 'APPROVE_ACCESS'], ['AUDIT_OVERVIEW', '审计概览', 'VIEW_AUDIT'],
   ['AUDIT_EVENTS', '事件检索', 'VIEW_AUDIT'], ['AUDIT_DENIED', '拒绝事件', 'VIEW_AUDIT'],
-  ['TEAM_KNOWLEDGE', '团队知识库', 'USE_KNOWLEDGE'], ['CAMPUS_KNOWLEDGE', '湖南工商大学知识库', 'USE_KNOWLEDGE'],
+  ['CAMPUS_KNOWLEDGE', '湖南工商大学知识库', 'USE_KNOWLEDGE'],
   ['ROLE_SETTINGS', '角色与权限', 'MANAGE_ROLES'],
 ].map(([code, name, permission]) => ({ code, name, permission }))
 const permissions = [
   ['MANAGE_FILES', '文件与分享'], ['UPLOAD_FILES', '上传文件'], ['REQUEST_ACCESS', '提交访问申请'],
   ['APPROVE_ACCESS', '审批访问申请'], ['VIEW_AUDIT', '查阅审计'], ['USE_KNOWLEDGE', '使用知识库'],
-  ['MANAGE_KNOWLEDGE', '管理校园资料库'], ['MANAGE_ROLES', '管理角色配置'],
+  ['MANAGE_KNOWLEDGE', '管理知识库'], ['MANAGE_ROLES', '管理角色配置'],
 ].map(([code, name]) => ({ code, name }))
 
 /** 用功能索引生成一组已授权菜单，同时保存这个岗位预期的默认落点，供后续导航断言比较。 */
@@ -168,6 +168,13 @@ class RolePage {
     await page.getByText(/正在(汇总|读取)/).first().waitFor({state:'hidden'})
     const count = await nav.getByRole('link', {includeHidden:true}).count()
     assert.equal(await nav.locator('[aria-current="page"]').innerText(), role.landing)
+    // 包括尚未展开的管理分组。菜单中只允许一个知识库，阅读和管理共用它。
+    const knowledge = nav.locator('a[href^="/knowledge/"]')
+    assert.equal(await knowledge.count(), role.menus.includes('CAMPUS_KNOWLEDGE') ? 1 : 0)
+    if (role.menus.includes('CAMPUS_KNOWLEDGE')) {
+      assert.equal(await knowledge.getAttribute('href'), '/knowledge/hutb-public')
+      assert.equal((await knowledge.textContent()).trim(), '湖南工商大学知识库')
+    }
     for (const width of [1440,1024,768,320,390]) await this.view(role.code, width)
     const toggle = page.getByRole('button', {name:'菜单',exact:true})
     await toggle.click()
@@ -233,7 +240,13 @@ class RolePage {
       await page.getByRole('heading',{name:'已批准',level:1}).waitFor()
       await page.goto(this.origin + '/employee?tab=requests')
       await page.getByRole('heading',{name:'审批工作台',level:1}).waitFor()
-    } else assert.equal(count, 11)
+    } else {
+      // 只保留一个入口后教师、资料员仍能通过原菜单搜索定位知识库。
+      assert.equal(count, 10)
+      await nav.getByLabel('查找菜单').fill('湖南工商大学')
+      assert.equal(await nav.getByRole('link').count(), 1)
+      await nav.getByRole('link', { name:'湖南工商大学知识库', exact:true }).waitFor()
+    }
     console.log(role.name, role.landing, count + ' 个可见入口，布局和导航通过')
   }
   /** 在未登录预览页依次选择五个岗位，逐组切换样例并确认明细与选中状态同步。 */

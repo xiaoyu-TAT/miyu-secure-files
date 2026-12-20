@@ -382,38 +382,27 @@ async function closeProgress() {
 }
 
 /** 只识别当前实例的文件入口或纯编号，绝不探测用户粘贴的远程网址。
- * 版本引用必须保留原版本和知识库校验，不能把旧引用悄悄转换成可读最新版本的普通入口。
+ * 只允许当前文件入口的管理参数。旧版引用带有版本限制，不可降级为当前版本。
  */
 function openFile(manage = false) {
   const raw = lookup.value.trim()
   const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
   lookupError.value = ''
   let id = raw
-  const query: { version?: string, manage?: string } = {}
   if (!uuid.test(raw)) {
     try {
       const url = new URL(raw, window.location.origin)
       id = url.pathname.match(/^\/files\/([^/]+)\/?$/)?.[1] ?? ''
       if (url.origin !== location.origin || url.username || url.password || !uuid.test(id) ||
-          [...url.searchParams.keys()].some(key => key !== 'version' && key !== 'manage')) throw new Error()
-      const versions = url.searchParams.getAll('version')
-      if (versions.length) {
-        if (versions.length !== 1 || !uuid.test(versions[0])) throw new Error()
-        if (manage) {
-          lookupError.value = '知识库引用只能用于核对原版本。管理授权请使用文件编号。'
-          return
-        }
-        query.version = versions[0]
-      }
+          [...url.searchParams.keys()].some(key => key !== 'manage')) throw new Error()
     } catch {
       lookupError.value = '请填写文件编号或当前工作台的文件入口。限时邀请请直接在浏览器中打开。'
       return
     }
   }
-  if (manage) query.manage = '1'
   position.scrollY = window.scrollY
   position.focusId = 'file-lookup'
-  void router.push({ name: 'file', params: { fileId: id }, query })
+  void router.push({ name: 'file', params: { fileId: id }, query: manage ? { manage: '1' } : {} })
 }
 
 /** 按扩展名选择列表图标。能否预览和上传仍由服务端检查格式及内容。 */

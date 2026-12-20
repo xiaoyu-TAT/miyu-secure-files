@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 
 /**
- * 校园公开搜索与合成问答共用的密钥文件校验。调用方仅在准备发起获准请求时读取。
+ * 湖南工商大学知识库公开检索的密钥文件校验。调用方仅在准备发起获准请求时读取。
  * 不满足路径、权限、长度或格式规则时返回空串，读取异常交给调用方执行降级。
  */
 public final class DeepSeekKeyFile {

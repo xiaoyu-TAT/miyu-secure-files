@@ -28,7 +28,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 import com.miyu.backend.ai.DeepSeekKeyFile;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -79,9 +78,9 @@ class CampusDeepSeekSearch {
     /** 每个词集复用正在执行的搜索和已经整理的答复。时间和摘要任务由 cache 的锁保护。 */
     private static final class CachedSearch {
         // 同一组检索词的并发请求共用一个搜索结果，首次请求负责写入。
-        private final CompletableFuture<KnowledgeWorkflow.WebAnswer> results = new CompletableFuture<>();
+        private final CompletableFuture<HutbKnowledge.WebAnswer> results = new CompletableFuture<>();
         // 收到摘要请求后才创建，避免只查看链接也触发模型调用。
-        private CompletableFuture<KnowledgeWorkflow.WebAnswer> summary;
+        private CompletableFuture<HutbKnowledge.WebAnswer> summary;
         // 搜索成功后按单调时钟计算的缓存截止点，仅在当前进程内比较。
         private long expiresAt;
     }
@@ -98,7 +97,7 @@ class CampusDeepSeekSearch {
     }
 
     /** 兼容同步问答，先搜索再尝试摘要，摘要不可用时保留网页结果。 */
-    KnowledgeWorkflow.WebAnswer search(CampusSearchTerms.Query query) {
+    HutbKnowledge.WebAnswer search(CampusSearchTerms.Query query) {
         var found = find(query);
         if (!FOUND.equals(found.status())) return found;
         var summarized = summarize(query);
@@ -106,7 +105,7 @@ class CampusDeepSeekSearch {
     }
 
     /** 只执行搜索。同一词集复用进行中的任务或有效期内的结果，减少重复调用。 */
-    KnowledgeWorkflow.WebAnswer find(CampusSearchTerms.Query query) {
+    HutbKnowledge.WebAnswer find(CampusSearchTerms.Query query) {
         if (query == null) return empty("SKIPPED");
         String searchTerms = query.text();
         if (searchTerms.codePointCount(0, searchTerms.length()) > 128) return unavailable();
@@ -141,10 +140,10 @@ class CampusDeepSeekSearch {
     }
 
     /** 只整理缓存中的公开网页摘录。摘要请求不会隐式触发另一次搜索。 */
-    KnowledgeWorkflow.WebAnswer summarize(CampusSearchTerms.Query query) {
+    HutbKnowledge.WebAnswer summarize(CampusSearchTerms.Query query) {
         if (query == null) return empty("SKIPPED");
-        CompletableFuture<KnowledgeWorkflow.WebAnswer> pending;
-        KnowledgeWorkflow.WebAnswer found;
+        CompletableFuture<HutbKnowledge.WebAnswer> pending;
+        HutbKnowledge.WebAnswer found;
         boolean start;
         synchronized (cache) {
             removeExpired();
@@ -206,7 +205,7 @@ class CampusDeepSeekSearch {
     }
 
     /** 将本轮有摘录的网页依次编号，从 1 起建立回查关系。模型只能看到检索词、标题、摘录和可用日期。 */
-    static Map<String, Object> summaryPayload(CampusSearchTerms.Query query, List<KnowledgeWorkflow.WebCitation> evidence,
+    static Map<String, Object> summaryPayload(CampusSearchTerms.Query query, List<HutbKnowledge.WebCitation> evidence,
                                                JsonMapper json) {
         var indexed = new ArrayList<Map<String, Object>>();
         for (var citation : evidence) {
@@ -225,9 +224,9 @@ class CampusDeepSeekSearch {
     }
 
     /** 沿用搜索服务提供的顺序，校验并去重公开网页链接。后端不会访问这些链接。 */
-    static KnowledgeWorkflow.WebAnswer decodeSearch(JsonNode response) {
+    static HutbKnowledge.WebAnswer decodeSearch(JsonNode response) {
         if (response == null || !response.path("results").isArray()) return unavailable();
-        var citations = new LinkedHashMap<String, KnowledgeWorkflow.WebCitation>();
+        var citations = new LinkedHashMap<String, HutbKnowledge.WebCitation>();
         for (var result : response.path("results")) {
             String url = publicUrl(result.path("url").asString());
             if (url == null) continue;
@@ -235,18 +234,18 @@ class CampusDeepSeekSearch {
             String snippet = publicText(result.path("snippet").asString(), 200);
             if (snippet.isEmpty()) snippet = publicText(result.path("summary").asString(), 200);
             if (title.isEmpty()) title = URI.create(url).getHost();
-            citations.putIfAbsent(url, new KnowledgeWorkflow.WebCitation(title, url, publishedAt(result.path("date").asString()),
+            citations.putIfAbsent(url, new HutbKnowledge.WebCitation(title, url, publishedAt(result.path("date").asString()),
                     snippet.isEmpty() ? null : snippet));
             if (citations.size() >= MAX_CITATIONS) break;
         }
         // 保留既有接口状态名，此处表示无可引用的公开网页。
         return citations.isEmpty() ? empty("NO_OFFICIAL_SOURCE")
-                : new KnowledgeWorkflow.WebAnswer(FOUND, "", List.copyOf(citations.values()));
+                : new HutbKnowledge.WebAnswer(FOUND, "", List.copyOf(citations.values()));
     }
 
     /** 只接受可回指到本轮公开摘要的数字索引，任何摘要格式异常都保留原网页结果。 */
-    static KnowledgeWorkflow.WebAnswer decodeSummary(JsonNode completion, KnowledgeWorkflow.WebAnswer found,
-                                                      List<KnowledgeWorkflow.WebCitation> evidence, JsonMapper json) {
+    static HutbKnowledge.WebAnswer decodeSummary(JsonNode completion, HutbKnowledge.WebAnswer found,
+                                                      List<HutbKnowledge.WebCitation> evidence, JsonMapper json) {
         if (completion == null) return found;
         var choices = completion.path("choices");
         if (!choices.isArray() || choices.size() != 1 || !"stop".equals(choices.path(0).path("finish_reason").asString())) return found;
@@ -261,13 +260,13 @@ class CampusDeepSeekSearch {
                     || answer.codePoints().anyMatch(code -> Character.isISOControl(code) && code != '\n' && code != '\t')
                     || INLINE_URL.matcher(answer).find() || CONTACT.matcher(answer).find()
                     || !references.isArray() || references.isEmpty() || references.size() > evidence.size()) return found;
-            var cited = new LinkedHashSet<KnowledgeWorkflow.WebCitation>();
+            var cited = new LinkedHashSet<HutbKnowledge.WebCitation>();
             for (var reference : references) {
                 if (!reference.isIntegralNumber() || !reference.canConvertToInt()) return found;
                 int index = reference.asInt();
                 if (index < 1 || index > evidence.size() || !cited.add(evidence.get(index - 1))) return found;
             }
-            return new KnowledgeWorkflow.WebAnswer("ANSWERED", answer, List.copyOf(cited));
+            return new HutbKnowledge.WebAnswer("ANSWERED", answer, List.copyOf(cited));
         } catch (JacksonException invalid) {
             return found;
         }
@@ -293,8 +292,8 @@ class CampusDeepSeekSearch {
     }
 
     /** 有界等待其他请求的结果。搜索超时返回不可用，摘要超时则仍可展示先前找到的网页。 */
-    private KnowledgeWorkflow.WebAnswer await(CompletableFuture<KnowledgeWorkflow.WebAnswer> pending,
-                                               KnowledgeWorkflow.WebAnswer fallback) {
+    private HutbKnowledge.WebAnswer await(CompletableFuture<HutbKnowledge.WebAnswer> pending,
+                                               HutbKnowledge.WebAnswer fallback) {
         try {
             return pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException stopped) {
@@ -386,11 +385,11 @@ class CampusDeepSeekSearch {
                 && !NON_PUBLIC_DOMAIN.matcher(domain).find();
     }
 
-    private static KnowledgeWorkflow.WebAnswer unavailable() { return empty("UNAVAILABLE"); }
+    private static HutbKnowledge.WebAnswer unavailable() { return empty("UNAVAILABLE"); }
 
     /** 用状态解释为什么没有可展示结果，正文和引用同时清空，避免前端沿用旧内容。 */
-    private static KnowledgeWorkflow.WebAnswer empty(String status) {
-        return new KnowledgeWorkflow.WebAnswer(status, "", List.of());
+    private static HutbKnowledge.WebAnswer empty(String status) {
+        return new HutbKnowledge.WebAnswer(status, "", List.of());
     }
 
     /** 搜索响应含摘要及其他供应方字段，达到体积上限后立即取消读流。 */

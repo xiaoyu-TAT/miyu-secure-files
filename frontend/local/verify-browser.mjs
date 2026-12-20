@@ -11,7 +11,7 @@ import { verifyWorkspaceBoundaries } from './verify-workspace-boundaries.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const origin = process.env.MIYU_HTTPS_ORIGIN ?? 'https://localhost:8443'
-assert(['https://localhost:8443', 'https://127.0.0.1:9443'].includes(origin), '只访问项目本机验收地址')
+assert.equal(origin, 'https://localhost:8443', '只访问项目本机验收地址')
 const httpsDirectory = process.env.MIYU_HTTPS_DIRECTORY ?? resolve(root, 'backend/.local/https')
 const evidenceDirectory = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
 const dependencyDir = process.env.MIYU_PLAYWRIGHT_DIR
@@ -42,16 +42,13 @@ const syntheticName = `browser-${randomUUID().slice(0, 8)}.docx`
 const attachment = execFileSync('python3', ['-c',
   'import runpy, sys; sys.stdout.buffer.write(runpy.run_path("backend/local/https/verify.py")["archive_fixture"]("docx"))'], { cwd: root })
 
-// 两套本机演示环境可以分别保留校园短账号和演示邮箱，显式开关优先。
-const campus = process.env.MIYU_CAMPUS_ACCOUNTS === undefined ? new URL(origin).port === '8443'
-  : process.env.MIYU_CAMPUS_ACCOUNTS === 'true'
 const shortAccounts = { OWNER: 'jw', APPLICANT: 'js', ADMIN: 'sp', AUDITOR: 'sj', SUPERADMIN: 'gl' }
-const applicantName = campus ? '商科任课教师' : '协作成员'
+const applicantName = '商科任课教师'
 
 /** 按合成角色填入账号和密码，停在验证码输入框等待人工完成登录。退出按钮出现才开始业务断言。 */
 async function login(role) {
-  await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
-  await page.getByLabel(/^(账号或邮箱|企业邮箱)$/).fill(campus ? shortAccounts[role] : `${role.toLowerCase()}@miyu.example`)
+  await page.getByRole('heading', { name: '登录工作台' }).waitFor()
+  await page.getByLabel('账号或邮箱').fill(shortAccounts[role])
   await page.getByLabel('密码', { exact: true }).fill(passwords[`MIYU_DEMO_${role}`])
   await page.getByLabel('图片验证码', { exact: true }).focus()
   console.log(`请在 Firefox 窗口填写 ${role} 的图片验证码并登录，成功后自动继续验收。`)
@@ -61,7 +58,7 @@ async function login(role) {
 /** 等到登录页重新出现再换角色，避免上一位用户的异步页面影响下一组检查。 */
 async function logout() {
   await page.getByRole('button', { name: '退出登录' }).click()
-  await page.getByRole('heading', { name: /^登录(?:企业)?工作台$/ }).waitFor()
+  await page.getByRole('heading', { name: '登录工作台' }).waitFor()
 }
 
 /** 仅在配置了验收目录时保存页面。调用点应避开凭据表单、原始邀请链接和临时凭证。 */
@@ -107,7 +104,7 @@ try {
   const document = await page.goto(`${origin}/`)
   assert.equal(document.status(), 200)
   const signedIn = page.getByRole('button', { name: '退出登录' })
-  await page.getByLabel(/^(账号或邮箱|企业邮箱)$/).or(signedIn).first().waitFor()
+  await page.getByLabel('账号或邮箱').or(signedIn).first().waitFor()
   if (await signedIn.isVisible()) await logout()
   await login('OWNER')
   await navigateToUpload()
@@ -338,131 +335,34 @@ try {
   await context.close()
 }
 
-/** 先读取当前账号可用的知识库。团队资料核对原件引用，报销示例另行覆盖审批、撤权与审计追踪。 */
+/**
+ * 仅核对本机入口和目录，避免自动提交问题触发外部搜索。
+ * 已启用菜单但无成员资格时仍显示入口，资料、提问和管理功能按服务端授权区分。
+ */
 async function verifyKnowledgeIfEnabled() {
-  const membership = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/knowledge-bases')
   await login('OWNER')
-  const ranges = await (await membership).json()
-  if (ranges.length === 0) {
-    await logout()
-    return
-  }
-  const knowledge = page.getByRole('link', { name: '团队知识库', exact: true })
-  // 两套实例的资料与成员范围不同。日常工作台从本人目录取样，再核对答复引用的版本。
-  if (ranges.some(item => item.id === 'campus-team' && item.canRead)) {
+  const knowledge = page.locator('#workspace-menu a[href^="/knowledge/"]')
+  if (await knowledge.count()) {
+    assert.equal(await knowledge.count(), 1)
+    assert.equal(await knowledge.getAttribute('href'), '/knowledge/hutb-public')
+    assert.equal((await knowledge.textContent()).trim(), '湖南工商大学知识库')
     await knowledge.click()
-    const directory = page.getByRole('region', { name: '可查资料' })
-    const first = directory.getByRole('listitem').first()
-    const link = first.getByRole('link')
-    await link.waitFor()
-    const expected = await link.getAttribute('href')
-    await first.getByRole('button').click()
-    await page.getByRole('button', { name: '提问', exact: true }).click()
-    const citation = page.getByRole('list', { name: '来源引用' }).getByRole('link')
-    await citation.waitFor()
-    assert.equal(await citation.getAttribute('href'), expected)
-    await logout()
-    return
+    await page.getByRole('heading', { name: '湖南工商大学知识库' }).waitFor()
+    const query = page.getByRole('region', { name: '知识库问答' })
+    if (await query.count()) {
+      await query.getByText(/清洗后的搜索词.*DeepSeek/).waitFor()
+      const directory = page.getByRole('region', { name: '可查资料' })
+      await directory.getByText(/份资料 · .*个主题|当前账号暂无可查资料/).first().waitFor()
+      const link = directory.getByRole('link').first()
+      if (await link.count()) {
+        assert.match(await link.getAttribute('href'), /^\/knowledge\/hutb-public\/source\/[^/]+\/[^/]+$/)
+        assert.equal(await link.getAttribute('target'), '_blank')
+      }
+    } else {
+      await page.getByText(/当前账号暂无可用的知识库范围|^资料与成员管理$/).first().waitFor()
+    }
   }
-  if (!ranges.some(item => item.id === 'reimbursement-demo' && item.canRead)) { await logout(); return }
-  const title = '合成报销材料清单.txt'
-  const expectedGeneration = process.env.MIYU_VERIFY_SEMANTIC_GENERATION
-  const question = expectedGeneration ? '垫付费用后要准备什么凭证？' : '报销需要哪些材料？'
-  const noEvidence = page.getByText('当前可用资料不足，无法确认。', { exact: true })
-  const answer = page.getByRole('list', { name: '答复条目' })
-  const sources = page.getByRole('list', { name: '来源引用' })
-  const ref = sources.getByRole('link', { name: title, exact: true })
-
-  /** 向当前知识库提交指定问题，默认复用相同问题以比较不同账号的授权结果。 */
-  async function ask(text = question) {
-    await page.getByLabel('问题', { exact: true }).fill(text)
-    await page.getByRole('button', { name: '提问', exact: true }).click()
-  }
-
-  await knowledge.click()
-  await page.getByRole('heading', { name: '合成报销知识库' }).waitFor()
-  await ask()
-  await answer.getByText(expectedGeneration === 'stub' ? '请准备合成申请单、合成收据及项目编号 ZX-42。' : '项目编号 ZX-42',
-    { exact: true }).waitFor()
-  if (expectedGeneration) {
-    const label = expectedGeneration === 'stub' ? '生成适配验收（本机替身）' : '已回退为摘取式答复'
-    await page.locator('summary').filter({ hasText: '答复方式' }).click()
-    await page.getByText('本机语义检索 · ' + label, { exact: true }).waitFor()
-    console.log('受信 Firefox 已核对语义召回与模式标记，' + label + '。')
-  }
-  await capture('knowledge-authorized')
-  const oldCitation = new URL(await ref.getAttribute('href'), origin).href
-  // 本机独立报销样例沿用普通文件入口。企业团队入口的版本限定见 verify-enterprise.mjs。
-  const requestAddress = origin + new URL(oldCitation).pathname
-  assert(requestAddress === oldCitation)
-  await page.goto(`${origin}/knowledge/another-scope`)
-  await page.waitForURL(url => url.pathname !== '/knowledge/another-scope')
-  assert.equal(await sources.count(), 0)
-  assert.equal(await answer.count(), 0)
-  await knowledge.click()
-  await page.getByRole('heading', { name: '合成报销知识库' }).waitFor()
-  assert.equal(await answer.count(), 0)
   await logout()
-  assert.equal(await sources.count(), 0)
-
-  await login('APPLICANT')
-  await knowledge.click()
-  await ask()
-  await noEvidence.waitFor()
-  assert.equal(await sources.count(), 0)
-  assert.equal(await answer.count(), 0)
-  await ask('报销受理时间是什么时候？')
-  await answer.getByText('每周二上午受理', { exact: true }).waitFor()
-  await page.goto(requestAddress)
-  await page.getByLabel('申请权限').selectOption({ label: '仅查看' })
-  await page.getByLabel('申请理由').fill('合成知识库浏览器验收')
-  await page.getByRole('button', { name: '提交申请' }).click()
-  await verifyPending()
-  await logout()
-
-  await login('ADMIN')
-  await page.getByRole('link', { name: '审批工作台' }).click()
-  await page.getByRole('listitem').filter({ hasText: title }).getByRole('button', { name: /^批准(?: \d+ 天)?，/ }).click()
-  await page.getByRole('status').filter({ hasText: '已批准' }).waitFor()
-  await logout()
-  await login('APPLICANT')
-  await knowledge.click()
-  await ask()
-  await ref.waitFor()
-  assert.equal(new URL(await ref.getAttribute('href'), origin).href, oldCitation)
-  await logout()
-
-  await login('OWNER')
-  await page.goto(oldCitation)
-  await viewGrant().getByRole('button', { name: '撤销授权' }).click()
-  await page.getByRole('button', { name: '确认撤销授权' }).click()
-  await page.getByRole('status').filter({ hasText: applicantName }).filter({ hasText: /已撤销.*的这项授权/ }).waitFor()
-  await logout()
-  await login('APPLICANT')
-  await knowledge.click()
-  const reply = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/reimbursement-demo/questions'))
-  await ask()
-  const denied = await (await reply).json()
-  await noEvidence.waitFor()
-  assert.equal(await sources.count(), 0)
-  await capture('knowledge-revoked')
-  await page.goto(requestAddress)
-  await page.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '查看正文' }).count(), 0)
-  await logout()
-
-  await login('AUDITOR')
-  await page.getByRole('navigation', { name: '可用工作台' }).locator('a[href="/auditor"]').click()
-  await page.getByLabel('检索审计记录').fill(denied.requestId)
-  await page.getByRole('button', { name: '检索' }).click()
-  const audited = page.getByRole('row').filter({ hasText: '知识库提问' }).filter({ hasText: '未找到可用于回答的资料' })
-  await audited.waitFor()
-  await audited.getByText('合成报销知识库', { exact: true }).waitFor()
-  await audited.locator('summary').click()
-  await audited.getByText(denied.requestId, { exact: true }).waitFor()
-  assert.equal(await audited.getByText(/资料 \d+ (版本)?编号/).count(), 0)
-  await logout()
-  console.log('受信 Firefox 已验证团队知识库同题按权限呈现、换账号清屏、撤权后无引用、旧引用拒绝及审计。')
 }
 
 /** 使用内置样例核对本机分级、转为普通文件后的手动确认以及建议到期后的状态。 */

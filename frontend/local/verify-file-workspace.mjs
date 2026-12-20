@@ -135,9 +135,7 @@ async function prepare(context) {
       return json({ asOf: at, pendingReviews: 0, expiringFiles: 0, recentUpdates: updates.length,
         expiring: [], updates: url.searchParams.get('view') === 'DETAIL' ? updates : [] })
     }
-    if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES'] })
-    if (path === '/knowledge-bases') return json([{ id: 'hutb-public', name: '校园知识库', manage: false, canRead: true },
-      { id: 'team', name: '团队知识库', manage: false, canRead: true }])
+    if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['教务资料员'], menus: ['FILES','SHARES'] })
     if (path === '/workspace/summary') {
       const scope = url.searchParams.get('scope')
       if (scope === 'FILES') {
@@ -211,7 +209,7 @@ async function prepare(context) {
       }
       if (state.bodyTest && [target + '/preview', target + '/download'].includes(path)) {
         assert.equal(url.searchParams.get('expectedVersionId'), uuid(800))
-        assert.equal(url.searchParams.get('fromKnowledge'), state.bodyTest.citation ? 'true' : null)
+        assert([...url.searchParams.keys()].every(key => ['expectedVersionId', 'page'].includes(key)))
         const mode = path.endsWith('/preview') ? state.bodyTest.preview : state.bodyTest.download
         if (mode === 'missing') return json({code:'FILE_CONTENT_MISSING', message:'工作台找不到这份文件的原件。请联系平台管理员恢复原件。', requestId:uuid(700)}, 503)
         if (mode === 'render') return json({code:'PREVIEW_UNAVAILABLE', message:'暂时无法生成预览，请稍后重试。', requestId:uuid(702)}, 503)
@@ -424,10 +422,10 @@ async function exerciseGrantAndShare(page, state) {
   state.sharing = false
 }
 
-/** 文件目录可读时，按正文请求的实际错误提示；重试成功、切换版本或失权后清除旧提示及正文。 */
-async function exerciseFileDetails(page, state) {
-  state.bodyTest = { preview:'missing', download:'integrity', citation:true }
-  await page.goto(origin + '/files/' + files[0].id + '?version=' + uuid(800))
+/** 文件目录可读时，按正文请求的实际错误提示；重试成功、访问旧引用或失权后清除旧提示及正文。 */
+async function exerciseFileDetails(page, state, routes) {
+  state.bodyTest = { preview:'missing', download:'integrity' }
+  await page.goto(origin + '/files/' + files[0].id)
   const panel = page.getByRole('region', { name:'文件信息', exact:true })
   const open = panel.getByRole('button', {name:'查看正文'})
   const notice = panel.getByRole('alert')
@@ -457,22 +455,19 @@ async function exerciseFileDetails(page, state) {
   assert.equal(await panel.locator('pre').count(), 0)
   state.bodyTest.preview = 'denied'
   await open.click()
-  await page.getByRole('link',{name:'返回团队知识库'}).waitFor()
-  assert.equal(await panel.count(), 0)
-  state.bodyTest.denied = false
-  state.bodyTest.citation = false
-  await page.goto(origin + '/files/' + files[0].id)
-  await open.click()
   await page.getByRole('alert').filter({hasText:'当前账号无权打开这个文件入口。请联系文件所有者核对访问权限。'}).waitFor()
   assert.equal(await panel.count(), 0)
   state.bodyTest.denied = false
+  // 旧版引用即使指向仍能访问的文件也不得回退到普通文件详情。
+  const previousCount = routes.length
   await page.goto(origin + '/files/' + files[0].id + '?version=' + uuid(799))
-  await page.getByRole('alert').getByText('这份知识库引用的文件版本已更新，请返回知识库重新查询。',{exact:true}).waitFor()
+  await page.getByRole('alert').filter({ hasText:'此引用链接已失效' }).waitFor()
+  assert(!routes.slice(previousCount).some(request => request.path.startsWith('/files/')))
   assert.equal(await panel.count(), 0)
   state.bodyTest = undefined
   await page.goto(origin + '/employee')
   await page.getByRole('link', {name: files[0].name, exact:true}).waitFor()
-  console.log('通过文件详情的原件缺失、完整性校验、断线、恢复预览、版本变更、收回权限及错误请求号校验。')
+  console.log('通过文件详情的原件缺失、完整性校验、断线、恢复预览、过期引用、收回权限及错误请求号校验。')
 }
 
 /** 使用同一页面依次核对文件与本人申请、分页返回、上传回执、登录切换和验证码更新。 */
@@ -500,9 +495,10 @@ async function exercise(page, state, routes) {
   }
   await lookup.fill(origin + '/files/' + files[0].id + '?version=' + uuid(799))
   await button('管理授权').click()
-  await page.getByRole('alert').filter({hasText:'知识库引用只能用于核对原版本'}).waitFor()
+  await page.getByRole('alert').filter({hasText:'当前工作台的文件入口'}).waitFor()
+  await lookup.fill(origin + '/files/' + files[0].id)
   await lookup.press('Enter')
-  await page.waitForURL(origin + '/files/' + files[0].id + '?version=' + uuid(799))
+  await page.waitForURL(origin + '/files/' + files[0].id)
   await page.goBack()
   await page.waitForFunction(() => document.activeElement.id === 'file-lookup')
   await filesRegion.locator('summary').filter({hasText:'通过编号'}).click()
@@ -806,7 +802,7 @@ try {
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)
   await exerciseGrantAndShare(page, state)
-  await exerciseFileDetails(page, state)
+  await exerciseFileDetails(page, state, routes)
   await exercise(page, state, routes)
   console.log('通过文件及本人申请第 21 项、返回位置与焦点、两条上传恢复路径、局部 503、验证码错误/换图/到期/迟到响应及 401 登录恢复。')
 } finally { await browser.close() }

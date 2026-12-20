@@ -86,7 +86,7 @@ const descriptions: Record<string, string> = {
   APPROVE_ACCESS: '处理其他成员提交的访问申请',
   VIEW_AUDIT: '查阅事件、统计和追踪记录',
   EXPORT_AUDIT: '按筛选条件导出审计编号与结果，须同时具有查阅权限',
-  USE_KNOWLEDGE: '使用当前账号可访问的知识库',
+  USE_KNOWLEDGE: '加入阅读范围后可查阅资料和提问',
   MANAGE_KNOWLEDGE: '维护校园资料、版本及成员',
   MANAGE_ROLES: '设定其他角色的功能和菜单',
 }
@@ -296,7 +296,7 @@ onMounted(load)
       </fieldset>
       <fieldset v-if="role.editable" :disabled="saving">
         <legend>可见菜单 <span aria-hidden="true">{{ draft.menus.length }} / {{ menus.length }}</span></legend>
-        <p class="menu-hint">快捷入口随所属菜单显示。知识库的资料范围由成员资格和文件查看权决定。</p>
+        <p class="menu-hint">快捷入口随所属菜单显示。阅读湖南工商大学知识库的已发布资料还需成员资格。</p>
         <div class="menu-options">
           <label v-for="option in menus" :key="option.code" class="policy-option">
             <input type="checkbox" :checked="draft.menus.includes(option.code)" :aria-label="option.name"
@@ -318,7 +318,7 @@ onMounted(load)
           <p v-for="line in changes[role.code]" :key="line">{{ line }}</p>
         </div>
         <p v-if="requiredPermissions.length" class="notice" role="status">要保存当前选择，还需在“业务权限”勾选{{ requiredPermissions.map(item => '「' + item.name + '」').join('、') }}。</p>
-        <p v-else-if="draft.permissions.includes('USE_KNOWLEDGE') && !draft.menus.includes('TEAM_KNOWLEDGE') && !draft.menus.includes('CAMPUS_KNOWLEDGE')" class="menu-hint">已授予使用知识库的权限。要在侧栏显示入口，请在“可见菜单”勾选相应知识库。</p>
+        <p v-else-if="draft.permissions.includes('USE_KNOWLEDGE') && !draft.menus.includes('CAMPUS_KNOWLEDGE')" class="menu-hint">已授予使用知识库的权限。要在侧栏显示入口，请在“可见菜单”勾选“湖南工商大学知识库”。</p>
         <p v-if="!preview && role.permissions.includes('MANAGE_FILES') && !draft.permissions.includes('MANAGE_FILES')" class="notice">
           保存后，失去文件与分享权限的成员所创建的有效分享将终止。
         </p>

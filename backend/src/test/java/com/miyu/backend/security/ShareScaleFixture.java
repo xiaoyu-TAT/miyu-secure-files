@@ -9,7 +9,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 仅供 WorkspaceBrowserDrill 的可选测量模式。空的临时企业库中构造多次分享同一文件的样本，
+ * 仅供 WorkspaceBrowserDrill 的可选测量模式。空的临时库中构造多次分享同一文件的样本，
  * 其中五分之二生效，另三类分别撤销、过期及领完。随机占位字节不能用于领取，不产生链接。
  */
 final class ShareScaleFixture {
@@ -44,7 +44,7 @@ final class ShareScaleFixture {
         assertThat(added).isEqualTo(target - before);
         assertThat(db.sql("""
                 INSERT INTO file_share_invitations(share_id, invitee_id)
-                SELECT s.id, (SELECT id FROM accounts WHERE username='applicant') FROM file_shares s LEFT JOIN file_share_invitations i ON i.share_id=s.id
+                SELECT s.id, (SELECT id FROM accounts WHERE username='js') FROM file_shares s LEFT JOIN file_share_invitations i ON i.share_id=s.id
                 WHERE i.share_id IS NULL
                 """).update()).isEqualTo(added);
         var call = new RequestContext(UUID.fromString(owner), UUID.randomUUID(), "127.0.0.1");

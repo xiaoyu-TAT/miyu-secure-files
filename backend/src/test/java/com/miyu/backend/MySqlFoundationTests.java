@@ -55,6 +55,27 @@ class MySqlFoundationTests {
                 .isInstanceOf(DataAccessException.class).rootCause().hasMessageContaining("denied");
     }
 
+    /** 单一知识库升级后，应用账号不能读取或重新登记旧范围，菜单约束也拒绝旧编码。 */
+    @Test
+    void retainsOnlyTheUniversityCatalogAndMenu() {
+        assertThat(database.sql("SELECT DISTINCT menu_code FROM role_menus WHERE menu_code LIKE '%KNOWLEDGE'")
+                .query(String.class).list()).containsExactly("CAMPUS_KNOWLEDGE");
+        assertThat(database.sql("SELECT COUNT(*) FROM hutb_kb_documents").query(Long.class).single()).isNotNegative();
+        for (String table : java.util.List.of("knowledge_demo_scopes", "knowledge_demo_members", "knowledge_demo_sources")) {
+            // 从应用账号的可见表核对授权，避免把迁移账号能看到的空历史表误当作可用数据源。
+            assertThat(database.sql("""
+                    SELECT COUNT(*) FROM information_schema.tables
+                    WHERE table_schema = DATABASE() AND table_name = ?
+                    """).param(table).query(Long.class).single()).isZero();
+        }
+        transaction.executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            assertThatThrownBy(() -> database.sql("""
+                    INSERT INTO role_menus(role_id, menu_code) VALUES ('EMPLOYEE', 'TEAM_KNOWLEDGE')
+                    """).update()).isInstanceOf(DataAccessException.class).rootCause().hasMessageContaining("ck_role_menu_code");
+        });
+    }
+
     /** 把合成申请的审批和审计放进同一个事务，验证回滚不会留下部分办理结果。 */
     @Test
     void writesApprovalAndAuditWithinOneRollbackableTransaction() {

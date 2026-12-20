@@ -13,7 +13,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -29,26 +28,22 @@ public class RolePolicyServiceImpl implements RolePolicyService {
             new Permission("REQUEST_ACCESS", "提交访问申请"), new Permission("APPROVE_ACCESS", "审批访问申请"),
             new Permission("VIEW_AUDIT", "查阅审计"), new Permission("EXPORT_AUDIT", "导出审计记录"),
             new Permission("USE_KNOWLEDGE", "使用知识库"),
-            new Permission("MANAGE_KNOWLEDGE", "管理校园资料库"), new Permission("MANAGE_ROLES", "管理角色配置"));
+            new Permission("MANAGE_KNOWLEDGE", "管理知识库"), new Permission("MANAGE_ROLES", "管理角色配置"));
     private static final List<Menu> MENUS = List.of(
             new Menu("FILES", "文件工作台", "MANAGE_FILES"), new Menu("SHARES", "我的分享", "MANAGE_FILES"),
             new Menu("APPROVALS", "审批工作台", "APPROVE_ACCESS"), new Menu("AUDIT_OVERVIEW", "审计概览", "VIEW_AUDIT"),
             new Menu("AUDIT_EVENTS", "事件检索", "VIEW_AUDIT"), new Menu("AUDIT_DENIED", "拒绝事件", "VIEW_AUDIT"),
-            new Menu("TEAM_KNOWLEDGE", "团队知识库", "USE_KNOWLEDGE"),
             new Menu("CAMPUS_KNOWLEDGE", "湖南工商大学知识库", "USE_KNOWLEDGE"),
             new Menu("ROLE_SETTINGS", "角色与权限", "MANAGE_ROLES"));
 
     private final RolePolicyRepository policies;
     private final ShareService shares;
-    private final boolean enterprise;
     private final ShareRepository shareRows;
     private final BusinessTime time;
 
-    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares, ShareRepository shareRows, BusinessTime time,
-            @Value("${miyu.https.enterprise-demo:false}") boolean enterprise) {
+    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares, ShareRepository shareRows, BusinessTime time) {
         this.shareRows = shareRows;
         this.time = time;
-        this.enterprise = enterprise;
         this.policies = policies;
         this.shares = shares;
     }
@@ -59,9 +54,7 @@ public class RolePolicyServiceImpl implements RolePolicyService {
     public Catalog catalog(UUID actor) {
         requireManager(actor);
         var rows = policies.roles();
-        return new Catalog(rows.stream().map(this::view).toList(),
-                PERMISSIONS.stream().filter(item -> !enterprise || !item.code().equals("MANAGE_KNOWLEDGE")).toList(),
-                MENUS.stream().filter(item -> !enterprise || !item.code().equals("CAMPUS_KNOWLEDGE")).toList());
+        return new Catalog(rows.stream().map(this::view).toList(), PERMISSIONS, MENUS);
     }
 
     /** 预览与保存的校验共用允许列表及同一套多角色合并逻辑。 */
@@ -84,10 +77,6 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         String code = row.code();
         if (PLATFORM.equals(code)) throw new FileWorkflowException(403, "FORBIDDEN");
         validate(update);
-        // 工作台能力由服务端限定。即使手工填入校园选项也不能开启额外的数据范围。
-        if (enterprise && (update.menus().contains("CAMPUS_KNOWLEDGE") || update.permissions().contains("MANAGE_KNOWLEDGE"))) {
-            throw new FileWorkflowException(400, "INVALID_INPUT");
-        }
         if (row.version() != update.version()) throw new FileWorkflowException(409, "ROLE_POLICY_CHANGED");
     }
 

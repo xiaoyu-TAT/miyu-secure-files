@@ -29,7 +29,7 @@ chmod 400 "$runtime_copy"
 mv -- "$runtime_copy" "$runtime_jar"
 trap - EXIT
 
-# 只向实际 HTTPS 进程提供事件目录。校园与企业各自使用自己的私有状态，
+# 只向实际 HTTPS 进程提供事件目录。使用本机私有目录，
 # 不传给前面的 Maven 单元测试，也不开启包含原始请求路径的容器日志。
 if [[ ",${SPRING_PROFILES_ACTIVE:-}," == *,https,* ]]; then
     export MIYU_HTTPS_EVENTS="${MIYU_LOCAL_STATE_DIRECTORY:-$project_dir/backend/.local}/api-events"

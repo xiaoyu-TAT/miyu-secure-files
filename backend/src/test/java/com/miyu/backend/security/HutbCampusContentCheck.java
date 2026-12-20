@@ -4,7 +4,7 @@ import java.util.UUID;
 
 import com.miyu.backend.ai.campus.HutbKnowledgeService;
 import com.miyu.backend.ai.campus.HutbKnowledgeStore;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
+import com.miyu.backend.ai.campus.HutbKnowledge;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.RequestContext;
 import org.junit.jupiter.api.Test;
@@ -85,11 +85,11 @@ class HutbCampusContentCheck {
         System.out.printf("校园库核验：%d 个登记问法均命中预期版本；改写、缺依据、引用、成员撤权及移出复导通过。%n", count);
     }
 
-    private KnowledgeWorkflow.Subject login(String username, String key) {
+    private HutbKnowledge.Subject login(String username, String key) {
         UUID trace = UUID.randomUUID();
         var issued = sessions.login(username, null, environment.getRequiredProperty("MIYU_DEMO_" + key),
                 false, trace, "127.0.0.1");
         var identity = sessions.identity("Bearer " + issued.body().accessToken(), false);
-        return new KnowledgeWorkflow.Subject(new RequestContext(identity.account(), trace, "127.0.0.1"), identity.session());
+        return new HutbKnowledge.Subject(new RequestContext(identity.account(), trace, "127.0.0.1"), identity.session());
     }
 }

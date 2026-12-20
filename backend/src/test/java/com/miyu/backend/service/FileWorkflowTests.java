@@ -1,9 +1,9 @@
 package com.miyu.backend.service;
 
-import com.miyu.backend.ai.knowledge.KnowledgeAccess;
-import com.miyu.backend.ai.knowledge.KnowledgeAnswerFixture;
-import com.miyu.backend.ai.knowledge.KnowledgeWorkflow;
-
+import com.miyu.backend.ai.campus.AppleKnowledgeEmbedding;
+import com.miyu.backend.ai.campus.HutbKnowledge;
+import com.miyu.backend.ai.campus.HutbKnowledgeService;
+import com.miyu.backend.repository.CampusKnowledgeRepository;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.exception.FileWorkflowException;
@@ -47,6 +47,9 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
@@ -76,8 +79,9 @@ class FileWorkflowTests {
     @Autowired
     private ShareService sharing;
 
-    @Autowired
-    private KnowledgeAccess knowledgeAccess;
+    @Autowired private HutbKnowledgeService knowledge;
+    @Autowired private CampusKnowledgeRepository catalog;
+    @MockitoBean private AppleKnowledgeEmbedding embedding;
 
     @Autowired
     private Environment environment;
@@ -570,54 +574,66 @@ class FileWorkflowTests {
         return id;
     }
 
-    /** 在生成阶段暂停并撤权，分别检查本机摘录和模拟生成都丢弃已失效的回答与依据。 */
+    /** 在本地检索阶段暂停，分别验证成员被移出和资料下架均会阻止发布旧答案及引用。 */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void knowledgeRevocationDuringAnswerDiscardsEverythingAndDoesNotReuseEvidence(boolean generated) throws Exception {
+    void knowledgeRevocationDuringAnswerDiscardsEverythingAndDoesNotReuseEvidence(boolean removeMember) throws Exception {
         UUID department = UUID.randomUUID();
-        UUID owner = UUID.randomUUID();
-        UUID applicant = UUID.randomUUID();
-        UUID admin = UUID.randomUUID();
-        UUID auditor = UUID.randomUUID();
+        UUID reader = UUID.randomUUID();
+        UUID document = UUID.randomUUID();
         UUID session = UUID.randomUUID();
-        String scope = "check-" + UUID.randomUUID();
-        var subject = new KnowledgeWorkflow.Subject(call(applicant), session);
+        var subject = new HutbKnowledge.Subject(call(reader), session);
         var enteredAnswer = new CountDownLatch(1);
         var resumeAnswer = new CountDownLatch(1);
-        var knowledge = KnowledgeAnswerFixture.pausing(knowledgeAccess, generated, enteredAnswer, resumeAnswer);
+        when(embedding.vectors(anyList())).thenAnswer(invocation -> {
+            enteredAnswer.countDown();
+            assertThat(resumeAnswer.await(8, TimeUnit.SECONDS)).isTrue();
+            return java.util.Optional.empty();
+        });
         JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
                 environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
                 environment.getRequiredProperty("spring.flyway.password")));
+        String question = "合成教学记录如何查询？";
         try {
-            seed(fixtures, department, owner, applicant, admin, auditor);
-            var document = fileService.upload(call(owner), "知识库撤权合成.txt",
-                    "# 报销材料清单\n- 合成凭证 ZX-42\n".getBytes(StandardCharsets.UTF_8), "CONFIDENTIAL", applicant);
-            fixtures.sql("INSERT INTO knowledge_demo_scopes (id) VALUES (?)").param(scope).update();
-            fixtures.sql("INSERT INTO knowledge_demo_members (scope_id, account_id) VALUES (?, ?)")
-                    .params(scope, applicant.toString()).update();
-            fixtures.sql("""
-                    INSERT INTO knowledge_demo_sources (scope_id, source_code, file_id, version_id, approved_level)
-                    VALUES (?, 'MATERIALS', ?, ?, 'CONFIDENTIAL')
-                    """).params(scope, document.id().toString(), document.versionId().toString()).update();
+            fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成教学部')").param(department.toString()).update();
+            addAccount(fixtures, department, reader, "EMPLOYEE");
+            catalog.addActiveMember(reader);
+            catalog.insertDraft(document, "test-" + document);
+            catalog.insertVersion(document, 1, "0".repeat(64), """
+                    {"title":"合成教学记录","topic":"教务学籍","questions":["合成教学记录如何查询？"],
+                     "facts":["合成测试依据"],"sources":[]}
+                    """);
+            catalog.updateStatus(document, "PUBLISHED");
             byte[] refreshHash = new byte[32];
             new SecureRandom().nextBytes(refreshHash);
             fixtures.sql("""
                     INSERT INTO account_sessions (id, account_id, refresh_token_hash, created_at, expires_at)
                     VALUES (?, ?, ?, ?, ?)
-                    """).params(session.toString(), applicant.toString(), refreshHash,
+                    """).params(session.toString(), reader.toString(), refreshHash,
                     LocalDateTime.ofInstant(START.minusSeconds(1), ZoneOffset.UTC),
                     LocalDateTime.ofInstant(START.plus(Duration.ofHours(1)), ZoneOffset.UTC)).update();
-            UUID requested = accessRequests.request(call(applicant), document.id(), true, false, "合成知识库申请");
-            UUID grant = approvalService.decide(call(admin), requested, true, null, null).grantId();
 
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-                var inProgress = executor.submit(() -> knowledge.ask(subject, scope, "报销需要哪些材料？"));
+                // localOnly 确保测试不请求公开网页。等待期间没有持有数据库锁，撤权可直接提交。
+                var inProgress = executor.submit(() -> knowledge.ask(subject, question, true));
                 try {
                     assertThat(enteredAnswer.await(5, TimeUnit.SECONDS)).isTrue();
-                    // 真实 MySQL 提交撤权时，当前请求已通过输入复核，等待答复过程结束。
-                    approvalService.revoke(call(owner), document.id(), grant);
+                    if (removeMember) assertThat(catalog.removeMember(reader)).isOne();
+                    else catalog.updateStatus(document, "REMOVED");
                 } finally {
                     resumeAnswer.countDown();
+                }
+                var fresh = new HutbKnowledge.Subject(call(reader), session);
+                if (removeMember) {
+                    assertThatExceptionOfType(java.util.concurrent.ExecutionException.class)
+                            .isThrownBy(() -> inProgress.get(8, TimeUnit.SECONDS))
+                            .withCauseInstanceOf(FileWorkflowException.class).satisfies(error -> {
+                                var reason = (FileWorkflowException) error.getCause();
+                                assertThat(reason.status()).isEqualTo(404);
+                                assertThat(reason.code()).isEqualTo("NOT_FOUND");
+                            });
+                    rejected(() -> knowledge.ask(fresh, question, true), 404, "NOT_FOUND");
+                    return;
                 }
                 var result = inProgress.get(8, TimeUnit.SECONDS);
                 assertThat(result.status()).isEqualTo("INSUFFICIENT_EVIDENCE");
@@ -625,20 +641,20 @@ class FileWorkflowTests {
                 assertThat(result.citations()).isEmpty();
                 assertThat(result.retrieval()).isEqualTo("NONE");
                 assertThat(result.generation()).isEqualTo("NOT_RUN");
+                assertThat(knowledge.ask(fresh, question, true).citations()).isEmpty();
             }
             var trail = fixtures.sql("SELECT reason_code, knowledge_sources FROM audit_events WHERE request_id = ?")
                     .param(subject.call().requestId().toString()).query((row, index) ->
                             List.of(row.getString("reason_code"), row.getString("knowledge_sources"))).single();
             assertThat(trail).containsExactly("KNOWLEDGE_SOURCE_CHANGED", "[]");
-            var fresh = new KnowledgeWorkflow.Subject(call(applicant), session);
-            assertThat(knowledge.ask(fresh, scope, "报销需要哪些材料？").citations()).isEmpty();
         } finally {
-            fixtures.sql("DELETE FROM audit_events WHERE knowledge_scope = ?").param(scope).update();
-            fixtures.sql("DELETE FROM knowledge_demo_sources WHERE scope_id = ?").param(scope).update();
-            fixtures.sql("DELETE FROM knowledge_demo_members WHERE scope_id = ?").param(scope).update();
-            fixtures.sql("DELETE FROM knowledge_demo_scopes WHERE id = ?").param(scope).update();
+            // 只清理本次随机编号的测试夹具，不能按全库范围删除审计。
+            fixtures.sql("DELETE FROM audit_events WHERE actor_id = ?").param(reader.toString()).update();
+            fixtures.sql("DELETE FROM hutb_kb_versions WHERE document_id = ?").param(document.toString()).update();
+            fixtures.sql("DELETE FROM hutb_kb_documents WHERE id = ?").param(document.toString()).update();
+            fixtures.sql("DELETE FROM hutb_kb_members WHERE account_id = ?").param(reader.toString()).update();
             fixtures.sql("DELETE FROM account_sessions WHERE id = ?").param(session.toString()).update();
-            cleanup(fixtures, department, owner);
+            cleanup(fixtures, department, reader);
         }
     }
 

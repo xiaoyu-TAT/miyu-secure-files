@@ -15,7 +15,11 @@ class RolePolicyRulesTests {
     void acceptsHiddenMenusButRejectsUnusableMenusAndPlatformGrants() {
         assertThatNoException().isThrownBy(() -> RolePolicyServiceImpl.validate(update(List.of("VIEW_AUDIT"), List.of())));
         assertThatNoException().isThrownBy(() -> RolePolicyServiceImpl.validate(update(List.of(), List.of())));
+        assertThatNoException().isThrownBy(() ->
+                RolePolicyServiceImpl.validate(update(List.of("USE_KNOWLEDGE"), List.of("CAMPUS_KNOWLEDGE"))));
         for (var invalid : List.of(update(List.of(), List.of("AUDIT_EVENTS")),
+                update(List.of("USE_KNOWLEDGE"), List.of("TEAM_KNOWLEDGE")),
+                update(List.of(), List.of("CAMPUS_KNOWLEDGE")),
                 update(List.of("VIEW_AUDIT", "VIEW_AUDIT"), List.of()),
                 update(List.of("VIEW_AUDIT"), List.of("AUDIT_EVENTS", "AUDIT_EVENTS")),
                 update(List.of("MANAGE_KNOWLEDGE"), List.of()), update(List.of("MANAGE_ROLES"), List.of()),

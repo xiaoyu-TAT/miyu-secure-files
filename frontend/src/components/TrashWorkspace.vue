@@ -130,7 +130,7 @@ onBeforeUnmount(() => { active = false; close() })
       <p>原位置为{{ selected.originalPath }}。若已不可用，请选择“我的空间”或其他文件夹。</p>
       <label>恢复后的名称<input v-model="name" required autofocus maxlength="255" :disabled="saving" /></label>
       <FolderPicker v-model="parent" :disabled="saving" @ready="ready = $event" @session-expired="expired" />
-      <p v-if="selected.kind === 'FILE'">保留所有版本。原授权、分享、待审申请和知识库来源不会恢复。</p>
+      <p v-if="selected.kind === 'FILE'">保留所有版本。原授权、分享和待审申请不会恢复。</p>
       <p v-if="problem" class="notice" role="alert">{{ problem }}</p>
       <div class="workflow-actions">
         <button type="button" class="secondary-button" :disabled="saving" @click="close">取消</button>

@@ -84,13 +84,12 @@ public class LifecycleRepository {
                 .param(text(id)).query(Boolean.class).single();
     }
 
-    /** 不物理清除对象或版本。回收后即使恢复到原位置，也不能静默重新启用旧条目。 */
+    /** 保留原件和版本，清除指定申请人、收藏及最近记录，恢复时不重新启用。 */
     public void trash(UUID id, UUID actor, String path, LocalDateTime now) {
         db.sql("""
                 UPDATE file_entries SET state='TRASHED',request_applicant_id=NULL,original_path=?,
                     deleted_by=?,deleted_at=?,updated_at=? WHERE id=?
                 """).params(path, text(actor), now, now, text(id)).update();
-        db.sql("UPDATE file_versions SET knowledge_paused=TRUE WHERE file_id=?").param(text(id)).update();
         db.sql("UPDATE personal_file_activity SET favorite=FALSE,accessed_at=NULL WHERE file_id=?").param(text(id)).update();
     }
 

@@ -26,7 +26,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 文件服务、分享服务和知识库共用的私有文件存储。正文与元数据分离，磁盘路径只用内部 UUID 构造。
+ * 文件服务和分享服务共用的私有文件存储。正文与元数据分离，磁盘路径只用内部 UUID 构造。
  * 从 write 看密文落盘与版本元数据的生成，再看 read 如何验证并还原正文。调用方负责鉴权，存储层不提供静态路径或 URL。
  */
 @Component

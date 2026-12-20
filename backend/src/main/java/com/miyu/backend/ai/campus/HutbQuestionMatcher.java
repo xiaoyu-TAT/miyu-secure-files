@@ -145,6 +145,16 @@ final class HutbQuestionMatcher {
         return years;
     }
 
+    /** 选择用于语义比较的代表问法时，只统计相邻字母和数字，统一全半角和大小写。 */
+    static Set<String> aliasTerms(String text) {
+        int[] letters = fold(text).codePoints().filter(Character::isLetterOrDigit).toArray();
+        var result = new HashSet<String>();
+        for (int index = 0; index + 1 < letters.length; index++) {
+            result.add(new String(letters, index, 2));
+        }
+        return result;
+    }
+
     /** 按 Unicode 码点滑动截取固定长度的片段。分隔处停止，避免跨词拼接出并不存在的短语。 */
     private static Set<String> grams(String text, int length) {
         var grams = new HashSet<String>();

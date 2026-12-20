@@ -4,6 +4,7 @@ import com.miyu.backend.ai.campus.HutbCorpus;
 import com.miyu.backend.config.LocalDemoAccounts;
 import com.miyu.backend.repository.CampusKnowledgeRepository;
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.service.FileService;
 import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.service.RolePolicyService;
 import java.io.ByteArrayOutputStream;
@@ -41,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @EnabledIfEnvironmentVariable(named = "MIYU_ISOLATED_WORKSPACE", matches = "true")
 @ActiveProfiles({"mysql", "https"})
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"miyu.https.demo=true", "miyu.https.knowledge-demo=true"})
+        properties = "miyu.https.demo=true")
 class WorkspaceBrowserDrill {
     @LocalServerPort int port;
     @Autowired JdbcClient db;
@@ -50,6 +51,7 @@ class WorkspaceBrowserDrill {
     @Autowired LocalSessions sessions;
     @Autowired ObjectMapper json;
     @Autowired IntegrityService checks;
+    @Autowired FileService files;
     @Autowired RolePolicyService roles;
     @Autowired com.miyu.backend.service.ShareService shares;
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
@@ -63,12 +65,20 @@ class WorkspaceBrowserDrill {
             assertThat(drive(0)).isEqualTo("passed");
             return;
         }
-        assertThat(count("SELECT COUNT(*) FROM file_entries")).isEqualTo(24);
-        assertThat(count("SELECT COUNT(*) FROM knowledge_demo_sources")).isEqualTo(24);
-        assertThat(count("SELECT COUNT(*) FROM role_menus WHERE menu_code='CAMPUS_KNOWLEDGE'")).isZero();
+        // 准备与规模测量都从空库开始，复验阶段只读上次进程已登记的样例，不重复上传。
+        if (!"verify".equals(env.getRequiredProperty("MIYU_BROWSER_PHASE"))) {
+            assertThat(count("SELECT COUNT(*) FROM file_entries")).isZero();
+            var owner = UUID.fromString(LocalDemoAccounts.UPLOAD_EMPLOYEE);
+            for (int i = 1; i <= 8; i++) {
+                files.upload(new RequestContext(owner, UUID.randomUUID(), "127.0.0.1"), "合成教学记录 " + i + ".txt",
+                        ("教学演练 " + i).getBytes(StandardCharsets.UTF_8), "INTERNAL", null);
+            }
+        }
+        assertThat(count("SELECT COUNT(*) FROM file_entries")).isEqualTo(8);
         var options = roles.catalog(UUID.fromString("00000000-0000-4000-8000-000000000015"));
-        assertThat(options.permissions()).noneMatch(p -> p.code().equals("MANAGE_KNOWLEDGE"));
-        assertThat(options.menus()).noneMatch(m -> m.code().equals("CAMPUS_KNOWLEDGE"));
+        assertThat(options.permissions()).anyMatch(p -> p.code().equals("MANAGE_KNOWLEDGE"));
+        assertThat(options.menus().stream().filter(m -> m.permission().equals("USE_KNOWLEDGE"))
+                .map(RolePolicyService.Menu::code).toList()).containsExactly("CAMPUS_KNOWLEDGE");
 
         if ("scale".equals(env.getRequiredProperty("MIYU_BROWSER_PHASE"))) {
             var workload = new ShareScaleFixture(db, transactions, shares);
@@ -155,10 +165,12 @@ class WorkspaceBrowserDrill {
         // 口令不离开 JVM。每一份刷新凭据仅在子进程标准输入中传递一次，不使用命令行、文件或日志。
         var cookies = new LinkedHashMap<String,String>();
         boolean catalog = "catalog".equals(env.getRequiredProperty("MIYU_BROWSER_PHASE"));
-        for (String key : List.of("OWNER","APPLICANT","ADMIN","AUDITOR","SUPERADMIN")) {
+        // 浏览器继续使用岗位代号选择会话，登录一律使用湖南工商大学演示账号。
+        var accounts = Map.of("OWNER", "jw", "APPLICANT", "js", "ADMIN", "sp", "AUDITOR", "sj", "SUPERADMIN", "gl");
+        for (String key : accounts.keySet()) {
             if ((rows > 0 && !"OWNER".equals(key)) || (catalog && !"APPLICANT".equals(key))) continue;
             var name = key.toLowerCase(Locale.ROOT);
-            var login = sessions.login(catalog ? "js" : name, null, env.getRequiredProperty("MIYU_DEMO_" + key),
+            var login = sessions.login(accounts.get(key), null, env.getRequiredProperty("MIYU_DEMO_" + key),
                     false, UUID.randomUUID(), "127.0.0.1");
             cookies.put(name, login.refreshToken());
         }

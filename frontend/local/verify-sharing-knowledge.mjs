@@ -15,7 +15,6 @@ const context = await browser.newContext({ locale: 'zh-CN', timezoneId: 'Asia/Sh
 const page = await context.newPage()
 page.setDefaultTimeout(8000)
 const origin = 'https://localhost:19999'
-const teamId = 'reimbursement-demo'
 const campusId = 'hutb-public'
 const employee = { id: randomUUID(), name: '合成成员甲' }
 const secondId = randomUUID()
@@ -41,10 +40,8 @@ const shares = states.map((status, n) => ({
   invitations: n === 0 ? [{ inviteeId: employee.id, revokedAt: null }, { inviteeId: secondId, revokedAt: null }]
     : [{ inviteeId: secondId, revokedAt: n === 1 ? '2026-01-01T00:00:00Z' : null }],
 }))
-let canReadTeamSource = true
 let canReadCampus = true
 let canManage = false
-let sourceRevoked = false
 let writes = []
 let unexpectedRequests = 0
 // 只记录向本机模拟 API 请求的动作，区分浏览器发起查询与后端实际向外部服务发送数据。
@@ -53,7 +50,6 @@ let finishWeb
 let webEntered
 let finishLocal
 let localEntered
-const teamQuestion = '合成问题'
 const webCitation = { title: '合成网页来源', snippet: '合成摘录', url: 'https://example.invalid/guide' }
 // 用无执行行为的标记、引号和 & 检查普通文本渲染。字符串只作为模拟接口的响应字段。
 const literal = '<em>合成条目 & "示例"</em>'
@@ -61,7 +57,7 @@ const literal = '<em>合成条目 & "示例"</em>'
 /** 构造有依据或无依据的合成答复。无权引用时同时清空答复正文和来源。 */
 function answer(text, permitted = true) {
   return { status: permitted ? 'ANSWERED' : 'INSUFFICIENT_EVIDENCE', retrieval: 'LEXICAL', generation: 'DISABLED',
-    answer: permitted ? [text] : [], citations: permitted ? [{ fileId: source.id, versionId: 'v1', title: source.name }] : [] }
+    answer: permitted ? [text] : [], citations: permitted ? [{ fileId: papers[1].id, versionId: papers[1].versionId, title: papers[1].title }] : [] }
 }
 
 await context.route('**/*', async route => {
@@ -77,17 +73,15 @@ await context.route('**/*', async route => {
   const send = (json, status = 200) => route.fulfill({ status, json })
   if (path === '/api/v1/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
   if (path === '/api/v1/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
-  if (path === '/api/v1/me') return send({ ...(canReadTeamSource ? creator : employee), email: 'demo@example.invalid',
-    permissions: ['MANAGE_FILES','UPLOAD_FILES','REQUEST_ACCESS','USE_KNOWLEDGE'], roleCodes: ['EMPLOYEE'], roleNames: ['资料专员'], menus: ['FILES','SHARES','TEAM_KNOWLEDGE','CAMPUS_KNOWLEDGE'] })
+  if (path === '/api/v1/me') return send({ ...creator, email: 'demo@example.invalid',
+    permissions: ['MANAGE_FILES','UPLOAD_FILES','REQUEST_ACCESS','USE_KNOWLEDGE'], roleCodes: ['EMPLOYEE'], roleNames: ['教务资料员'], menus: ['FILES','SHARES','CAMPUS_KNOWLEDGE'] })
   if (path === '/api/v1/knowledge-bases') return send([
-    { id: teamId, name: '合成团队知识库', canRead: true, manage: false },
-    { id: campusId, name: '合成校园知识库', canRead: canReadCampus, manage: canManage },
+    { id: campusId, name: '湖南工商大学知识库', canRead: canReadCampus, manage: canManage },
   ])
   if (path === '/api/v1/directory/users') return send([employee])
   if (path === '/api/v1/file-capabilities') return send({ shareMaxDays: 7, attachmentOnlyExtensions: [] })
   if (path === '/api/v1/access-requests') return send({ items: [], page: 1, size: 20, total: 0 })
-  if (path === '/api/v1/files/' + source.id) return sourceRevoked
-    ? send({ code: 'ACL_REVOKED', message: '授权已撤销', details: {} }, 403) : send(source)
+  if (path === '/api/v1/files/' + source.id) return send(source)
   if (path.startsWith('/api/v1/public/shares/')) {
     if (path.endsWith('/sessions')) {
       issued++
@@ -126,9 +120,12 @@ await context.route('**/*', async route => {
     writes.push({ id, enabled: req.postDataJSON().enabled })
     return send({})
   }
-  if (path.endsWith('/' + teamId + '/questions')) return send(answer('合成团队答复', canReadTeamSource))
-  if (path.endsWith('/questions')) {
+  if (path === '/api/v1/knowledge-bases/hutb-public/sources/' + papers[1].id + '/versions/' + papers[1].versionId)
+    return send({ code: 'FORBIDDEN', message: '该资料已下架。' }, 403)
+  if (path === '/api/v1/knowledge-bases/hutb-public/questions') {
+    assert.equal(url.search, '?localOnly=true')
     const { question } = req.postDataJSON()
+    if (question === '无可用资料') return send(answer('', false))
     if (question === '核对显示') return send(answer('本地答复 ' + literal))
     if (question === '先看网页') {
       localEntered()
@@ -262,35 +259,9 @@ try {
   }
   console.log('分享控件通过：同名文件、部分目录、终止状态、次数用尽的两种撤销、取消及手动交付。')
 
-  await open('/knowledge/' + teamId)
-  const scopeNotice = page.locator('#search-scope')
-  await scopeNotice.waitFor()
-  assert.doesNotMatch(await scopeNotice.innerText(), /DeepSeek|公开网页搜索/)
-  await ask(teamQuestion)
-  const title = page.getByRole('list', { name: '来源引用' }).getByRole('link', { name: source.name })
-  await title.waitFor()
-  assert.equal(await text('词法检索 · 摘取式答复').isVisible(), false)
-  await text('答复方式').click()
-  await text('词法检索 · 摘取式答复').waitFor()
-  sourceRevoked = true
-  const sourceOpened = context.waitForEvent('page')
-  await title.click()
-  const sourcePage = await sourceOpened
-  await sourcePage.getByRole('alert').filter({ hasText: '授权已撤销' }).waitFor()
-  assert.equal(await sourcePage.getByRole('heading', { name: source.name }).count(), 0)
-  await sourcePage.close()
-  assert.equal(await page.getByLabel('问题', { exact: true }).inputValue(), teamQuestion)
-  await text('合成团队答复').waitFor()
-  canReadTeamSource = false
-  await open('/knowledge/' + teamId)
-  await ask(teamQuestion)
-  await btn('换个关键词再问').click()
-  assert(await page.getByLabel('问题', { exact: true }).evaluate(field => field === document.activeElement))
-  assert.equal(await page.getByRole('link', { name: source.name }).count(), 0)
-  console.log('团队问答控件通过：两种来源权限、换词、按需答复方式、旧引用复核及原答复保留。')
-
   await open('/knowledge/' + campusId)
-  // 先看到联网提示才输入问题。输入本身不触发查询，团队问答也不得走校园搜索接口。
+  // 提交前展示告知，输入本身不触发查询。
+  const scopeNotice = page.locator('#search-scope')
   await scopeNotice.waitFor()
   const disclosure = await scopeNotice.innerText()
   assert.match(disclosure, /自动.*清洗后的搜索词.*DeepSeek.*公开网页/)
@@ -321,6 +292,23 @@ try {
   await text('无可用搜索词的本地答复').waitFor()
   assert.deepEqual(campusWebRequests, ['search', 'summary', 'search'])
   console.log('校园告知与文本展示通过。提交前提示联网范围，答复、标题和摘录保留原文，无搜索词时跳过摘要。')
+  // 另开窗口时重新校验资料版本，下架状态不能被前一轮问答绕过。
+  const title = page.getByRole('list', { name: '知识库来源' }).getByRole('link', { name: papers[1].title })
+  assert.equal(await title.getAttribute('href'), '/knowledge/hutb-public/source/' + papers[1].id + '/' + papers[1].versionId)
+  assert.equal(await text('词法检索 · 摘取式答复').isVisible(), false)
+  await text('答复方式').click()
+  await text('词法检索 · 摘取式答复').waitFor()
+  const sourceOpened = context.waitForEvent('page')
+  await title.click()
+  const sourcePage = await sourceOpened
+  await sourcePage.getByRole('alert').filter({ hasText: '该资料已下架。' }).waitFor()
+  assert.equal(await sourcePage.getByRole('heading', { name: papers[1].title }).count(), 0)
+  await sourcePage.close()
+  assert.equal(await question.inputValue(), '无可用搜索词')
+  await text('无可用搜索词的本地答复').waitFor()
+  await ask('无可用资料')
+  await text('知识库中暂无匹配资料。').waitFor()
+  assert.equal(await title.count(), 0)
   const searching = new Promise(resolve => { webEntered = resolve })
   await ask('搜索失败')
   await searching
@@ -360,11 +348,21 @@ try {
   await open('/knowledge/' + campusId)
   await ask('资料切换')
   await text('资料切换的本地答复').waitFor()
-  await page.getByRole('link', { name: '校园资料管理', exact: true }).click()
+  const navigation = page.locator('#workspace-menu a[href^="/knowledge/"]')
+  assert.equal(await navigation.count(), 1)
+  await page.getByRole('link', { name: '管理资料与成员', exact: true }).click()
+  assert.equal(await navigation.getAttribute('aria-current'), 'page')
   await page.getByRole('list', { name: '校园资料' }).waitFor()
   await page.getByRole('link', { name: '返回问答', exact: true }).click()
   await text('资料切换的本地答复').waitFor()
+  // 在同一页撤回成员资格后，切回问答也要重新核验，不保留旧答案或提问框。
+  await page.getByRole('link', { name: '管理资料与成员', exact: true }).click()
+  await page.getByRole('list', { name: '校园资料' }).waitFor()
   canReadCampus = false
+  await page.getByRole('link', { name: '返回问答', exact: true }).click()
+  await page.getByRole('link', { name: '返回问答', exact: true }).waitFor({ state: 'detached' })
+  assert.equal(await text('资料切换的本地答复').count(), 0)
+  assert.equal(await question.count(), 0)
   await open('/knowledge/' + campusId)
   const records = page.getByRole('list', { name: '校园资料' }).getByRole('listitem')
   await records.nth(14).waitFor()

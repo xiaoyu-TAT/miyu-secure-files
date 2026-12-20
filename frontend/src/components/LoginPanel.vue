@@ -88,7 +88,7 @@ function validate() {
       <p class="access-intro">正在检查会话…</p>
     </div>
     <template v-else>
-      <p class="access-intro">{{ changing ? '设置新密码，然后重新登录。' : '使用企业账号或邮箱，安全访问你的文件。' }}</p>
+      <p class="access-intro">{{ changing ? '设置新密码，然后重新登录。' : '使用账号或邮箱，安全访问你的文件。' }}</p>
       <form ref="form" class="sign-in" novalidate @submit.prevent="validate">
         <div v-if="!changing">
           <label for="login-name">账号或邮箱</label>

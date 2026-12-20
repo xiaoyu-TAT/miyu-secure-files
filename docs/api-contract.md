@@ -1,10 +1,10 @@
 # 密屿 · 接口文档
 
-版本 0.2.23。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，企业示例地址为 `https://127.0.0.1:9443`，校园示例地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议、按文件权限的团队知识库和校园公开资料库。
+版本 0.2.24。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。校园问答有专用控制器，和通用问答共用一个契约操作。分级建议和知识库的可用范围还取决于实例配置及当前身份。
+下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
@@ -21,9 +21,9 @@
 | 分享接收页 `/s` | 登录后检查邀请、领取凭证并使用分享 | `inspectShareLink`、`redeemShareLink`、`previewSharedFile`、`downloadSharedFile` |
 | 角色与权限 `/settings/roles` | 对照并维护已有角色的功能权限与菜单 | `listWorkspaceRolePolicies`、`previewWorkspaceRolePolicy`、`saveWorkspaceRolePolicy` |
 | 审计概览与事件检索 | 查七日统计、按条件分页查事件或导出脱敏 CSV | `getAuditSummary`、`listAuditEvents`、`exportAuditEvents` |
-| 知识库 `/knowledge/{scope}` | 查询授权范围、可读目录，提交单轮问题 | `listKnowledgeBases`、`listReadableKnowledgeTopics`、`askKnowledgeQuestion` |
-| 校园公开问答 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
-| 校园资料管理 | 查看状态、同步资料、管理发布版本及阅读成员 | `listHutbManagement`、`syncHutbCorpus`、`publishHutbSourceVersion`、`changeHutbReadMembership` |
+| 湖南工商大学知识库 `/knowledge/hutb-public` | 查询授权范围、可读目录，提交单轮问题 | `listKnowledgeBases`、`listReadableKnowledgeTopics`、`askKnowledgeQuestion` |
+| 库内问答来源 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
+| 库内资料与成员管理 | 查看状态、同步资料、管理发布版本及阅读成员 | `listHutbManagement`、`syncHutbCorpus`、`publishHutbSourceVersion`、`changeHutbReadMembership` |
 
 ### 协作提醒
 
@@ -93,35 +93,21 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 审计员可用建议请求号联查 `CLASSIFICATION_SUGGESTION` 与 `FILE_UPLOAD`。建议事件记录状态、固定原因代码和有效期，内部使用合成枚举复核上传关联。成功上传记录确认密级。审计与日志均不保存推理输入或原始输出。
 
-### 合成知识库摘取式问答
+### 湖南工商大学知识库
 
-`GET /knowledge-bases` 返回当前账号可读取或管理的已启用范围。没有符合条件的范围时返回空数组。列表不含文件或版本信息。
+`GET /knowledge-bases` 沿用数组响应。当前账号可以阅读或管理时，数组中只有一项，包含 `id=hutb-public`、`name=湖南工商大学知识库`、`mode=EXTRACTIVE` 及两个独立的布尔值 `canRead`、`manage`。知识库停用或两项能力均不可用时返回 `[]`。停用时访问其下的资源返回 404。侧栏仅有 `CAMPUS_KNOWLEDGE` 一个知识库菜单，管理功能在库内展示。菜单控制入口是否可见，服务端每次请求仍复核权限。
 
-日常团队资料范围 `campus-team` 使用本机词法检索和摘取。独立报销样例 `reimbursement-demo` 可选用语义召回和生成适配器。两者均需 `USE_KNOWLEDGE`、`MANAGE_FILES` 和范围成员资格，来源文件还须通过当前查看权及版本复核。校园公开资料 `hutb-public` 的规则见下一节。
+- 阅读、提问和查看来源需要 `USE_KNOWLEDGE` 和阅读成员资格。管理资料与成员需要 `MANAGE_KNOWLEDGE`，管理权限不会自动加入阅读范围。未登录返回 401，缺少阅读资格访问阅读接口返回 404，缺少管理权限访问管理接口返回 403。
+- `GET /knowledge-bases/hutb-public/topics` 返回已发布的当前版本，每项包含 `topic`、`title`、`question`、`fileId`、`versionId`。目录排除「公开师资」个人档案及其示例问句。成员没有可列出资料时收到空数组。
+- `POST /knowledge-bases/hutb-public/questions` 只接收一个非空字符串字段 `question`，最长 160 个 Unicode 码点。纯空白或格式不符返回 400。本地匹配成功时，`status=ANSWERED`，`answer` 包含最多五条事实，`citations` 包含一份已复核的引用。检索方式 `retrieval` 为 `LEXICAL` 或 `SEMANTIC`。本机模型关闭时 `generation=DISABLED`。
+- 目录和引用中的 `fileId` 是校方资料编号。打开 `GET /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}` 时将其作为 `documentId`。服务端核对成员和当前发布版本，失权、移出或换版后均返回 404。
+- 有 `VIEW_AUDIT` 权限时，可按请求编号在审计中追溯 `KNOWLEDGE_QUESTION`。记录包含处理结果、范围和复核通过的本地资料及版本编号。没有可关联的本地资料时 `knowledgeSources` 为空。历史事件中的 `policyMenus` 和 `knowledgeScope` 保留事件发生时的编码，当前可配置项以 `GET /role-policies` 为准。
 
-`GET /knowledge-bases/{scopeId}/topics` 在日常团队与校园范围返回当前成员的资料目录，每项包含 `topic`、`title`、`question`、`fileId`、`versionId`。团队目录需通过现行文件查看权及版本校验。校园目录只包含当前已发布的版本，排除「公开师资」个人档案及其示例问句。已获范围资格但没有可列出资料时返回空数组，无阅读资格返回 404。前端按此数组计算主题和数量，选择示例可填入提问框。
+本机检索匹配当前已发布版本的标题、示例问法和事实，支持已收录事项的常见同义表达。显式年份或办理细节缺少证据、选中资料在返回前失效时，服务端返回 `INSUFFICIENT_EVIDENCE`，`answer` 和 `citations` 均为空，`retrieval=NONE`、`generation=NOT_RUN`。开启本机句向量时，只对已通过证据筛选的候选辅助排序。
 
-`POST /knowledge-bases/{scopeId}/questions` 只接收 `{"question":"报销需要哪些材料？"}`。未登录返回 401，未获得范围资格或范围不存在返回 404，权限或数据源不可用返回 503。有效请求同步返回一份 JSON。现行权限及来源版本经复核后，`ANSWERED` 返回至多三条短答复与一份文件／版本引用。无依据或处理中来源失权时，`INSUFFICIENT_EVIDENCE` 返回空的 `answer` 和 `citations`，同时将 `retrieval` 与 `generation` 置为 `NONE` 和 `NOT_RUN`。
+启用本机语言模型后，先复核选出的资料版本，模型只接收问题及该份资料的标题和编号事实。成功时 `generation=LOCAL_MODEL`、`mode=EXTRACTIVE`，`answer` 是按模型选择排序的已发布原句。模型超时、不可用或未能选出有效条目时，返回已有依据的摘取内容并标记 `FALLBACK`。应用负责组装引用，并在返回前再次复核成员权限和资料版本。
 
-| 字段 | 有答复时的取值 |
-| --- | --- |
-| `retrieval` | `SEMANTIC` 表示本机句向量实际召回，`LEXICAL` 表示使用词法匹配 |
-| `mode` | `EXTRACTIVE` 表示摘取，`GENERATED` 表示通过生成适配器返回了符合结构的答复 |
-| `generation` | `NOT_RUN` 表示未执行生成（如日常团队摘取），`DISABLED` 表示关闭生成，`FALLBACK` 表示未取得可用生成答复并已摘取回退，`LOOPBACK_STUB` 表示本机替身，`DEEPSEEK` 表示真实接口 |
-
-生成层只接收已复核的一份内置合成资料的短条目、一个本轮编号和允许的合成问题。真实模式还须命中显式获准的问句及条目。输入超限、额度用完或配置无效时沿用 `FALLBACK`，由本机摘取已授权的条目。引用文件名和版本号由应用在发布事务中查询并填入。范围列表的 `mode` 保留默认的 `EXTRACTIVE`，页面按每轮字段显示实际模式。
-
-引用通过现有文件入口打开，仍按打开时的文件权限判断。具备 `VIEW_AUDIT` 的账号可用 `q` 传入请求编号查询 `KNOWLEDGE_QUESTION`。审计保留状态、范围及实际发布时复核通过的文件与版本编号。没有发布答复时 `knowledgeSources` 为空。
-
-### 校园公开资料知识库
-
-本机演示还可开放独立的 `hutb-public` 范围。`GET /knowledge-bases` 返回当前身份能读取或管理的范围，`canRead` 与 `manage` 独立。校园问答沿用单轮 `questions` 契约。条目引用中的 `fileId` 为校园资料编号。打开 `GET /knowledge-bases/hutb-public/sources/{documentId}/versions/{versionId}` 时重新核对查看权与当前发布版本，失权、移出或旧版本统一返回 404。
-
-校园本机检索匹配当前已发布版本的标题、示例问法和事实，支持已收录事项的常见同义表达。显式年份或具体办理细节缺少证据时返回 `INSUFFICIENT_EVIDENCE`，`answer` 与 `citations` 均为空。开启本机句向量时，只对已通过证据筛选的候选辅助排序。
-
-启用校园本机语言模型后，先复核选出的资料版本，模型只接收问题及该份资料的标题和编号事实。成功时 `generation=LOCAL_MODEL`、`mode=EXTRACTIVE`，`answer` 是按模型选择排序的已发布原句。模型超时、不可用或未能选出有效条目时，返回已有依据的摘取内容并标记 `FALLBACK`。应用负责组装引用，并在返回前再次复核成员权限和资料版本。
-
-校园页面每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。提交前提示用户仅询问公开信息，服务端会将清洗后的搜索词发给 DeepSeek。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
+工作台每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。提交前提示用户仅询问公开信息，服务端会将清洗后的搜索词发给 DeepSeek。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
 
 | 路径（均为 `POST`） | 行为 |
 | --- | --- |
@@ -131,7 +117,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 `SKIPPED` 表示清洗后缺少可搜索文字，`NO_OFFICIAL_SOURCE` 表示没有可展示的公开网页，`UNAVAILABLE` 表示该步骤不可用。这三种状态的答复及引用为空。各步骤都复核成员权限和可能关联的本地版本。对外搜索从用户输入移除链接、凭据、联系信息和内部标识，其他可搜索内容均可进入公开搜索。摘要请求另外使用短网页摘要及临时序号。知识库正文、引用和账号信息留在本机。工作台分开标注知识库来源与联网来源，引用使用新标签页打开。
 
-管理员在 `/knowledge-bases/hutb-public/management` 查看资料状态及合成成员。其下的 `POST /import` 同步已配置的本机清单，`PUT /sources/{documentId}/versions/{versionId}` 接收 `published`，`PUT /members/{accountId}` 接收 `enabled`。普通上传与分享不会进入此范围。请求结构及响应见 [OpenAPI](openapi.yaml)。
+管理员通过 `GET /knowledge-bases/hutb-public/management` 查看资料状态及合成成员。其下的 `POST /import` 同步已配置的本机清单，`PUT /sources/{documentId}/versions/{versionId}` 接收 `published`，`PUT /members/{accountId}` 接收 `enabled`。清单校验不通过返回 `400 HUTB_CORPUS_INVALID`，保留原版本。发布或移出时指定的版本已变化则返回 `409 HUTB_VERSION_CHANGED`。普通上传与分享不会进入此范围。请求结构及响应见 [OpenAPI](openapi.yaml)。
 
 ### 分享链接和接收页
 
@@ -256,7 +242,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 `UPLOAD_FILES`（上传、分级建议与样例）及 `REQUEST_ACCESS`（新建访问申请）依赖 `MANAGE_FILES`。已有申请可继续查看及处理。
 
-`MANAGE_FILES`、`APPROVE_ACCESS`、`VIEW_AUDIT`、`USE_KNOWLEDGE`、`MANAGE_KNOWLEDGE` 分别控制文件协作、审批、审计、知识库访问与校园资料维护。`MANAGE_ROLES` 和角色配置入口为平台管理员保留。文件级授权、分享受邀资格、知识库范围及审批禁止自审在对应操作继续生效。
+`MANAGE_FILES`、`APPROVE_ACCESS`、`VIEW_AUDIT`、`USE_KNOWLEDGE`、`MANAGE_KNOWLEDGE` 分别控制文件协作、审批、审计、知识库使用与管理。角色配置中的 `MANAGE_KNOWLEDGE` 和 `CAMPUS_KNOWLEDGE` 菜单均依赖 `USE_KNOWLEDGE`。`MANAGE_ROLES` 和角色配置入口为平台管理员保留。文件级授权、分享受邀资格、知识库范围及审批禁止自审在对应操作继续生效。
 
 ## 企业协作增量契约（2026-12-20）
 
@@ -288,12 +274,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 文件版本和回收站
 
 - `GET /files/{fileId}/versions` 返回从新到旧的版本数组。`POST /files/{fileId}/versions` 接收 multipart file、expectedCurrentVersionId、可选 note。`POST /files/{fileId}/versions/{versionId}/restorations` 接收 expectedCurrentVersionId 和可选 note。两种写入都返回 201，基准版本已变更返回 409 VERSION_CHANGED。restoreFromId 关联恢复来源。`GET /files/{fileId}/versions/{versionId}/download` 按当前查看与下载权限交付并记录 FILE_VERSION_DOWNLOAD。
-- `DELETE /files/{fileId}` 可传 expectedUpdatedAt，成功 204。非空目录返回 409 FOLDER_NOT_EMPTY。`GET /trash` 按本人、关键词和分页查询，purgeAt 为 null。`POST /trash/{fileId}/restorations` 接收原位置空对象或 parentId、可选 name 和 expectedDeletedAt。原目录不可用返回 409 DESTINATION_UNAVAILABLE。恢复不重新启用授权、邀请、申请资格及知识条目。
+- `DELETE /files/{fileId}` 可传 expectedUpdatedAt，成功 204。非空目录返回 409 FOLDER_NOT_EMPTY。`GET /trash` 按本人、关键词和分页查询，purgeAt 为 null。`POST /trash/{fileId}/restorations` 接收原位置空对象或 parentId、可选 name 和 expectedDeletedAt。原目录不可用返回 409 DESTINATION_UNAVAILABLE。恢复不重新启用授权、邀请及申请资格。
 - 换版与回收的分享终止原因分别为 VERSION_CHANGED 和 FILE_TRASHED。旧链接领取和旧凭证交付均返回 410 SHARE_UNAVAILABLE。管理记录和审计保留内部业务编号。
-
-### 企业工作台的范围
-
-`./start.sh enterprise` 使用独立本机服务 `https://127.0.0.1:9443/api/v1`。文件、审批和分享接口与日常 HTTPS 工作台一致。角色配置选项不提供校园管理权限 `MANAGE_KNOWLEDGE` 及菜单 `CAMPUS_KNOWLEDGE`，提交这些选项返回 `400 INVALID_INPUT`。知识库范围使用既有团队范围标识，权利按当前会话和文件版本逐一计算。初始申请资格不等同于查看资格。企业清单在本地初始化，客户端不能自行登记来源。
 
 ### 角色影响预览与确认
 
@@ -301,15 +283,15 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 2. `PUT /role-policies/{code}` 的实际变更必须一并提交 `impactKey`。相同配置仍可无副作用地返回当前结果。角色版本冲突为 `409 ROLE_POLICY_CHANGED`，未核对或影响已变化为 `409 ROLE_IMPACT_CHANGED`。后者应保留草稿重新预览。禁止变更固定平台角色，越权 403，输入不合法 400，目标不存在 404。
 3. 预览核对值绑定操作者、角色、提交版本和选项、实际受影响的账号、功能、菜单及分享集合，不能用于认证。保存时锁定角色和相关账号后重算，实际终止的分享与预览不符时整个事务回滚。
 
-### 校园成员和目录筛选
+### 知识库成员和目录筛选
 
 `GET /knowledge-bases/hutb-public/management` 的 `members[]` 返回 `id`、`name`、`memberCode`、`active`（已加入范围）、`useEnabled`（知识库使用能力）、`menuVisible`、`canRead`（已加入且具有使用能力）。候选账号须为启用状态。菜单不参与服务端阅读判定。
 
 `PUT /knowledge-bases/hutb-public/management/members/{accountId}` 幂等设置范围，响应 `enabled` 仅表示范围资格。真实变化时写入 `HUTB_MEMBER_STATUS`，涉及的账号在审计 `subjectId`。不在来源引用中写成员号。无变化不生成事件。目录支持在已返回的标题、主题和示例中本地组合筛选，不向搜索服务发送筛选词。
 
-### 引用与跨页读取
+### 文件跨页读取
 
-文件详情、预览和下载支持可选查询参数 `expectedVersionId`（UUID）和 `fromKnowledge`（默认 false）。一般文件读取带上已查看的版本号，授权通过但已换版时返回 `409 VERSION_CHANGED`，客户端清除旧预览并刷新详情，禁止自动下载另一版本。省略版本号的普通调用仍读取最新版。团队来源传 `fromKnowledge=true` 时必须指定版本号，否则返回 400。服务还需确认团队启用、角色及成员资格、登记版本、核准密级、完整性状态和来源未暂停。来源检查失败统一返回 404，记录相应文件动作的拒绝。两种方式都要核对直接文件权限。
+文件详情、预览和下载均支持可选查询参数 `expectedVersionId`（UUID）。文件读取带上已查看的版本号时，服务端先核对直接文件权限，授权通过但已换版时返回 `409 VERSION_CHANGED`。客户端清除旧预览并刷新详情，禁止自动下载另一版本。省略版本号时读取最新版。知识库引用只走[校方资料版本接口](#湖南工商大学知识库)，已退役的普通文件引用不会自动打开其他版本。
 
 ### 工作台分布
 

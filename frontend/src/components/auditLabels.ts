@@ -63,9 +63,9 @@ export const outcomeLabels: Readonly<Record<string, string>> = {
 const policyLabels: Readonly<Record<string, string>> = {
   MANAGE_FILES: '文件与分享', UPLOAD_FILES: '上传文件', REQUEST_ACCESS: '提交访问申请',
   APPROVE_ACCESS: '审批访问申请', VIEW_AUDIT: '查阅审计', EXPORT_AUDIT: '导出审计记录', USE_KNOWLEDGE: '使用知识库',
-  MANAGE_KNOWLEDGE: '管理校园资料库', MANAGE_ROLES: '管理角色配置',
+  MANAGE_KNOWLEDGE: '管理知识库', MANAGE_ROLES: '管理角色配置',
   FILES: '文件工作台', SHARES: '我的分享', APPROVALS: '审批工作台', AUDIT_OVERVIEW: '审计概览',
-  AUDIT_EVENTS: '事件检索', AUDIT_DENIED: '拒绝事件', TEAM_KNOWLEDGE: '团队知识库',
+  AUDIT_EVENTS: '事件检索', AUDIT_DENIED: '拒绝事件',
   CAMPUS_KNOWLEDGE: '湖南工商大学知识库', ROLE_SETTINGS: '角色与权限',
 }
 
@@ -136,15 +136,10 @@ export const reasonLabels: Readonly<Record<string, string>> = {
   HUTB_REMOVED: '资料已下架',
 }
 
-const knowledgeNames: Readonly<Record<string, string>> = {
-  'hutb-public': '湖南工商大学知识库',
-  'reimbursement-demo': '合成报销知识库',
-}
-
 /** 使用审计接口已返回的文件名和知识库范围。只有编号时显示对象类型，不额外查询资料名称。 */
 export function auditObjectName(entry: Audit): string | undefined {
   if (entry.action === 'AUDIT_EXPORT') return entry.exportRows != null ? '审计记录 · ' + entry.exportRows + ' 条' : '审计记录'
-  if (entry.knowledgeScope) return knowledgeNames[entry.knowledgeScope] ?? '知识库'
+  if (entry.knowledgeScope) return entry.knowledgeScope === 'hutb-public' ? '湖南工商大学知识库' : '历史知识库记录'
   if (entry.targetName) return entry.targetName
   if (entry.targetId) return '文件'
   if (entry.shareId) return '指定收件人分享'

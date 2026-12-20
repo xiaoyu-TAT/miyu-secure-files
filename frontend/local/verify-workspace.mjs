@@ -50,8 +50,14 @@ async function workspace(key, heading) {
   page.on('response', response => { if (response.status() >= 500) failures.push('server') })
   await page.goto(origin + '/')
   await title(page, heading).waitFor()
+  // 折叠分组内的链接也计入检查，管理员与成员均只能看到一个知识库入口。
+  const knowledge = page.locator('#workspace-menu a[href^="/knowledge/"]')
+  assert.equal(await knowledge.count(), key === 'auditor' ? 0 : 1)
+  if (key !== 'auditor') {
+    assert.equal(await knowledge.getAttribute('href'), '/knowledge/hutb-public')
+    assert.equal((await knowledge.textContent()).trim(), '湖南工商大学知识库')
+  }
   if (catalog) return page
-  assert.equal(await page.locator('#workspace-menu').getByText(/校园|湖南工商大学/).count(), 0)
   await page.waitForLoadState('networkidle')
   for (const width of [1440,390,320]) {
     stage = key + '_width_' + width
@@ -97,13 +103,13 @@ async function exerciseFile(owner, reader, approver) {
   await owner.locator('#upload-panel input[type=file]').setInputFiles(fixture(1))
   await owner.getByLabel('文件密级',{exact:false}).first().selectOption('INTERNAL')
   await owner.getByRole('checkbox', { name:'我已确认最终密级' }).check()
-  const candidate = owner.locator('#designated-applicant option').filter({hasText:'协作成员'})
+  const candidate = owner.locator('#designated-applicant option').filter({hasText:'商科任课教师'})
   await candidate.waitFor({state:'attached'})
   await owner.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
   await button(owner,'上传').click()
   await title(owner, filename).waitFor()
   stage = 'confirm_applicant'
-  await owner.locator('.designated').getByText(/^协作成员 · M/).waitFor()
+  await owner.locator('.designated').getByText(/^商科任课教师 · M/).waitFor()
   const address = await owner.getByLabel('申请入口链接').inputValue()
   assert(address === owner.url())
   assert.equal(await button(owner,'创建分享').count(),0)
@@ -140,9 +146,9 @@ async function exerciseFile(owner, reader, approver) {
   await reader.locator('#progress-title').waitFor()
   stage = 'direct_view'
   await button(owner,'新增限时授权').click()
-  await owner.getByRole('button',{ name:/^协作成员 · M/ }).click()
+  await owner.getByRole('button',{ name:/^商科任课教师 · M/ }).click()
   await button(owner,'确认授权').click()
-  await owner.getByText(/已授予 协作成员/).waitFor()
+  await owner.getByText(/已授予 商科任课教师/).waitFor()
   stage = 'manual_reminder'
   await button(reader, '协作提醒').click()
   const panel = reader.getByRole('dialog', {name: '协作提醒'})
@@ -175,7 +181,7 @@ async function exerciseFile(owner, reader, approver) {
   await approver.getByLabel('提交顺序').selectOption('OLDEST')
   await button(approver,'应用筛选').click()
   await approver.getByText('匹配 1 份').waitFor()
-  await approver.getByRole('button', {name:/^其他期限，采购报价复核\.txt，协作成员/}).click()
+  await approver.getByRole('button', {name:/^其他期限，采购报价复核\.txt，商科任课教师/}).click()
   await approver.locator('#approval-options select').selectOption('3')
   await button(approver,'确认批准').click()
   await approver.locator('.success-notice').waitFor()
@@ -370,7 +376,7 @@ async function exerciseAudit(auditor, manager, fileId) {
   assert.equal(permitted[0][12], permitted[1][12])
   assert.notEqual(permitted[0][14], permitted[1][14])
   assert.equal(new Set(delivery.map(fields => fields[15])).size,1)
-  assert(!/采购报价|授权主管|协作成员|127\.0\.0\.1/.test(content))
+  assert(!/采购报价|学院审批员|商科任课教师|127\.0\.0\.1/.test(content))
   await auditor.getByText(/已生成 .* 条审计记录/).waitFor()
   stage = 'audit_receipt'
   await query.fill('')
@@ -395,16 +401,16 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   const name = '采购报价复核.txt'
   async function grantView() {
     await button(owner,'新增限时授权').click()
-    await owner.getByRole('button',{name:/^协作成员 · M/}).click()
+    await owner.getByRole('button',{name:/^商科任课教师 · M/}).click()
     await button(owner,'确认授权').click()
-    await owner.getByText(/已授予 协作成员/).waitFor()
+    await owner.getByText(/已授予 商科任课教师/).waitFor()
   }
   stage = 'share_grant'
   await grantView()
   stage = 'share_create'
   const form = owner.getByRole('region',{name:'创建指定收件人分享'})
   await button(form,'设置限时邀请').click()
-  for (const who of ['协作成员','授权主管']) {
+  for (const who of ['商科任课教师','学院审批员']) {
     await form.getByRole('checkbox',{name:new RegExp('^' + who + ' · M')}).check()
   }
   await form.getByLabel('最多领取次数').fill('2')
@@ -474,7 +480,7 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   const row = owner.getByRole('listitem').filter({hasText:name})
   await row.getByText('已领取 2 / 2').waitFor()
   await row.getByRole('button',{name:/^管理分享/}).click()
-  const party = owner.getByRole('list',{name:'受邀收件人'}).getByRole('listitem').filter({hasText:'协作成员'})
+  const party = owner.getByRole('list',{name:'受邀收件人'}).getByRole('listitem').filter({hasText:'商科任课教师'})
   await party.getByRole('button',{name:/^撤销此人邀请/}).click()
   await button(party,'确认撤销邀请').click()
   await owner.getByText(/已撤销.*的邀请/).waitFor()
@@ -494,82 +500,6 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   stage = 'share_return'
   await owner.goto(direct)
   await title(owner,name).waitFor()
-}
-
-/** 相同问题在授权前后、撤回后和换版后重复提交。检查服务响应本身，不以空白页面代替权限判定。 */
-async function exerciseKnowledge(owner, reader) {
-  const name = '采购与供应商 · 供应商准入材料核对.txt'
-  const question = '供应商准入需要收哪些资料？'
-  stage = 'knowledge_original'
-  await link(owner,'团队知识库').click()
-  await owner.getByLabel('查找资料').fill('供应商准入')
-  const original = await link(owner, name).getAttribute('href')
-  const address = new URL(original, origin)
-  const fileId = address.pathname.split('/').at(-1)
-  const versionId = address.searchParams.get('version')
-  assert(fileId && versionId)
-  await owner.goto(origin + address.pathname)
-  await title(owner,name).waitFor()
-  const ask = async allowed => {
-    await reader.goto(origin + '/knowledge/campus-team')
-    await reader.getByLabel('问题',{exact:true}).fill(question)
-    const reply = reader.waitForResponse('**/knowledge-bases/campus-team/questions')
-    await button(reader,'提问').click()
-    const res = await reply
-    assert.equal(res.status(),200)
-    const value = await res.json()
-    if (!allowed) {
-      for (const term of [fileId,versionId,name,'交付能力说明']) assert(!JSON.stringify(value).includes(term))
-      assert.equal(await link(reader,name).count(),0)
-      return
-    }
-    assert.equal(value.status,'ANSWERED')
-    assert(value.citations.some(cite => cite.fileId === fileId && cite.versionId === versionId))
-    const cited = reader.getByRole('list',{name:'来源引用'}).getByRole('link',{ name, exact:true })
-    assert.equal(await cited.getAttribute('href'),original)
-    await reader.goto(address.href)
-    await title(reader,name).waitFor()
-    await button(reader,'查看正文').click()
-    await reader.locator('.preview-text').filter({hasText:'交付能力说明'}).waitFor()
-  }
-  async function grant() {
-    await button(owner,'新增限时授权').click()
-    await owner.getByRole('button',{ name:/^协作成员 · M/ }).click()
-    await button(owner,'确认授权').click()
-    await owner.getByText(/已授予 协作成员/).waitFor()
-  }
-  stage = 'knowledge_before'
-  await ask(false)
-  stage = 'knowledge_grant'
-  await grant()
-  await ask(true)
-  stage = 'knowledge_revoke'
-  await button(owner,'撤销授权').click()
-  await button(owner,'确认撤销授权').click()
-  await owner.getByText(/的这项授权。其他授权/).waitFor()
-  await button(reader,'查看正文').click()
-  await link(reader,'返回团队知识库').waitFor()
-  assert.equal(await reader.locator('.preview-text').count(),0)
-  await ask(false)
-  stage = 'knowledge_regrant'
-  await grant()
-  await ask(true)
-  stage = 'knowledge_version'
-  await button(owner,'上传新版本').click()
-  await owner.locator('.version-form input[type=file]').setInputFiles({ name, mimeType:'text/plain', buffer: Buffer.from('合成修订版，仅文件窗口可读') })
-  await owner.getByLabel('已核对权限和分享影响').check()
-  await button(owner,'确认上传新版本').click()
-  await owner.getByText(/已生成版本 2/).waitFor()
-  // 文件级授权仍保留，但引用页的旧按钮不能交付新版，直接请求旧详情也应拒绝。
-  await button(reader,'查看正文').click()
-  await link(reader,'返回团队知识库').waitFor()
-  assert.equal(await reader.locator('.preview-text').count(),0)
-  await reader.reload()
-  await link(reader,'返回团队知识库').waitFor()
-  await ask(false)
-  await reader.goto(origin + address.pathname)
-  await button(reader,'查看正文').click()
-  await reader.getByText('合成修订版，仅文件窗口可读').waitFor()
 }
 
 /** 多文件选择共用同一个子目录。同名拒绝后只重试改名项，另外两份文件保留各自的密级与内容。 */
@@ -612,7 +542,7 @@ async function exerciseUploadQueue(owner, reader) {
   assert(!(await confirm.isChecked()))
   await owner.getByRole('checkbox',{name:/为本次待上传文件指定/}).check()
   assert(await confirm.isDisabled())
-  const candidate = owner.locator('#designated-applicant option').filter({hasText:'协作成员'})
+  const candidate = owner.locator('#designated-applicant option').filter({hasText:'商科任课教师'})
   await candidate.waitFor({state:'attached'})
   await owner.locator('#designated-applicant').selectOption(await candidate.getAttribute('value'))
   await confirm.check()
@@ -654,7 +584,7 @@ async function exerciseUploadQueue(owner, reader) {
   await link(list,renamed).click()
   await button(owner,'查看正文').click()
   await owner.getByText('合成批量资料 1').waitFor()
-  await owner.locator('.designated').getByText(/^协作成员 · M/).waitFor()
+  await owner.locator('.designated').getByText(/^商科任课教师 · M/).waitFor()
   await reader.goto(entry.href)
   await reader.getByRole('heading',{name:'申请文件权限'}).waitFor()
   assert.equal(await button(reader,'查看正文').count(),0)
@@ -728,7 +658,7 @@ async function exercisePdf(owner, reader) {
   stage = 'pdf_share'
   const form = owner.locator('#share-create')
   await button(form,'设置限时邀请').click()
-  await form.getByRole('checkbox',{name:/^协作成员 · M/}).check()
+  await form.getByRole('checkbox',{name:/^商科任课教师 · M/}).check()
   await button(form,'创建分享').click()
   const invite = new URL(await form.getByLabel('一次性显示的分享链接').inputValue())
   assert(invite.origin === origin && invite.pathname === '/s')
@@ -815,7 +745,7 @@ async function run() {
   // 角色调整只在本轮临时数据库中执行。隐藏分享菜单不应导致文件授权消失。
   const manager = pages.superadmin
   stage = 'policy_preview'
-  await manager.getByRole('button', { name: /^资料专员/ }).click()
+  await manager.getByRole('button', { name: /^教务资料员/ }).click()
   const shares = manager.getByRole('checkbox', { name: '我的分享', exact: true })
   await shares.uncheck()
   await button(manager,'预览影响').click()
@@ -823,13 +753,12 @@ async function run() {
   await manager.getByText('没有分享会被终止。').waitFor()
   stage = 'policy_save'
   await button(manager,'确认保存').click()
-  await manager.getByText('资料专员的配置已保存。').waitFor()
+  await manager.getByText('教务资料员的配置已保存。').waitFor()
   await owner.reload()
   await title(owner,'采购报价复核.txt').waitFor()
   assert.equal(await link(owner,'我的分享').count(),0)
   await button(owner,'查看正文').click()
   await owner.getByText('合成报价 第1版').waitFor()
-  await exerciseKnowledge(owner, pages.applicant)
   await exerciseUploadQueue(owner, pages.applicant)
   stage = 'uncaught'
   assert.deepEqual(failures, [])
@@ -843,7 +772,7 @@ try {
 } catch (error) {
   if (stage.startsWith('folder_') && folder) await capture(pages.owner,'folder-error').catch(() => {})
   // 失败时只写测试脚本行号和步骤。不能序列化异常、浏览器状态或地址。
-  const line = error.stack?.match(/verify-enterprise\.mjs:(\d+):/)?.[1] ?? '0'
+  const line = error.stack?.match(/verify-workspace\.mjs:(\d+):/)?.[1] ?? '0'
   process.stdout.write(stage + '_' + line)
   process.exitCode = 1
 } finally { await browser?.close() }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在本机动态回环端口执行企业工作台复验。仅使用一次性源码副本、MySQL、浏览器与服务凭据。"""
+"""在本机动态回环端口执行工作台复验。仅使用一次性源码副本、MySQL、浏览器与服务凭据。"""
 import argparse
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ from security_check import BASE, BACKEND, isolated_mysql, load_selected, run
 
 
 def verify(root, measure=False, browser="firefox", catalog=False):
-    """企业实例由两个进程验证重启。目录专项另起干净的校园实例。各模式只保留脱敏结果。"""
+    """工作台由两个进程验证重启。目录专项使用独立的合成资料。各项只保留脱敏结果。"""
     build = root / "backend"
     state, certs = root / "db", root / "https"
     frontend = BACKEND.parent / "frontend"
@@ -28,11 +28,9 @@ def verify(root, measure=False, browser="firefox", catalog=False):
                    MIYU_FILE_STORAGE_DIRECTORY=str(state / "files"), MIYU_MULTIPART_DIRECTORY=str(root / "parts"),
                    MIYU_HTTPS_EVENTS=str(root / "api-events"), MIYU_HTTPS_DIRECTORY=str(certs),
                    MIYU_FRONTEND_DIRECTORY=str(distribution), MIYU_PLAYWRIGHT_DIR=str(playwright),
-                   MIYU_BROWSER_ENGINE=browser, MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-enterprise.mjs"),
+                   MIYU_BROWSER_ENGINE=browser, MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-workspace.mjs"),
                    MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"),
-                   MIYU_ENTERPRISE_DEMO="false" if catalog else "true",
-                   MIYU_CAMPUS_ACCOUNTS="true" if catalog else "false",
-                   MIYU_HUTB_KNOWLEDGE="true" if catalog else "false", MIYU_HUTB_AI="false",
+                   MIYU_HUTB_AI="false",
                    MIYU_HUTB_CORPUS_ROOT=str(root / "empty"), MIYU_HUTB_FACULTY_INDEX=str(root / "unused.tsv"))
         if os.environ.get("MIYU_BROWSER_EVIDENCE_DIRECTORY"):
             evidence = Path(os.environ["MIYU_BROWSER_EVIDENCE_DIRECTORY"]).resolve()
@@ -46,16 +44,19 @@ def verify(root, measure=False, browser="firefox", catalog=False):
         load_selected(env, certs / "demo.env", {"MIYU_DEMO_" + role for role in
                                                ("OWNER", "APPLICANT", "ADMIN", "AUDITOR", "SUPERADMIN")})
         phases = (("prepare", 3600000), ("verify", 400))
-        if catalog or measure:
-            phases = (("catalog" if catalog else "scale", 3600000),)
+        if catalog:
+            # 先载入无个人信息的合成资料并检查浏览器，再用同一临时库核对五个岗位和撤权。
+            phases = (("catalog", 3600000), ("knowledge", 3600000))
         if measure:
+            phases = (("scale", 3600000),)
             env["MIYU_WORKSPACE_SCRIPT"] = str(frontend / "local" / "verify-share-scale.mjs")
         for phase, interval in phases:
             env["MIYU_BROWSER_PHASE"] = phase
-            result = subprocess.run(["mvn", "-o", "-B", "-ntp", "-Dtest=WorkspaceBrowserDrill",
+            suite = "KnowledgeMenuAcceptance" if phase == "knowledge" else "WorkspaceBrowserDrill"
+            result = subprocess.run(["mvn", "-o", "-B", "-ntp", f"-Dtest={suite}",
                                      "-DargLine=-Djava.awt.headless=true", f"-Dmiyu.integrity.delay-ms={interval}", "test"],
                                     cwd=build, env=env, capture_output=True, timeout=1500 if measure else 260)
-            reports = list((build / "target/surefire-reports").glob("TEST-*.WorkspaceBrowserDrill.xml"))
+            reports = list((build / "target/surefire-reports").glob(f"TEST-*.{suite}.xml"))
             valid = len(reports) == 1 and all(ET.parse(reports[0]).getroot().get(key) == value for key, value in
                                             (("tests","1"), ("skipped","0"), ("errors","0"), ("failures","0")))
             status = re.findall(rb"^WORKSPACE_STATUS ([a-z0-9_ -]{1,100})$", result.stdout, re.MULTILINE)
@@ -68,14 +69,14 @@ def verify(root, measure=False, browser="firefox", catalog=False):
             if result.returncode or not valid:
                 code = status[-1].decode("ascii") if status else "service"
                 raise RuntimeError(f"工作台验收未通过，阶段 {phase}，步骤 {code}")
-            print("校园目录通过" if catalog else "企业演练通过", phase, flush=True)
+            print("校园目录通过" if catalog else "工作台演练通过", phase, flush=True)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--catalog", action="store_true", help="只验证校园成员可查目录，全部使用临时合成资料")
+    mode.add_argument("--catalog", action="store_true", help="验证湖南工商大学知识库目录、问答与角色权限，仅使用临时合成资料")
     mode.add_argument("--measure", action="store_true", help="只测合成分享列表查询数及响应时间")
     parser.add_argument("--browser", choices=("firefox", "chromium", "webkit"), default="firefox",
                         help="工作台浏览器引擎，每次均使用独立的临时实例")

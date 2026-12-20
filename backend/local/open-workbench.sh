@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 url="${1:?需要本机 HTTPS 工作台地址}"
 ca="${2:?需要项目 CA 的绝对路径}"
-[[ "$url" =~ ^https://(localhost:[0-9]+|127\.0\.0\.1:9443)/$ && "$ca" == /* && -f "$ca" ]] || {
+[[ "$url" =~ ^https://localhost:[0-9]+/$ && "$ca" == /* && -f "$ca" ]] || {
     printf '请通过项目根目录的「启动密屿.command」打开工作台。\n' >&2
     exit 1
 }
