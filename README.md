@@ -14,22 +14,21 @@
 
 ## 功能
 
-- **文件管理**　分级存储文件，预览、下载或恢复历史版本。
-- **访问控制**　分别审批查看和下载权限，设置有效期，随时撤回授权。
-- **定向分享**　指定收件人，设置预览水印、口令和领取次数，单独撤销邀请。
-- **审计追溯**　按成员或文件查询操作记录，核对谁在何时下载了哪个版本。
-- **湖南工商大学知识库**　按主题查阅已发布的校方资料，提问后查看答案和出处。
+- **文件管理**　上传时确认密级，原件加密保存。可下载历史版本，也可将旧版恢复为新版。
+- **本机检测**　首次上传、换版和从历史版本恢复时，先由 ClamAV 检测文件内容。
+- **权限审批**　分别申请和审批查看权、下载权，设置授权期限，随时撤销。
+- **定向分享**　指定收件人、设置口令和领取次数，也可单独撤销某位收件人的邀请。
+- **审计追溯**　按成员或文件查询谁下载了哪个版本，以及当时使用的授权或邀请。
+- **知识库**　按主题查阅已发布的资料，提问后可打开引用，核对来源。
 
 ## 快速开始
 
-按系统完成环境配置。两种环境共用同一条启动命令。
+先按系统完成配置，再运行下方命令。首次启动需要联网下载 Docker 镜像和 ClamAV 签名库。
 
 | 系统 | 运行环境 |
 | --- | --- |
-| [macOS](docs/local-development.md#macos) | 终端与 Docker Desktop |
-| [Windows](docs/local-development.md#windows) | WSL 2 中的 Ubuntu 24.04 与 Docker Desktop |
-
-在 macOS 终端或 Windows 的 Ubuntu 终端中执行以下命令。
+| [macOS 配置](docs/local-development.md#macos) | 终端与 Docker Desktop |
+| [Windows 配置](docs/local-development.md#windows) | WSL 2 的 Ubuntu 24.04 终端，启用 Docker Desktop 集成 |
 
 ```sh
 git clone https://github.com/xiaoyu-TAT/miyu-secure-files.git

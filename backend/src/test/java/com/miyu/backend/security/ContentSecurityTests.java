@@ -35,6 +35,8 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
@@ -170,6 +172,51 @@ class ContentSecurityTests {
                 .param(department.toString()).update();
         fixtures.sql("DELETE FROM accounts WHERE department_id=?").param(department.toString()).update();
         fixtures.sql("DELETE FROM departments WHERE id=?").param(department.toString()).update();
+    }
+
+    /**
+     * 使用同一枚仍在签名有效期内的访问令牌，分别模拟停用、锁定和服务端会话到期。
+     * 变更仅发生在当前测试事务的合成记录中。重新访问本人文件也必须被身份层拦截。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"DISABLED", "LOCKED", "EXPIRED"})
+    void staleIdentityCannotReadEvenOwnedContent(String state) throws Exception {
+        when(clock.instant()).thenReturn(Instant.now());
+        var actor = login(owner);
+        var saved = files.upload(call(owner), "身份复查.txt", BODY, "INTERNAL", null);
+        var path = "/api/v1/files/" + saved.id() + "/download";
+        var before = http.perform(get(path).secure(true).header("Authorization", actor.authorization()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(before.getContentAsByteArray()).isEqualTo(BODY);
+        if ("EXPIRED".equals(state)) {
+            // 只调整一次性账号的数据库会话，避免依赖本机时钟或真实等待八小时。
+            assertThat(db.sql("""
+                    UPDATE account_sessions SET created_at=UTC_TIMESTAMP(6) - INTERVAL 9 HOUR,
+                    expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 HOUR WHERE account_id=?
+                    """).param(owner.toString()).update()).isOne();
+        } else {
+            assertThat(db.sql("UPDATE accounts SET status=? WHERE id=?")
+                    .params(state, owner.toString()).update()).isOne();
+        }
+        var denied = http.perform(get(path).secure(true).header("Authorization", actor.authorization()))
+                .andExpect(status().isUnauthorized()).andReturn().getResponse();
+        assertThat(denied.getContentAsString()).doesNotContain(MARKER);
+        assertThat(denied.getHeader("Content-Disposition")).isNull();
+        send(actor, get("/api/v1/me"), 401);
+    }
+
+    /** 四个级别均独立检查密文、元数据和解密结果。公开只表示密级，不扩大直接下载范围。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"})
+    void allLevelsUsePrivateAuthenticatedStorage(String level) throws Exception {
+        when(clock.instant()).thenReturn(Instant.now());
+        file = files.upload(call(owner), "分级存储.txt", BODY, level, null);
+        verifyEncryptedObject();
+        assertThat(files.download(call(owner), file.id())).isEqualTo(BODY);
+        var view = send(login(owner), get("/api/v1/files/{id}", file.id()), 200);
+        assertThat(view.get("securityLevel").asString()).isEqualTo(level);
+        assertThat(view.toString()).doesNotContain("storageKey", "cipherNonce", directory.toString(), MARKER);
+        send(login(reader), get("/api/v1/files/{id}/download", file.id()), 404);
     }
 
     /** 所有者只在单件详情中核对指定申请人。即使同名，也不能把目录中的其他员工当作收件对象。 */

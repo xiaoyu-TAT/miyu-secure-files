@@ -21,7 +21,10 @@ async function checkNotice({ page, state, button }, size) {
   await trigger.press('Enter')
   await modal.waitFor()
   const text = await modal.innerText()
-  for (const label of ['来源 IP', '8 小时', 'DeepSeek', '查阅、更正或删除']) assert(text.includes(label))
+  // 目录按成员号区分同名者。保留真实披露和两种会话的边界，避免旧提示误导用户。
+  for (const label of ['来源 IP', '申请人或收件人', '姓名和成员号', '内部编号', '8 小时', '7 天',
+    'DeepSeek', '查阅、更正或删除']) assert(text.includes(label), '隐私说明缺少 ' + label)
+  assert(!text.includes('只显示姓名'))
   assert(await modal.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
   const output = process.env.MIYU_BROWSER_EVIDENCE_DIRECTORY
   if (output) {

@@ -64,7 +64,12 @@ public class UploadPolicy {
      * 上传服务传入文件名和原始字节。先检查正文、文件名和大小，再按后缀调用解析器，成功后返回服务端确认的媒体类型。
      * 输入缺失或名称非法返回 400，单文件超限返回 413，类型不支持或内容不匹配返回 415。
      */
-    public String mediaType(String name, byte[] body) {
+    String mediaType(String name, byte[] body) {
+        return parseType(requireExtension(name, body), body);
+    }
+
+    /** 不解析正文，只检查传输约束。业务写入由 UploadInspection 串联此检查、引擎与解析器。 */
+    String requireExtension(String name, byte[] body) {
         if (body == null || body.length == 0 || name == null || name.isBlank() || name.length() > 255
                 || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.codePoints().anyMatch(Character::isISOControl)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
@@ -72,6 +77,11 @@ public class UploadPolicy {
         if (body.length > maxFileBytes) throw new FileWorkflowException(413, "FILE_TOO_LARGE");
         String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         if (extension.length() == name.length() || !EXTENSIONS.contains(extension)) throw blocked();
+        return extension;
+    }
+
+    /** 所有实际写入仅在同一份字节通过本机恶意内容检测后进入这里。 */
+    String parseType(String extension, byte[] body) {
         try {
             return switch (extension) {
                 case "txt" -> textType(body);

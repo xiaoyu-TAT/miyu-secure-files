@@ -77,6 +77,8 @@ export function policyText(codes: readonly string[]) {
 /** 判定原因补充说明动作的结果，例如请求成功但没有足够的答复依据。 */
 export const reasonLabels: Readonly<Record<string, string>> = {
   INVALID_CREDENTIALS: '账号或密码有误',
+  FILE_THREAT_DETECTED: '未通过文件安全检测',
+  FILE_SCAN_UNAVAILABLE: '文件安全检测服务不可用',
   QUOTA_EXCEEDED: '超出账号存储配额',
   BASE_ACCESS: '使用已有访问权限',
   ACL_ACTIVE: '使用有效授权',

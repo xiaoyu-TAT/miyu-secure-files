@@ -4,7 +4,7 @@
 
 ## 启动前
 
-准备 JDK 21、[Maven](https://maven.apache.org/install.html)、[Node.js](https://nodejs.org/en/download) 和 npm、OpenSSL、Perl、Docker Desktop 及其自带的 Compose。[前端](../frontend/package.json)要求 Node.js 20.19 以上的 20.x 或 22.12 及以上版本，建议使用 LTS。启动脚本会拉取 MySQL 8.4 镜像并安装项目依赖，无需单独安装数据库。
+准备 Git、Python 3.12、JDK 21、[Maven](https://maven.apache.org/install.html)、[Node.js](https://nodejs.org/en/download) 和 npm、OpenSSL、Perl、Docker Desktop 及其自带的 Compose。[前端](../frontend/package.json)要求 Node.js 20.19 以上的 20.x 或 22.12 及以上版本，建议使用 LTS。启动脚本通过 Docker 运行 MySQL 8.4 和 ClamAV。首次启动需要联网下载镜像、签名库和构建依赖。请给 Docker 留出同时运行两项服务的内存，检测容器的内存上限为 3 GiB。
 
 ### macOS
 
@@ -12,9 +12,9 @@
 
 ```sh
 brew install --cask temurin@21
-brew install maven node openssl@3
+brew install git python@3.12 maven node openssl@3
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
-export PATH="$JAVA_HOME/bin:$(brew --prefix openssl@3)/bin:$PATH"
+export PATH="$JAVA_HOME/bin:$(brew --prefix python@3.12)/libexec/bin:$(brew --prefix openssl@3)/bin:$PATH"
 ```
 
 ### Windows
@@ -25,7 +25,7 @@ export PATH="$JAVA_HOME/bin:$(brew --prefix openssl@3)/bin:$PATH"
 
 ```sh
 sudo apt update
-sudo apt install -y openjdk-21-jdk maven openssl perl curl ca-certificates git fontconfig fonts-dejavu-core fonts-noto-cjk
+sudo apt install -y python3 openjdk-21-jdk maven openssl perl curl ca-certificates git fontconfig fonts-dejavu-core fonts-noto-cjk
 ```
 
 按[微软的 WSL 指南](https://learn.microsoft.com/zh-cn/windows/dev-environment/javascript/nodejs-on-wsl)安装 [nvm](https://github.com/nvm-sh/nvm#installing-and-updating)。重新打开 Ubuntu 终端，安装 Node.js 和随附的 npm。后续命令均在 Ubuntu 中运行。
@@ -42,6 +42,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 进入包含 `start.sh` 的项目根目录。使用当前普通用户执行以下命令。确认 Maven 显示 Java 21，Docker 能连接本机引擎。压缩包解压后如缺少执行权限，先运行 `chmod +x start.sh backend/local/mysql/*.sh backend/local/https/prepare.sh`，并保留脚本的 LF 换行。
 
 ```sh
+python3 --version
 mvn -version
 node -v
 npm -v
@@ -50,7 +51,7 @@ docker info
 ./start.sh https
 ```
 
-启动时会初始化或升级本机数据库、生成证书、构建前后端并运行测试。保留此终端窗口。工作台默认使用 8443，MySQL 使用 13306。源码更新后，先停止旧进程再重新启动。
+启动时会初始化或升级本机数据库、检查本机检测服务、生成证书、构建前后端并运行测试。保留此终端窗口。工作台默认使用 8443，MySQL 使用 13306。源码更新后，先停止旧进程再重新启动。
 
 macOS 也可在 Finder 双击 `启动密屿.command`。若缺少执行权限，先运行 `chmod +x 启动密屿.command`。双击入口会复用已就绪的服务，必要时尝试用独立的 Firefox 配置打开页面。
 
@@ -88,6 +89,18 @@ docker compose --project-name miyu-local --env-file backend/.local/mysql.env -f 
 
 保留 `backend/.local/` 内的数据库凭据、服务密钥与加密原件。升级前将它们与数据库一起备份，避免丢失密钥后无法读取已有文件。私有目录不要提交到仓库。
 
+### 文件检测服务
+
+HTTPS 启动脚本会检查 ClamAV，首次启动或更新签名可能需要几分钟。工作台退出后，检测容器和签名卷可以复用。直接从 IDE 运行或进行本机测试前，先在项目根目录执行以下命令。
+
+```sh
+python3 -IB backend/local/antivirus/runtime.py start
+python3 -IB backend/local/antivirus/runtime.py status
+python3 -IB backend/local/antivirus/runtime.py verify
+```
+
+本机网关使用 `127.0.0.1:3310`。首次上传、换版、从历史版本恢复为新版都需要明确通过检测。收到 `503 FILE_SCAN_UNAVAILABLE` 时先检查容器、签名库和端口。签名更新、停止和故障处理见[检测服务维护](../backend/local/antivirus/README.md)。
+
 ## 隔离验证
 
 以下为可选的本机开发检查。先完成一次 HTTPS 构建，准备 Python 3.12、Maven 本地缓存和项目 MySQL 镜像。数据库测试使用一次性数据和随机端口。各环境验证范围见[本地验收](security-acceptance.md)。
@@ -96,9 +109,15 @@ docker compose --project-name miyu-local --env-file backend/.local/mysql.env -f 
 python3 -B backend/local/security_check.py --json
 python3 -B backend/local/recovery/drill.py
 python3 -I -B backend/local/privacy/drill.py
-python3 -B -m unittest discover -s backend/local/assessment -v
+python3 -IB backend/local/privacy/test_operations.py
+python3 -IB backend/local/antivirus/test_runtime.py
+python3 -IB backend/local/assessment/scan_examples.py
+python3 -IB backend/local/assessment/scan_transport.py
+python3 -B -m unittest discover -s backend/local/assessment -p 'test_remediation.py' -v
 python3 -B backend/local/assessment/remediation.py --check
 ```
+
+如已安装 Ruby，可用 `python3 -B backend/local/assessment/check_contract.py` 比对控制器、OpenAPI 和接口表。`remediation.py --check` 仅复算 12 月 12 日的历史台账，当前构建结果见[本地验收](security-acceptance.md)。
 
 ### 浏览器验收
 
@@ -111,9 +130,33 @@ npm --prefix "$MIYU_PLAYWRIGHT_DIR" install --no-save --no-package-lock --no-aud
 npm --prefix frontend run build
 python3 -B backend/local/workspace_check.py
 python3 -B backend/local/workspace_check.py --catalog
-for check in file-workspace sharing-knowledge workspace-boundaries role-workspaces homepage; do
+python3 -IB backend/local/assessment/flow.py
+for check in file-workspace sharing-knowledge workspace-boundaries role-workspaces homepage upload-classification; do
   node "frontend/local/verify-$check.mjs" || break
 done
 ```
 
+`flow.py` 通过五个合成岗位复验分次审批、撤权、受邀下载和审计，截图只保存在本机的 `.local/supplement-app/`。
+
 `--catalog` 使用合成资料验证知识库目录、五个岗位的管理和阅读权限、本地问答与引用，并核对撤销成员资格后旧引用返回 404。该检查不会调用外部搜索。安装对应浏览器后，工作台脚本还支持 `--browser chromium` 和 `--browser webkit`。
+
+### 本机分级与版本恢复
+
+基础工作台继续使用上面的跨平台启动步骤。macOS 已安装 Xcode 和 Core ML 编译器时，可在项目根目录用 `MIYU_LOCAL_CLASSIFIER=true ./start.sh https` 显式开启合成 TXT 模型。选择内置样例，点击“用本机模型分析”，采用或调整后仍需勾选确认。模型未启用或暂不可用时可手动分级。普通文件不交给模型。
+
+以下三项在一次性库中分别验证真实模型、同文件恢复和浏览器确认。先完成上方工具准备，保留同一终端的 Playwright 环境变量。分类器准备只依赖本机 SDK 和内置训练样本。
+
+```sh
+/bin/bash backend/local/classification/prepare.sh
+python3 -B backend/local/security_check.py --json --with-model
+python3 -I -B backend/local/recovery/journey.py
+python3 -B backend/local/workspace_check.py --classification
+```
+
+可将 `MIYU_BROWSER_EVIDENCE_DIRECTORY` 设为项目 `output/playwright/` 下的新目录，在隔离工作台保存合成截图。复验不要覆盖已有批次。真实浏览器使用合成会话，证书信任和主机名由单独的 Java 客户端校验。
+
+### 一次性工作台
+
+在 macOS 上准备好 Docker、JDK 21、Maven 本机依赖和前端构建后，在仓库根目录运行 `python3 -B backend/local/demo_session.py`。若需要本机合成分级，先运行 `/bin/bash backend/local/classification/prepare.sh`。若只需验证启动和退出，在命令后加 `--check`。
+
+临时实例使用独立数据库、随机端口和空的公开目录。按提示访问本轮 localhost 地址，在独立浏览器配置中核对本轮 CA。登录名见[账号与权限](#账号与权限)，口令只在终端所指的本次私有文件查看。此入口仅用于合成操作。请勿在屏幕共享时打开口令文件。关闭浏览器后在终端按 Ctrl+C，等待回收提示。自己另存的下载副本与浏览器配置由本人处理。

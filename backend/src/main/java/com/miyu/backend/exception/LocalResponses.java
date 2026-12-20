@@ -35,6 +35,8 @@ class LocalResponses {
             Map.entry("NOT_FOUND", "资源不可用"), Map.entry("ACCESS_REQUESTABLE", "当前没有查看权限，可提交申请"),
             Map.entry("DOWNLOAD_NOT_GRANTED", "当前只有查看权限。需要下载原件时，请联系文件所有者。"),
             Map.entry("ACL_REVOKED", "这项授权已撤销。"), Map.entry("ACL_EXPIRED", "这项授权已到期。"),
+            Map.entry("FILE_THREAT_DETECTED", "文件未通过安全检测，已阻止保存。请联系平台管理员。"),
+            Map.entry("FILE_SCAN_UNAVAILABLE", "文件安全检测暂不可用，未保存。请稍后重试。"),
             Map.entry("FILE_TOO_LARGE", "文件超过单件大小限制"),
             Map.entry("EXPORT_LIMIT_EXCEEDED", "匹配记录超过 10,000 条，请缩小筛选范围后导出"),
             Map.entry("QUOTA_EXCEEDED", "文件超过账号剩余存储配额"), Map.entry("FILE_TYPE_BLOCKED", "文件内容与允许类型不符"),

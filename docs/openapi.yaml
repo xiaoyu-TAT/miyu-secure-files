@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.24
+  version: 0.2.26
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://localhost:8443/api/v1
@@ -432,7 +432,7 @@ paths:
         schema: &id015
           type: string
           maxLength: 180
-        description: 按模块定义的字段搜索，首尾空白被忽略。
+        description: 先按最多 180 个 UTF-16 代码单元校验，再忽略首尾空白。核对长文件名时按完整字符取前缀，保留原始名称核对。
       - name: parentId
         in: query
         required: false
@@ -481,7 +481,8 @@ paths:
       operationId: uploadFile
       summary: 上传单文件
       description: 工作台多选时按顺序逐件调用，每件独立授权、校验和返回。结果不确定时在原目录核对，不能自动重放。目标须为本人根目录或有效个人目录。允许 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP，按服务端识别结果校验。默认单文件 20 MB、每账号 200 MB，1 MB = 1,000,000 字节。超配额返回 QUOTA_EXCEEDED。同目录重名返回 NAME_CONFLICT。 可选 requestApplicantId
-        用于指定一名内部申请人，发布范围限制为所有者及有效授权主体。securityLevel 是提交者确认的最终密级。classificationRequestId 仅关联审计，已使用或不属于当前账号的编号返回 422 CLASSIFICATION_REFERENCE_INVALID。
+        用于指定一名内部申请人，发布范围限制为所有者及有效授权主体。securityLevel 是提交者确认的最终密级。classificationRequestId 仅关联审计，编号已使用、非本人，或真实模型关联过期、样例不匹配时返回 422 CLASSIFICATION_REFERENCE_INVALID。
+        写入前由本机 ClamAV 检测。命中返回 422 FILE_THREAT_DETECTED，无法完成返回 503 FILE_SCAN_UNAVAILABLE，均未写入。
       responses:
         '201':
           description: 已创建
@@ -505,6 +506,8 @@ paths:
           $ref: '#/components/responses/Error415'
         '422':
           $ref: '#/components/responses/Error422'
+        '503':
+          $ref: '#/components/responses/FileScan503'
         '500':
           $ref: '#/components/responses/Error500'
       requestBody:
@@ -902,7 +905,8 @@ paths:
       - 版本与完整性
       operationId: uploadVersion
       summary: 上传新版本
-      description: 访问范围为具有 EDIT 权限的用户。
+      description: 限具备上传权限的文件所有者。
+        写入前由本机 ClamAV 检测。命中返回 422 FILE_THREAT_DETECTED，无法完成返回 503 FILE_SCAN_UNAVAILABLE，均未写入。
       responses:
         '201':
           description: 已创建
@@ -924,6 +928,10 @@ paths:
           $ref: '#/components/responses/Error413'
         '415':
           $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '503':
+          $ref: '#/components/responses/FileScan503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -986,7 +994,8 @@ paths:
       - 版本与完整性
       operationId: restoreVersion
       summary: 恢复版本并生成新版本
-      description: 访问范围为具有 EDIT 权限的用户。expectedCurrentVersionId 与当前版本不一致时返回 409 VERSION_CHANGED。
+      description: 限具备上传权限的文件所有者。expectedCurrentVersionId 与当前版本不一致时返回 409 VERSION_CHANGED。
+        写入前由本机 ClamAV 检测。命中返回 422 FILE_THREAT_DETECTED，无法完成返回 503 FILE_SCAN_UNAVAILABLE，均未写入。
       responses:
         '201':
           description: 已创建
@@ -1004,6 +1013,14 @@ paths:
           $ref: '#/components/responses/Error404'
         '409':
           $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '503':
+          $ref: '#/components/responses/FileScan503'
         '500':
           $ref: '#/components/responses/Error500'
       parameters:
@@ -1466,8 +1483,8 @@ paths:
       tags:
       - 安全分享
       operationId: listDirectoryUsers
-      summary: 查询可邀请的企业成员
-      description: 访问范围为已登录。q 以名称或企业邮箱搜索，最多 20 条，结果只含 id 和 name。
+      summary: 查询可邀请或可申请的企业成员
+      description: 按用途检查权限。q 按姓名、企业邮箱或完整成员号搜索，排除本人，最多 20 条。返回 id、name 和 memberCode，不返回邮箱。
       responses:
         '200':
           description: 操作成功
@@ -1487,8 +1504,8 @@ paths:
       - name: purpose
         in: query
         required: false
-        description: 上传时选择可提交申请的在职账号。省略时读取文件协作目录。
-        schema: {type: string, enum: [REQUEST_APPLICANT]}
+        description: 上传时选择可提交申请的在职账号。省略时选择分享收件人。
+        schema: {type: string, enum: [REQUEST_APPLICANT, SHARE_RECIPIENT], default: SHARE_RECIPIENT}
       - *id005
   /shares:
     get:
@@ -2589,6 +2606,119 @@ paths:
           $ref: '#/components/responses/Error401'
         '404':
           $ref: '#/components/responses/Error404'
+  /knowledge-bases/hutb-public/turns:
+    post:
+      tags: [湖南工商大学知识库]
+      operationId: startHutbTurn
+      x-implementation-status: planned
+      summary: 【规划】查询最多三个校务事项并准备本轮的公开搜索
+      description: 只限当前成员及登录会话。任务最长保留两分钟，取消、结束或过期后不能复用。外发前和返回前复核获准的资料版本。版本失效返回 HUTB_VERSION_CHANGED，阶段不可用返回 HUTB_TURN_CLOSED。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampusQuestion'
+      responses:
+        '200':
+          description: 查询最多三个校务事项并准备本轮的公开搜索
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HutbTurn'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /knowledge-bases/hutb-public/turns/{turnId}/web-results:
+    post:
+      tags: [湖南工商大学知识库]
+      operationId: searchHutbTurnWeb
+      x-implementation-status: planned
+      summary: 【规划】取得本轮网页列表
+      description: 只限当前成员及登录会话。任务最长保留两分钟，取消、结束或过期后不能复用。外发前和返回前复核获准的资料版本。版本失效返回 HUTB_VERSION_CHANGED，阶段不可用返回 HUTB_TURN_CLOSED。
+      parameters:
+      - name: turnId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 取得本轮网页列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampusWebAnswer'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /knowledge-bases/hutb-public/turns/{turnId}/web-summary:
+    post:
+      tags: [湖南工商大学知识库]
+      operationId: summarizeHutbTurnWeb
+      x-implementation-status: planned
+      summary: 【规划】仅整理本轮已核验的网页
+      description: 只限当前成员及登录会话。任务最长保留两分钟，取消、结束或过期后不能复用。外发前和返回前复核获准的资料版本。版本失效返回 HUTB_VERSION_CHANGED，阶段不可用返回 HUTB_TURN_CLOSED。
+      parameters:
+      - name: turnId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 仅整理本轮已核验的网页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampusWebAnswer'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /knowledge-bases/hutb-public/turns/{turnId}:
+    delete:
+      tags: [湖南工商大学知识库]
+      operationId: cancelHutbTurn
+      x-implementation-status: planned
+      summary: 【规划】中止当前会话的待处理问答
+      description: 只限当前成员及登录会话。任务最长保留两分钟，取消、结束或过期后不能复用。外发前和返回前复核获准的资料版本。版本失效返回 HUTB_VERSION_CHANGED，阶段不可用返回 HUTB_TURN_CLOSED。
+      parameters:
+      - name: turnId
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '204':
+          description: 已中止本轮。
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
   /knowledge-bases/hutb-public/questions:
     post:
       tags: [湖南工商大学知识库]
@@ -3285,8 +3415,19 @@ components:
             message: 策略不允许该文件类型
             requestId: req-01H7JX
             details: {}
+    FileScan503:
+      description: 文件安全检测服务未能确认文件安全，未写入
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: FILE_SCAN_UNAVAILABLE
+            message: 文件安全检测暂不可用，未保存。请稍后重试。
+            requestId: req-01H7JX
+            details: {}
     Error422:
-      description: 当前配置违反安全策略
+      description: 当前配置违反安全策略，或文件未通过安全检测（FILE_THREAT_DETECTED）
       content:
         application/json:
           schema:
@@ -4054,7 +4195,7 @@ components:
         classificationRequestId:
           type: string
           format: uuid
-          description: 该账号尚未关联成功上传的建议请求编号。真实模型建议还须与内置合成 TXT 字节一致且未过期。
+          description: 仅关联当前账号的一次成功上传，不表示采用。真实模型还须匹配同一内置合成 TXT 字节且未达 120 秒有效期。
     ClassificationFixture:
       type: string
       enum: [PUBLIC_NOTICE, INTERNAL_GUIDE, CONFIDENTIAL_RECORD, RESTRICTED_POLICY]
@@ -4785,11 +4926,12 @@ components:
           type: string
           enum: [EXTRACTIVE]
           description: 本地答复使用已发布的事实原句。
+        advisor: {type: boolean, x-implementation-status: planned, description: 预留校务问答轮次开关，现有单轮接口不返回该字段}
         canRead: {type: boolean, description: 有 USE_KNOWLEDGE 权限并已加入阅读范围}
         manage: {type: boolean, description: 有 MANAGE_KNOWLEDGE 权限}
     HutbCatalogItem:
       type: object
-      required: [id, versionId, key, revision, status, title, topic]
+      required: [id, versionId, key, revision, status, title, topic, review]
       properties:
         id: {type: string, format: uuid}
         versionId: {type: string, format: uuid}
@@ -4798,6 +4940,11 @@ components:
         status: {type: string, enum: [DRAFT, PUBLISHED, REMOVED]}
         title: {type: string}
         topic: {type: string}
+        review:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [CHECK_SOURCES, EXPIRING, EXPIRED, CONFLICT]}
+        checkedOn: {type: string, format: date, description: 本版所有来源中最早核对日}
     HutbDetail:
       type: object
       required: [id, versionId, revision, document]
@@ -4817,19 +4964,77 @@ components:
             facts:
               type: array
               items: {type: string}
+            factSources:
+              type: array
+              description: 按事实顺序列出支持该条事实的来源下标，旧格式可以省略。
+              items:
+                type: array
+                minItems: 1
+                maxItems: 4
+                uniqueItems: true
+                items: {type: integer, minimum: 0, maximum: 3}
             sources:
               type: array
               items:
-                type: object
-                required: [title, url, published, applicable, checkedOn, scope, uncertainty]
-                properties:
-                  title: {type: string}
-                  url: {type: string, format: uri}
-                  published: {type: string}
-                  applicable: {type: string}
-                  checkedOn: {type: string, format: date}
-                  scope: {type: string}
-                  uncertainty: {type: string}
+                $ref: '#/components/schemas/HutbSource'
+    HutbSource:
+      type: object
+      required: [title, url, published, applicable, checkedOn, scope, uncertainty]
+      properties:
+        title: {type: string}
+        url: {type: string, format: uri}
+        published: {type: string}
+        applicable: {type: string}
+        checkedOn: {type: string, format: date}
+        scope: {type: string}
+        uncertainty: {type: string}
+    HutbTurn:
+      type: object
+      required: [requestId, items]
+      properties:
+        requestId: {type: string, format: uuid}
+        turnId: {type: string, format: uuid, description: 任务槽用尽时省略，保留本地结果}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/HutbAnswerItem'
+    HutbAnswerItem:
+      type: object
+      required: [label, status, message, options, retrieval, generation, facts, sources]
+      properties:
+        label: {type: string}
+        status: {type: string, enum: [ANSWERED, CLARIFY, INSUFFICIENT_EVIDENCE]}
+        message: {type: string}
+        options:
+          type: array
+          items: {type: string}
+        retrieval: {type: string, enum: [LEXICAL, HYBRID, NONE]}
+        generation: {type: string, enum: [NOT_RUN, DISABLED, LOCAL_MODEL, FALLBACK]}
+        revision: {type: integer, minimum: 1}
+        citation:
+          $ref: '#/components/schemas/KnowledgeCitation'
+        facts:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [index, text, sourceIndices]
+            properties:
+              index: {type: integer, minimum: 0, maximum: 4}
+              text: {type: string, maxLength: 96}
+              sourceIndices:
+                type: array
+                uniqueItems: true
+                maxItems: 4
+                description: 本项 sources 的下标。旧资料不能定位时为空数组，只展示版本级来源。
+                items: {type: integer, minimum: 0, maximum: 3}
+        sources:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/HutbSource'
     KnowledgeCitation:
       type: object
       required: [fileId, versionId, title]
@@ -5067,6 +5272,8 @@ components:
           - SELF_APPROVAL_FORBIDDEN
           - ACL_EXPIRY_INVALID
           - QUOTA_EXCEEDED
+          - FILE_THREAT_DETECTED
+          - FILE_SCAN_UNAVAILABLE
           - INVALID_CREDENTIALS
           - ACCOUNT_LOCKED
           - CREATOR_PERMISSION_LOST

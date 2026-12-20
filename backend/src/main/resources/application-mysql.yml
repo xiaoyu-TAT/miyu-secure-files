@@ -15,6 +15,9 @@ spring:
 
 miyu:
   upload:
+    # 仅限本机流式检测，端口与时间可配，不提供跳过检测的开关。
+    clamav-port: ${MIYU_CLAMAV_PORT:3310}
+    scan-timeout-ms: ${MIYU_SCAN_TIMEOUT_MS:10000}
     # MB 采用十进制。使用字节数配置，重启后同时应用到 Servlet 和业务层。
     max-file-bytes: ${MIYU_MAX_FILE_BYTES:20000000}
     account-quota-bytes: ${MIYU_ACCOUNT_QUOTA_BYTES:200000000}

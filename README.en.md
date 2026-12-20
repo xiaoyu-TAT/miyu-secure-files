@@ -14,22 +14,21 @@
 
 ## Features
 
-- **File management** — Classify files and preview, download or restore previous versions.
-- **Access control** — Approve viewing and downloading separately, set expiration dates and revoke access.
-- **Private sharing** — Invite specific recipients, watermark previews, set passwords and access limits, and revoke individual invitations.
-- **Audit history** — Search by member or file to see who downloaded which version and when.
-- **Hunan University of Technology and Business knowledge base** — Browse published university materials by topic and get answers with sources.
+- **File management** — Classify and encrypt files, download earlier versions or restore one as a new version.
+- **Local scanning** — ClamAV checks each upload, version update and restore before the file is saved.
+- **Access requests** — Approve viewing and downloading separately, set expiry dates and revoke grants.
+- **Private sharing** — Invite named recipients, set a password or a redemption limit, and revoke individual invitations.
+- **Audit trail** — Trace a download to a file version and the grant or invitation that allowed it.
+- **Knowledge base** — Search published materials by topic and follow citations to their sources.
 
 ## Quick start
 
-Follow the setup guide for your system. Both environments use the same launch command.
+Follow the setup guide for your system. Both use the same launch command. The first run downloads the Docker images and ClamAV signatures.
 
-| System | Environment |
+| System | Where to run the commands |
 | --- | --- |
-| [macOS](docs/local-development.md#macos) | Terminal and Docker Desktop |
-| [Windows](docs/local-development.md#windows) | Ubuntu 24.04 on WSL 2 and Docker Desktop |
-
-Run these commands in Terminal on macOS or in the Ubuntu shell on Windows.
+| [macOS setup](docs/local-development.md#macos) | Terminal with Docker Desktop running |
+| [Windows setup](docs/local-development.md#windows) | Ubuntu 24.04 on WSL 2 with Docker Desktop integration |
 
 ```sh
 git clone https://github.com/xiaoyu-TAT/miyu-secure-files.git

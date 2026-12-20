@@ -13,7 +13,7 @@ import com.miyu.backend.security.WorkspacePolicy;
 import com.miyu.backend.service.IntegrityService;
 import com.miyu.backend.service.LifecycleService;
 import com.miyu.backend.storage.PrivateFileStorage;
-import com.miyu.backend.storage.UploadPolicy;
+import com.miyu.backend.storage.UploadInspection;
 import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.utils.SearchTerm;
 import java.time.Instant;
@@ -44,7 +44,7 @@ public class LifecycleServiceImpl implements LifecycleService {
     private final UserRepository users;
     private final FileAccessPolicy access;
     private final WorkspacePolicy policy;
-    private final UploadPolicy uploads;
+    private final UploadInspection uploads;
     private final PrivateFileStorage storage;
     private final IntegrityService integrity;
     private final AuditEventRepository events;
@@ -52,7 +52,7 @@ public class LifecycleServiceImpl implements LifecycleService {
 
     public LifecycleServiceImpl(LifecycleRepository history, WorkspaceRepository workspace, FileRepository files,
             ApprovalRepository grants, AccessRequestRepository requests, ShareAuthorityRepository shares,
-            UserRepository users, FileAccessPolicy access, WorkspacePolicy policy, UploadPolicy uploads,
+            UserRepository users, FileAccessPolicy access, WorkspacePolicy policy, UploadInspection uploads,
             PrivateFileStorage storage, IntegrityService integrity, AuditEventRepository events, BusinessTime time) {
         this.history = history;
         this.workspace = workspace;
@@ -131,7 +131,7 @@ public class LifecycleServiceImpl implements LifecycleService {
                 throw error;
             }
         }
-        String media = uploads.mediaType(name, body);
+        String media = uploads.check(call, action, id, name, body);
         WorkspacePolicy.sameType(file.name(), name);
         if (!media.equals(files.contentVersion(id, expected).mediaType())) throw new FileWorkflowException(415, "FILE_TYPE_BLOCKED");
         long used = files.usedBytes(actor.id());

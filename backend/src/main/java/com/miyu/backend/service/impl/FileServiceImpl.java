@@ -23,6 +23,7 @@ import com.miyu.backend.security.WorkspacePolicy;
 import com.miyu.backend.storage.PdfPreview;
 import com.miyu.backend.storage.PrivateFileStorage;
 import com.miyu.backend.service.IntegrityService;
+import com.miyu.backend.storage.UploadInspection;
 import com.miyu.backend.storage.UploadPolicy;
 import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.utils.SearchTerm;
@@ -49,12 +50,12 @@ public class FileServiceImpl implements FileService {
     private final FileAccessPolicy access;
     private final IntegrityService integrity;
     private final PrivateFileStorage storage;
-    private final UploadPolicy uploadPolicy;
+    private final UploadInspection uploadPolicy;
     private final AuditEventRepository events;
     private final BusinessTime time;
 
     public FileServiceImpl(FileRepository files, UserRepository users,
-            FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadPolicy uploadPolicy,
+            FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadInspection uploadPolicy,
             AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy) {
         this.workspace = workspace;
         this.policy = policy;
@@ -95,7 +96,7 @@ public class FileServiceImpl implements FileService {
     public FileInfo upload(RequestContext call, String name, byte[] body, String securityLevel, UUID applicantId,
                            UUID suggestionRequest, UUID parent) {
         Account owner = access.requireUploadActor(call, "FILE_UPLOAD");
-        String mediaType = uploadPolicy.mediaType(name, body);
+        String mediaType = uploadPolicy.check(call, "FILE_UPLOAD", null, name, body);
         if (securityLevel == null || !List.of("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED").contains(securityLevel)) {
             throw new FileWorkflowException(400, "INVALID_INPUT");
         }

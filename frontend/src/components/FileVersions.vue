@@ -50,6 +50,13 @@ async function failed(cause: unknown, write: boolean) {
   if (!active) return
   if (cause instanceof ApiError && cause.status === 401) return expired()
   if (cause instanceof ApiError && [403,404].includes(cause.status)) { emit('reload', ''); return }
+  // 两种检测回执均发生在版本写入之前。保留实际原因，重试必须再次确认。
+  if (write && cause instanceof ApiError && ((cause.status === 503 && cause.code === 'FILE_SCAN_UNAVAILABLE')
+    || (cause.status === 422 && cause.code === 'FILE_THREAT_DETECTED'))) {
+    confirmed.value = false
+    notice.value = errorMessage(cause)
+    return
+  }
   if (write && (!(cause instanceof ApiError) || cause.status >= 500 || cause.status === 409)) {
     uncertain.value = true
     confirmed.value = false

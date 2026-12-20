@@ -49,6 +49,18 @@ class UploadPolicyTests {
         }
     }
 
+    /** 上传边界只接受单个可展示的名称。目录归属单独由服务端校验，名称不能带路径或控制字符。 */
+    @Test
+    void fileNamesAreSingleComponentsWithAnExplicitLengthLimit() {
+        var policy = new UploadPolicy(100, 1000);
+        byte[] text = "合成文本".getBytes(StandardCharsets.UTF_8);
+        assertThat(policy.mediaType("测".repeat(251) + ".txt", text)).isEqualTo("text/plain");
+        for (String invalid : new String[]{"", " ", "目录/测试.txt", "目录\\测试.txt", "换\n行.txt",
+                "测".repeat(252) + ".txt"}) {
+            rejected(policy, invalid, text, "INVALID_INPUT");
+        }
+    }
+
     /** 用小额字节上限检查临界值和超限行为，避免为边界测试分配大文件。 */
     @Test
     void configuredByteBoundaryIsUsedWithoutLargeFiles() {

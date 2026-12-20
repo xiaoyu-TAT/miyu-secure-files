@@ -59,3 +59,24 @@ test-results/
 /backend/local/defense/
 /backend/local/knowledge/sync-campus-faculty.py
 /frontend/src/assets/archive-island.webp
+
+# 只保留可独立复验的测试与脱敏摘要。原始分批记录、截图和交接工具仅供本机使用。
+/docs/security-evidence/*/
+/docs/*-verification.md
+/docs/assessment-intake.md
+/docs/browser-flow.md
+/docs/governance-drill.md
+/docs/local-assurance.md
+/docs/operations-drill.md
+/docs/site-acceptance.md
+/docs/site-review.md
+/backend/local/assessment/*assurance_check.py
+/backend/local/assessment/control_inventory.py
+/backend/local/assessment/*demo_check.py
+/backend/local/assessment/*final_check.py
+/backend/local/assessment/*materials_check.py
+/backend/local/assessment/*receipts.py
+/backend/local/assessment/*runtime_posture.py
+/backend/local/assessment/site_*
+/backend/local/assessment/*supplement_check.py
+/backend/local/privacy/governance.py

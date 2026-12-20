@@ -3,6 +3,7 @@ package com.miyu.backend.security;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,7 +11,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
@@ -57,6 +59,7 @@ class KnowledgeMenuAcceptance {
                 assertThat(scope.get("name").asString()).isEqualTo("湖南工商大学知识库");
                 assertThat(scope.get("canRead").asBoolean()).isEqualTo(reader);
                 assertThat(scope.get("manage").asBoolean()).isEqualTo(manager);
+                assertThat(scope.has("advisor")).isFalse();
             }
             send(get(BASE + "/topics").header("Authorization",token), reader ? 200 : 404);
             send(get(BASE + "/management").header("Authorization",token), manager ? 200 : 403);
@@ -80,10 +83,23 @@ class KnowledgeMenuAcceptance {
         var topics = send(get(BASE + "/topics").header("Authorization",teacher),200);
         assertThat(topics.size()).isEqualTo(14);
         var source = topics.get(0);
+        // 让具备知识阅读资格的教师本人上传一个同题合成文件。即使他同时有两边的权限，
+        // 普通文件也不能进入校方资料目录、问答、引用或校方资料详情接口。
+        String marker = "合成文件隔离专用标记";
+        byte[] privateBody = (source.get("question").asString() + marker).getBytes(StandardCharsets.UTF_8);
+        var uploaded = send(multipart("/api/v1/files")
+                .file(new MockMultipartFile("file", marker + ".txt", "text/plain", privateBody))
+                .param("securityLevel", "CONFIDENTIAL").header("Authorization", teacher), 201);
+        var ordinaryId = uploaded.get("id").asString();
+        var ordinaryVersion = uploaded.get("currentVersionId").asString();
+        assertThat(send(get(BASE + "/topics").header("Authorization", teacher), 200)).isEqualTo(topics);
+        send(get(BASE + "/sources/" + ordinaryId + "/versions/" + ordinaryVersion)
+                .header("Authorization", teacher), 404);
         var body = json.writeValueAsBytes(Map.of("question",source.get("question").asString()));
         var answer = send(post(BASE + "/questions").param("localOnly","true").header("Authorization",teacher)
                 .contentType("application/json").content(body),200);
         assertThat(answer.get("status").asString()).isEqualTo("ANSWERED");
+        assertThat(answer.toString()).doesNotContain(marker, ordinaryId, ordinaryVersion);
         var cited = answer.get("citations").get(0);
         assertThat(cited.get("fileId")).isEqualTo(source.get("fileId"));
         assertThat(cited.get("versionId")).isEqualTo(source.get("versionId"));
@@ -100,6 +116,14 @@ class KnowledgeMenuAcceptance {
         send(put(BASE + "/management/members/" + account).header("Authorization",manager)
                 .contentType("application/json").content(json.writeValueAsBytes(Map.of("enabled",false))),200);
         send(get(detail).header("Authorization",teacher),404);
+        send(get(BASE + "/topics").header("Authorization", teacher), 404);
+        send(post(BASE + "/questions").param("localOnly", "true").header("Authorization", teacher)
+                .contentType("application/json").content(body), 404);
+        // 反向证明撤销知识库资格没有动到上传者本人文件的直接访问权。
+        var download = http.perform(get("/api/v1/files/" + ordinaryId + "/download")
+                .secure(true).header("Authorization", teacher))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(download.getContentAsByteArray()).isEqualTo(privateBody);
         assertThat(send(get("/api/v1/knowledge-bases").header("Authorization",teacher),200).size()).isZero();
     }
 
@@ -125,7 +149,7 @@ class KnowledgeMenuAcceptance {
                 .contentType("application/json").content(json.writeValueAsBytes(body)),200);
     }
     private List<String> strings(JsonNode values) { return values.valueStream().map(JsonNode::asString).toList(); }
-    private JsonNode send(MockHttpServletRequestBuilder request, int expected) throws Exception {
+    private JsonNode send(AbstractMockHttpServletRequestBuilder<?> request, int expected) throws Exception {
         var result = http.perform(request.secure(true).with(r -> { r.setServerPort(8443); return r; }))
                 .andExpect(status().is(expected)).andReturn().getResponse();
         return json.readTree(result.getContentAsByteArray());

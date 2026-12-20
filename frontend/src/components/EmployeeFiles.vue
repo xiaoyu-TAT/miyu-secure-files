@@ -19,7 +19,7 @@ const positions = new WeakMap<Profile, WorkspacePosition>()
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, securityLevelNames, setFavorite, requestStates } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames, setFavorite, requestStates, uploadLookupTerm } from '../api/workflow'
 import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceDistribution from './WorkspaceDistribution.vue'
@@ -129,7 +129,12 @@ const uploadOpen = ref(false)
 const canUpload = computed(() => props.profile.permissions.includes('UPLOAD_FILES'))
 const canRequestAccess = computed(() => props.profile.permissions.includes('REQUEST_ACCESS'))
 // 角色配置刷新时关闭上传并卸载草稿。文件与本人已有申请仍按各自的读取规则展示。
-watch(canUpload, allowed => { if (!allowed) uploadMounted.value = uploadOpen.value = false })
+watch(canUpload, allowed => {
+  if (!allowed) {
+    uploadMounted.value = uploadOpen.value = false
+    resetCheck()
+  }
+})
 const uploadTrigger = ref<HTMLButtonElement>()
 const uploadTitle = ref<HTMLElement>()
 const size = 20
@@ -140,8 +145,13 @@ const requestId = computed(() => tab.value === 'requests' && typeof route.query.
 let active = true
 let restoreOnReturn = true
 let uploadScroll = 0
-const recoveryName = ref('')
+// 同名前缀或另一个目录的查询不能解锁重试。每次核对单独保存全名、搜索词、范围和原目录。
+const recovery = ref<{ name: string, term: string, scope: Scope, parent: string | null }>()
 const checkedName = ref('')
+function resetCheck() {
+  recovery.value = undefined
+  checkedName.value = ''
+}
 
 /** 权限或记录数量可能已改变；若末页消失，重新读取服务端给出的最后有效页。 */
 async function loadPage<T>(path: string, page: number, signal: AbortSignal) {
@@ -155,14 +165,17 @@ async function loadPage<T>(path: string, page: number, signal: AbortSignal) {
 async function findFiles(page = position.filePage) {
   position.filePage = page
   const term = position.search
+  const target = recovery.value
+  const inspecting = target && target.term === term && target.parent === parent.value && target.scope === scope.value && !level.value
   const params = new URLSearchParams({ scope: scope.value, q: term, sort: order.value })
-  if (scope.value === 'MINE' || scope.value === 'ALL') params.set('kind', 'FILE')
+  if (inspecting || scope.value === 'MINE' || scope.value === 'ALL') params.set('kind', 'FILE')
   if (parent.value) params.set('parentId', parent.value)
   if (level.value) params.set('securityLevel', level.value)
   const result = await readFiles(signal => loadPage<FileView>('/files?' + params, page, signal))
   if (result) {
     position.filePage = result.page
-    if (recoveryName.value && recoveryName.value === term) checkedName.value = term
+    // 仅证明用户可以核对查询结果，是否保存成功仍由用户看完整名称、位置及内容判断。
+    if (inspecting && target === recovery.value) checkedName.value = target.name
     if (tab.value === 'files') await restorePosition()
   }
 }
@@ -351,19 +364,19 @@ function syncUploads() {
 }
 
 /** 接收上传组件发出的待核对文件名。先查本人文件，再由用户决定是否重试，避免重复上传。 */
-async function checkUpload(name: string) {
+async function checkUpload(name: string, personal: boolean) {
   // 目录中的文件只在原位置核对，保留未完成草稿及其目标。其余入口从本人上传范围查找。
   restoreOnReturn = false
   uploadOpen.value = false
-  recoveryName.value = name
   checkedName.value = ''
-  position.scope = scope.value === 'PERSONAL' ? 'PERSONAL' : 'MINE'
+  position.scope = personal ? 'PERSONAL' : 'MINE'
   position.parent = parent.value
-  position.search = search.value = name
+  position.search = search.value = uploadLookupTerm(name)
+  recovery.value = { name, term: position.search, scope: position.scope, parent: position.parent }
   position.level = level.value = ''
   position.filePage = 1
-  if (scope.value === 'MINE' || scope.value === 'PERSONAL') searchFiles()
-  else await router.push({ name: 'employee', query: { scope: 'MINE' } })
+  if (scope.value === position.scope) searchFiles()
+  else await router.push({ name: 'employee', query: { scope: position.scope } })
   void nextTick(focusList)
 }
 
@@ -447,8 +460,8 @@ onBeforeUnmount(() => { active = false })
       <h2 id="upload-title" ref="uploadTitle" tabindex="-1">上传文件</h2>
       <button class="secondary-button" @click="closeUpload">关闭上传</button>
     </div>
-    <UploadFilePanel :visible="uploadOpen" :parent-id="parent" :folder-name="path?.at(-1)?.name" :checked-name="checkedName"
-      @reset-check="checkedName = ''" @check-upload="checkUpload" @session-expired="sessionExpired" @batch-settled="syncUploads" />
+    <UploadFilePanel :visible="uploadOpen" :personal="scope === 'PERSONAL'" :parent-id="parent" :folder-name="path?.at(-1)?.name" :checked-name="checkedName"
+      @reset-check="resetCheck" @check-upload="checkUpload" @session-expired="sessionExpired" @batch-settled="syncUploads" />
   </section>
 
   <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"
@@ -510,6 +523,8 @@ onBeforeUnmount(() => { active = false })
       <RouterLink v-if="savedTarget?.trash" :to="{ name: 'employee', query: { tab: 'trash' } }">查看回收站</RouterLink>
     </p>
     <p v-if="actionError" role="alert" class="notice">{{ actionError }}</p>
+    <p v-if="recovery && recovery.name !== recovery.term && recovery.scope === scope && recovery.parent === parent && search === recovery.term"
+      class="upload-lookup" role="status">已按文件名前缀查找。请核对原目录、完整文件名「{{ recovery.name }}」和内容。</p>
     <form class="inline-form files-tools" @submit.prevent="searchFiles">
       <label class="text-search">
         <WorkspaceGlyph name="search" />
@@ -668,6 +683,7 @@ onBeforeUnmount(() => { active = false })
 </template>
 
 <style scoped>
+.upload-lookup { overflow-wrap: anywhere; }
 .files-headline { display: flex; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; align-items: center; }
 .files-headline .files-heading { margin-bottom: 0; }
 .workspace-tasks, .panel-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

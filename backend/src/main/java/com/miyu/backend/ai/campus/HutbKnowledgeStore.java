@@ -49,7 +49,9 @@ public class HutbKnowledgeStore {
             // 目录中展示的当前状态和内容
             String status, // DRAFT 草稿、PUBLISHED 已发布或 REMOVED 已移出
             String title, // 当前版本的资料标题
-            String topic // 当前版本的业务主题
+            String topic, // 当前版本的业务主题
+            List<String> review, // 管理端复核提示，不影响实际发布状态
+            String checkedOn // 本版来源中最早的核对日期
     ) {}
 
     /** 管理页可调整的合成账号，仅列出启用的候选账号。 */
@@ -126,19 +128,19 @@ public class HutbKnowledgeStore {
     /** 在调用方事务内串行同步已完整校验的清单。网页管理与本机部署共用同一套版本和移出规则。 */
     Imported synchronize(List<HutbCorpus.ImportItem> entries) {
         repository.lockUpdates();
+        var existing = repository.heads();
         int added = 0;
         int changed = 0;
         int unchanged = 0;
         // 校验完全部清单才写入。只追加版本，源改动后须重新发布，已移出的源不会恢复。
         for (var entry : entries) {
-            var current = repository.findByKey(entry.key()).map(this::snapshot);
-            if (current.isEmpty()) {
+            var prior = existing.get(entry.key());
+            if (prior == null) {
                 UUID document = UUID.randomUUID();
                 repository.insertDraft(document, entry.key());
                 insertVersion(document, 1, entry);
                 added++;
-            } else if (!current.get().digest().equals(entry.digest())) {
-                var prior = current.get();
+            } else if (!prior.digest().equals(entry.digest())) {
                 insertVersion(prior.id(), prior.revision() + 1, entry);
                 repository.updateRevision(prior.id(), prior.revision() + 1);
                 changed++;
@@ -298,7 +300,9 @@ public class HutbKnowledgeStore {
 
     private CatalogItem catalogItem(Snapshot snapshot) {
         return new CatalogItem(snapshot.id(), snapshot.versionId(), snapshot.key(), snapshot.revision(), snapshot.status(),
-                snapshot.document().title(), snapshot.document().topic());
+                snapshot.document().title(), snapshot.document().topic(),
+                HutbReview.flags(snapshot.document(), time.now().plusHours(8).toLocalDate()),
+                snapshot.document().sources().stream().map(HutbCorpus.Source::checkedOn).min(String::compareTo).orElse(""));
     }
 
     /** 同时登记该次修订的摘要与资料快照，以便按版本核对发布依据。 */

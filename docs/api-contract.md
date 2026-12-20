@@ -1,10 +1,10 @@
 # 密屿 · 接口文档
 
-版本 0.2.24。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 88 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
+版本 0.2.26。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 92 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
+下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。另有 26 项标记为 `planned`，其中包括暂停开发的四个问答轮次操作。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
@@ -62,9 +62,11 @@
 
 `GET /files?scope=ALL&q=方案&page=1&size=20` 仅返回当前调用者可查看的文件。`q` 匹配文件名或所有者显示名，`parentId` 限定直接子项。`MINE` 限本人所有，`SHARED` 限他人通过直接授权提供的可读文件，不含仅凭邀请领取的文件。`DEPARTMENT` 在可读范围内进一步限制部门。`FAVORITES` 取本人仍可查看的收藏项，`RECENT` 取成功预览或下载的记录，`ACCESSED_DESC` 按最近一次成功读取的时间降序排列。
 
+首次上传、上传新版本和将旧版恢复为新版本均必须先经本机 ClamAV。仅明确通过后允许继续解析、写入。检测拒绝为 `422 FILE_THREAT_DETECTED`，技术失败为 `503 FILE_SCAN_UNAVAILABLE`，两者均未写入。审计保留原操作名及同名原因码，结果分别为 `DENIED`、`FAILURE`。恢复前须先核对历史版本完整性。原请求字段及成功响应不变。
+
 `POST /files` 使用 `multipart/form-data`，必填 `file`、`securityLevel`，可选 `requestApplicantId` 和 `classificationRequestId`。省略 `parentId` 上传至个人根目录，也可指定本人有效目录。无权目录与不存在的目录均返回 `404 NOT_FOUND`。允许内容与后缀均匹配的 PDF、TXT、PNG、JPEG、DOCX、XLSX、PPTX 和常规 ZIP。默认单文件 20,000,000 字节，每账号 200,000,000 字节，按未永久清理文件的全部保留版本的原文长度计量。超出单件大小返回 `413 FILE_TOO_LARGE`，类型不符合返回 `415 FILE_TYPE_BLOCKED`，账号超配额返回 `422 QUOTA_EXCEEDED`。前端通过 `GET /file-capabilities` 读取 `maxUploadBytes`、`quotaBytes`、`allowedExtensions` 和仅能附件下载的 `attachmentOnlyExtensions`。
 
-多选使用相同的 `POST /files`，每次只传一份原件，独立记录密级和可选申请人，不复用 `classificationRequestId`。单件 `409 NAME_CONFLICT` 可改名后重新提交，禁止自动覆盖。`408`、5xx、连接中断及无效回执视为结果待核对。工作台通过 `GET /files?scope=PERSONAL&kind=FILE&q=…` 在本人原目录核对，子目录带原 `parentId`。同名文件只作为候选项。批量操作没有新的服务器端任务、状态存储或额外权限。
+多选使用相同的 `POST /files`，每次只传一份原件，独立记录密级和可选申请人，不复用 `classificationRequestId`。单件 `409 NAME_CONFLICT` 可改名后重新提交，禁止自动覆盖。`408`、5xx、连接中断及无效回执视为结果待核对。队列与个人目录用 `GET /files?scope=PERSONAL&q=…` 在原位置核对，子目录带原 `parentId`。其他入口的单件核对进入本人上传范围 `MINE`。文件名最长 255 个 UTF-16 代码单元，检索词 `q` 最多 180 个。超长名称按完整字符截取查询前缀，保留原始全名与位置用于核对。同名文件只作为候选项。批量操作没有新的服务器端任务、状态存储或额外权限。
 
 文件列表与详情均返回当前账号的 `viewUntil` 和 `downloadUntil`。授权截止为 UTC 时间点，不含截止瞬间。先按文件和账号排除已撤销及已到期记录，对两项动作各取最长有效期。`viewUntil` 为当前查看截止，`downloadUntil` 取查看与下载两值中较早者，缺一项即为空。目录、所有者的固有权限和没有对应授权时返回 `null`。以 `permissions` 判断可用操作，不能从空截止推断无限期。该快照不包含邀请、其他账号的授权记录或口令。客户端按上海时间展示。
 
@@ -89,7 +91,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 两条路径的 `status` 均为 `AVAILABLE` 或 `UNAVAILABLE`，同时返回建议密级、固定说明和请求号。不可用时建议密级为 `null`，本机模型不切换到模拟或远端。推理输入仅来自应用内置合成 TXT，最多 2,048 字节，单次模型执行限时 8 秒。普通文件不进入建议请求。
 
-上传显式提交确认后的 `securityLevel`。工作台只要仍保留建议响应，就会附上 `classificationRequestId`。该编号可供审计关联，无法据此判断用户是否点击过“采用建议”。同一账号的一次建议最多关联一次成功上传。本机模型建议的 `classificationRequestId` 还需在 120 秒内且与相同合成 TXT 字节匹配。不可关联时返回 422 `CLASSIFICATION_REFERENCE_INVALID`，可重新分析或手动确认后上传。最终密级由上传接口独立校验，随后按原有分享策略判定。
+上传显式提交确认后的 `securityLevel`。仅在当前文件、目标目录与身份下保留有效回执时才可附上 `classificationRequestId`。更换上下文、已手动确认之后才返回的建议及响应格式异常均不附号。该编号可供审计关联，无法据此判断用户是否点击过“采用建议”。同一账号的一次建议最多关联一次成功上传。本机模型建议的 `classificationRequestId` 还需在 120 秒内且与相同合成 TXT 字节匹配。不可关联时返回 422 `CLASSIFICATION_REFERENCE_INVALID`，可重新分析或手动确认后上传。最终密级由上传接口独立校验，随后按原有分享策略判定。
 
 审计员可用建议请求号联查 `CLASSIFICATION_SUGGESTION` 与 `FILE_UPLOAD`。建议事件记录状态、固定原因代码和有效期，内部使用合成枚举复核上传关联。成功上传记录确认密级。审计与日志均不保存推理输入或原始输出。
 
@@ -107,7 +109,24 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 启用本机语言模型后，先复核选出的资料版本，模型只接收问题及该份资料的标题和编号事实。成功时 `generation=LOCAL_MODEL`、`mode=EXTRACTIVE`，`answer` 是按模型选择排序的已发布原句。模型超时、不可用或未能选出有效条目时，返回已有依据的摘取内容并标记 `FALLBACK`。应用负责组装引用，并在返回前再次复核成员权限和资料版本。
 
-工作台每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。提交前提示用户仅询问公开信息，服务端会将清洗后的搜索词发给 DeepSeek。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
+#### 校务问答轮次（规划，暂停实施）
+
+以下路径均相对于 `/knowledge-bases/hutb-public`。当前响应不含 `advisor`，工作台不调用下表。保留 `startHutbTurn`、`searchHutbTurnWeb`、`summarizeHutbTurnWeb`、`cancelHutbTurn` 的设计与可选开关，供后续获准恢复时核对。各阶段不接受客户端上传历史消息、候选、网址或权限信息。每轮只查一次校内候选。用户在本页补充条件后确认可见问题，按新一轮提交。
+
+| 调用 | 契约 |
+| --- | --- |
+| `POST /turns` | 请求同 `/questions`。立即返回本地 `requestId`、`turnId`、`items`。事项的 `status` 取 `ANSWERED`、`CLARIFY` 或 `INSUFFICIENT_EVIDENCE`。后两者没有引用和事实。澄清可用 `options` 填入条件。 |
+| `POST /turns/{turnId}/web-results` | 无正文。使用该轮已清洗的搜索词获取 `CampusWebAnswer`，仅 `FOUND` 可继续请求摘要。 |
+| `POST /turns/{turnId}/web-summary` | 无正文，只整理已核验网页，返回 `CampusWebAnswer` 并结束任务。 |
+| `DELETE /turns/{turnId}` | 中止本会话任务，返回 204。丢弃在途结果并阻止后续步骤，已发出的外部请求无法撤回。 |
+
+`items[].label` 标识事项，`message` 提示缺失条件或依据。`retrieval` 区分 `LEXICAL`、`HYBRID` 与 `NONE`。`facts[].index` 和 `sourceIndices[]` 从零开始，分别在 `citation` 对应的 `revision` 及本项 `sources` 中定位。索引为空表示只能核对整份资料。链接带上 `fileId`、`versionId` 和事实位置，打开时再检查当前版本。搜索和摘要不能替换本地来源。校内结果、网页列表与摘要到达后分别显示，摘要失败保留已核对的网页。
+
+任务与账号、会话绑定，最长两分钟，每阶段只可领取一次。无权、其他会话或未启用返回 404，未登录返回 401，版本失效返回 `409 HUTB_VERSION_CHANGED`。本轮已结束、阶段不符或过期返回 `409 HUTB_TURN_CLOSED`，不得自动重发旧问题。任务槽满时只返回校内答复并省略 `turnId`。任何时刻不得缓存阅读权限。
+
+#### 已接入的单轮接口
+
+现有工作台每次提问都提交本地检索和公开网页搜索，即使知识库已经匹配。提交前提示用户仅询问公开信息，服务端在联网配置可用且清洗后存在可检索文字时将搜索词发给 DeepSeek。网页找到后再请求联网摘要。各步骤均使用本地 HTTPS 和同一个 `{"question":"校园网"}` 结构。
 
 | 路径（均为 `POST`） | 行为 |
 | --- | --- |
@@ -116,6 +135,10 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | `/knowledge-bases/hutb-public/web-summary` | 使用服务端已校验链接格式的短期网页缓存。`ANSWERED` 返回摘要和摘要引用的网页。模型失败或无法基于摘要答复时仍返回 `FOUND` 和网页。整理接口不会自动执行新的搜索 |
 
 `SKIPPED` 表示清洗后缺少可搜索文字，`NO_OFFICIAL_SOURCE` 表示没有可展示的公开网页，`UNAVAILABLE` 表示该步骤不可用。这三种状态的答复及引用为空。各步骤都复核成员权限和可能关联的本地版本。对外搜索从用户输入移除链接、凭据、联系信息和内部标识，其他可搜索内容均可进入公开搜索。摘要请求另外使用短网页摘要及临时序号。知识库正文、引用和账号信息留在本机。工作台分开标注知识库来源与联网来源，引用使用新标签页打开。
+
+#### 资料管理
+
+`documents[].review` 列出 `CHECK_SOURCES`、`EXPIRING`、`EXPIRED` 或 `CONFLICT`。截止日依据明确的适用日期，临期为含当天的未来 30 日，核对日期不当作截止日。复核提示只供筛选，未授权阅读的管理员不能据此获取问答内容。版本详情可带 `document.factSources`，各子数组按顺序对应一条事实支持的来源下标。
 
 管理员通过 `GET /knowledge-bases/hutb-public/management` 查看资料状态及合成成员。其下的 `POST /import` 同步已配置的本机清单，`PUT /sources/{documentId}/versions/{versionId}` 接收 `published`，`PUT /members/{accountId}` 接收 `enabled`。清单校验不通过返回 `400 HUTB_CORPUS_INVALID`，保留原版本。发布或移出时指定的版本已变化则返回 `409 HUTB_VERSION_CHANGED`。普通上传与分享不会进入此范围。请求结构及响应见 [OpenAPI](openapi.yaml)。
 
@@ -220,6 +243,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | 422 | `POLICY_BLOCKED`、`ACL_EXPIRY_INVALID`、`SHARE_EXPIRY_INVALID`、`CLASSIFICATION_REFERENCE_INVALID` | 按业务码提示策略限制、修正期限或重新确认上传 |
 | 423 / 429 | `ACCOUNT_LOCKED`、`RATE_LIMITED` | 显示锁定状态或按 `Retry-After` 提示 |
 | 500 | `INTERNAL_ERROR` | 说明出错的操作，给出管理员可查的请求编号 |
+| 422 | `FILE_THREAT_DETECTED` | 本机检测阻止该件，不展示引擎消息，不自动重放 |
+| 503 | `FILE_SCAN_UNAVAILABLE` | 未写入，批量上传暂停。核实本机检测服务恢复后方可手动重试 |
 | 503 | `PREVIEW_UNAVAILABLE` | 清除残余预览，允许重新尝试，不能自动改为下载 |
 | 503 | `FILE_CONTENT_MISSING`、`FILE_CONTENT_UNREADABLE`、`FILE_INTEGRITY_FAILED` | 按原因提示联系平台管理员恢复原件、检查存储或核对完整性 |
 

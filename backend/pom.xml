@@ -8,7 +8,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.3</version>
+        <version>4.1.4</version>
         <relativePath/>
     </parent>
 
@@ -20,6 +20,11 @@
 
     <properties>
         <java.version>21</java.version>
+        <!-- 4.1.4 已管理 Tomcat 11.0.30。统一提升 Jackson 组件，避免只替换解析器
+             造成 databind 与核心库错配。Logback 的日志接口与实现也按同一版本配套。
+             以后升级父工程时，核对其受管版本和回归结果后再移除这两项覆盖。 -->
+        <jackson-bom.version>3.1.10</jackson-bom.version>
+        <logback.version>1.6.10</logback.version>
     </properties>
 
     <dependencies>

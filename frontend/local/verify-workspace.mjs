@@ -183,6 +183,10 @@ async function exerciseFile(owner, reader, approver) {
   await approver.getByText('匹配 1 份').waitFor()
   await approver.getByRole('button', {name:/^其他期限，采购报价复核\.txt，商科任课教师/}).click()
   await approver.locator('#approval-options select').selectOption('3')
+  // 只保留本轮合成申请和期限选择，排除浏览器地址、账号栏和登录凭据。
+  if (folder) await approver.getByRole('region', { name: '待处理队列' }).screenshot({
+    path: resolve(folder, 'approval-decision.png'), animations: 'disabled',
+  })
   await button(approver,'确认批准').click()
   await approver.locator('.success-notice').waitFor()
   await link(approver,'已批准').click()
@@ -346,6 +350,12 @@ async function exerciseAudit(auditor, manager, fileId) {
   await rows.filter({hasText:'移入回收站'}).waitFor()
   const expected = await rows.count()
   assert(expected > 5 && expected < 50)
+  if (folder) {
+    // 将受检拒绝行单独留证。追踪详情保持关闭，避免无关编号进入演示材料。
+    const denied = rows.filter({ hasText: '下载文件' }).filter({ hasText: '授权已撤销' })
+    const [sample] = await denied.all()
+    await sample.screenshot({ path: resolve(folder, 'audit-denial.png'), animations: 'disabled' })
+  }
   stage = 'audit_preview'
   await csv.click()
   await auditor.getByRole('region',{name:'核对导出范围'}).waitFor()
@@ -399,9 +409,10 @@ async function exerciseAudit(auditor, manager, fileId) {
 async function exerciseSharing(owner, member, colleague, visitor) {
   const direct = owner.url()
   const name = '采购报价复核.txt'
-  async function grantView() {
+  async function grantView(includeDownload = false) {
     await button(owner,'新增限时授权').click()
     await owner.getByRole('button',{name:/^商科任课教师 · M/}).click()
+    if (includeDownload) await owner.getByLabel('权限范围').selectOption({label:'查看和下载'})
     await button(owner,'确认授权').click()
     await owner.getByText(/已授予 商科任课教师/).waitFor()
   }
@@ -474,8 +485,11 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await owner.getByText(/的这项授权。其他授权/).waitFor()
   await preview(member)
   await preview(colleague)
+  if (folder) await member.getByRole('region',{name:'受邀分享'}).screenshot({
+    path: resolve(folder,'invitation-preview.png'), animations:'disabled',
+  })
   stage = 'share_acl_restored'
-  await grantView()
+  await grantView(true)
   await link(owner,'我的分享').click()
   const row = owner.getByRole('listitem').filter({hasText:name})
   await row.getByText('已领取 2 / 2').waitFor()
@@ -498,6 +512,67 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await colleague.reload()
   await colleague.getByRole('alert').filter({hasText:'分享领取次数已用尽'}).waitFor()
   stage = 'share_return'
+  await owner.goto(direct)
+  await title(owner,name).waitFor()
+  // 在同一文件上对照独立路径。先确认此成员通过直接授权确实可以下载，
+  // 再撤销唯一的直接授权。旧页和随后领取的下载邀请都必须由服务端重新判断。
+  stage = 'download_grant'
+  const [initial] = await Promise.all([member.waitForEvent('download'), button(member, '下载文件').click()])
+  assert.equal(readFileSync(await initial.path(), 'utf8'), '合成报价 第1版')
+  await initial.delete()
+  stage = 'download_invite'
+  await button(form, '设置限时邀请').click()
+  await form.getByRole('checkbox', {name:/^商科任课教师 · M/}).check()
+  await form.getByLabel('分享动作').selectOption('DOWNLOAD')
+  await form.getByLabel('最多领取次数').fill('1')
+  await button(form, '创建分享').click()
+  const inviteField = form.getByLabel('一次性显示的分享链接')
+  await inviteField.waitFor()
+  const other = new URL(await inviteField.inputValue())
+  assert(other.origin === origin && other.pathname === '/s' && other.hash.length > 1)
+  stage = 'download_revoke_direct'
+  await button(owner,'撤销授权').click()
+  await button(owner,'确认撤销授权').click()
+  await owner.getByText(/的这项授权。其他授权/).waitFor()
+  const attempt = member.waitForResponse(r => new URL(r.url()).pathname.endsWith('/download'))
+  await button(member,'下载文件').click()
+  // 回收再恢复已清除指定申请资格。此时与前面仍具备申请资格的 403 不同，
+  // 不可见的文件须统一返回 404，拒绝原因只在内部留痕，不能展示文件信息。
+  const refusal = await attempt
+  assert.equal(refusal.status(),404)
+  const error = await refusal.json()
+  assert.equal(error.code, 'NOT_FOUND')
+  assert.deepEqual(error.details, {})
+  assert(!JSON.stringify(error).includes(name))
+  const denied = member.getByRole('alert').filter({ hasText:'这个文件入口不可用' })
+  await denied.waitFor()
+  assert.equal(await button(member, '下载文件').count(),0)
+  if (folder) await denied.screenshot({path:resolve(folder,'direct-revoked.png'), animations:'disabled'})
+
+  // 只为合成收件人打开内存中的邀请。截图限制在领取面板，不保留地址、原始链接或凭据。
+  stage = 'download_independent'
+  await member.goto(other.href)
+  await button(member,'领取访问权限').click()
+  await title(member,name).waitFor()
+  const inbox = member.getByRole('region', {name:'受邀分享'})
+  const [received] = await Promise.all([member.waitForEvent('download'),button(inbox,'下载分享文件').click()])
+  assert.equal(readFileSync(await received.path(), 'utf8'), '合成报价 第1版')
+  await received.delete()
+  await inbox.getByText('附件下载已开始。').waitFor()
+  if (folder) await inbox.screenshot({path:resolve(folder,'invitation-download.png'), animations:'disabled'})
+
+  stage = 'download_revoke_invitation'
+  await link(owner,'我的分享').click()
+  const downloadRow = owner.getByRole('listitem').filter({hasText:name}).filter({hasText:'允许下载'})
+  await downloadRow.getByRole('button',{name:/^管理分享/}).click()
+  await button(owner,'撤销整条分享').click()
+  await button(owner,'确认撤销整条分享').click()
+  await owner.getByText('整条分享已撤销。').waitFor()
+  const retired = member.waitForResponse(r => new URL(r.url()).pathname.endsWith('/download'))
+  await button(inbox,'下载分享文件').click()
+  assert.equal((await retired).status(),410)
+  await inbox.getByRole('alert').waitFor()
+  assert.equal(await button(inbox,'下载分享文件').count(),0)
   await owner.goto(direct)
   await title(owner,name).waitFor()
 }

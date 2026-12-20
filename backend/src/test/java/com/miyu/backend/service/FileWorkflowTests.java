@@ -96,6 +96,40 @@ class FileWorkflowTests {
         properties.add("miyu.upload.account-quota-bytes", () -> "180");
     }
 
+    /** EICAR 官方无害测试串仅在内存构造，验证真实引擎。禁止放入上传示例、审计或报告。 */
+    @Test
+    void clamAvBlocksTestMarkerWithoutChangingStorageOrVersion() throws Exception {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        byte[] marker = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+                .getBytes(StandardCharsets.US_ASCII);
+        try {
+            seed(fixtures, department, owner, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            byte[] safe = "合成文本".getBytes(StandardCharsets.UTF_8);
+            var file = fileService.upload(call(owner), "合成.txt", safe, "INTERNAL", null);
+            long count;
+            try (var stream = Files.list(files)) { count = stream.count(); }
+            rejected(() -> fileService.upload(call(owner), "检测.txt", marker, "INTERNAL", null),
+                    422, "FILE_THREAT_DETECTED");
+            rejected(() -> lifecycle.upload(call(owner), file.id(), file.versionId(), file.name(), marker, ""),
+                    422, "FILE_THREAT_DETECTED");
+            try (var stream = Files.list(files)) { assertThat(stream.count()).isEqualTo(count); }
+            assertThat(fileService.usedBytes(call(owner))).isEqualTo(safe.length);
+            assertThat(lifecycle.versions(call(owner), file.id())).hasSize(1);
+            assertThat(fileService.download(call(owner), file.id())).isEqualTo(safe);
+            assertThat(fixtures.sql("""
+                    SELECT action FROM audit_events WHERE actor_id=? AND outcome='DENIED'
+                    AND reason_code='FILE_THREAT_DETECTED'
+                    """).param(owner.toString()).query(String.class).list())
+                    .containsExactlyInAnyOrder("FILE_UPLOAD", "FILE_VERSION_UPLOADED");
+        } finally {
+            fixtures.sql("DELETE FROM audit_events WHERE actor_id=? AND target_id IS NULL").param(owner.toString()).update();
+            cleanup(fixtures, department, owner);
+        }
+    }
+
     /** 让两次上传竞争同一份剩余额度，验证并发下不会重复占用。 */
     @Test
     void concurrentUploadsCannotReserveTheSameQuota() throws Exception {
@@ -398,8 +432,17 @@ class FileWorkflowTests {
             FileInfo self = fileService.upload(call(owner), "合成自审.txt", body, "INTERNAL", admin);
             UUID ownRequest = accessRequests.request(call(admin), self.id(), true, false, "申请查看合成文件");
             rejected(() -> approvalService.decide(call(admin), ownRequest, true, null, null), 403, "SELF_APPROVAL_FORBIDDEN");
+            // 自审限制同时覆盖驳回。未经独立审批，不能让本人终结待审单或生成文件权限。
+            rejected(() -> approvalService.decide(call(admin), ownRequest, false, null, "合成驳回理由"),
+                    403, "SELF_APPROVAL_FORBIDDEN");
             assertThat(fixtures.sql("SELECT status FROM access_requests WHERE id = ?")
                     .param(ownRequest.toString()).query(String.class).single()).isEqualTo("PENDING");
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM file_acl WHERE file_id=?")
+                    .param(self.id().toString()).query(Integer.class).single()).isZero();
+            assertThat(fixtures.sql("""
+                    SELECT COUNT(*) FROM audit_events WHERE access_request_id=? AND actor_id=?
+                    AND action='ACCESS_SELF_APPROVAL_DENIED' AND outcome='DENIED' AND reason_code='SELF_APPROVAL_FORBIDDEN'
+                    """).params(ownRequest.toString(),admin.toString()).query(Integer.class).single()).isEqualTo(2);
         } finally {
             cleanup(fixtures, department, owner);
             TIME.set(START);
@@ -658,7 +701,8 @@ class FileWorkflowTests {
         }
     }
 
-    private static void addAccount(JdbcClient fixtures, UUID department, UUID account, String role) {
+    /** 文件与分级集成测试共用的合成身份，只允许在测试包内创建。 */
+    static void addAccount(JdbcClient fixtures, UUID department, UUID account, String role) {
         String id = account.toString();
         fixtures.sql("""
                 INSERT INTO accounts (id, department_id, username, display_name, email, password_hash, status)
@@ -667,7 +711,8 @@ class FileWorkflowTests {
         fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, ?)").params(id, role).update();
     }
 
-    private static void cleanup(JdbcClient fixtures, UUID department, UUID owner) {
+    /** 按本轮随机部门及所有者清理测试依赖关系，绝不清理其他测试或现有用户的记录。 */
+    static void cleanup(JdbcClient fixtures, UUID department, UUID owner) {
         // 仅迁移账号可清理测试自产的合成记录，应用账号的审计修改权限仍保持关闭。
         String ownerId = owner.toString();
         fixtures.sql("DELETE e FROM audit_events e JOIN file_entries f ON f.id = e.target_id WHERE f.owner_id = ?")

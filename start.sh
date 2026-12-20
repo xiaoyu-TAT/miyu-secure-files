@@ -43,7 +43,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 # 先检查当前终端的工具，避免缺少构建依赖时已创建数据库和本机凭据。
 tools=(mvn)
 if [[ -n "$mode" ]]; then tools+=(docker openssl); fi
-if [[ "$mode" == https ]]; then tools+=(node npm perl); fi
+if [[ "$mode" == https ]]; then tools+=(node npm perl python3); fi
 for tool in "${tools[@]}"; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf '启动失败：请按 README 安装 %s，并确认它可以在当前终端运行。\n' "$tool" >&2
@@ -64,6 +64,8 @@ case "$mode" in
         unset MIYU_DB_ROOT_PASSWORD
         export SPRING_PROFILES_ACTIVE=mysql
         if [[ "$mode" != mysql ]]; then
+            # 文件安全检测独立于应用和业务库。确认是项目专属回环网关后才启动工作台。
+            python3 -IB backend/local/antivirus/runtime.py start
             /bin/bash ./backend/local/https/prepare.sh
             set -a
             source "${MIYU_HTTPS_DIRECTORY:-backend/.local/https}/runtime.env"

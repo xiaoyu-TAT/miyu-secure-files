@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api, ApiError, errorMessage, securityLevelNames, uploadFile, uploadUnconfirmed } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames, uploadFile, uploadLookupTerm, uploadUnconfirmed } from '../api/workflow'
 import type { Capabilities, FileView, Page, SecurityLevel, User } from '../api/workflow'
 import { byteCount, displayTime, memberLabel } from './workflowLabels'
 
@@ -140,10 +140,10 @@ async function submit(retry?: Row) {
         } else {
           row.status = 'failed'
           row.message = errorMessage(error)
-          // 认证、权限或容量等全局条件不满足时，先停下。文件类型与同名冲突只影响当前项。
+          // 检测服务、认证、权限或容量等全局条件不满足时，先停下。文件类型与同名冲突只影响当前项。
           if (error instanceof ApiError) {
             row.conflict = error.code === 'NAME_CONFLICT' ? row.name : undefined
-            if ([403, 404, 429].includes(error.status) || ['QUOTA_EXCEEDED', 'POLICY_BLOCKED'].includes(error.code)) stop.value = true
+            if ([403, 404, 429].includes(error.status) || ['QUOTA_EXCEEDED', 'POLICY_BLOCKED', 'FILE_SCAN_UNAVAILABLE'].includes(error.code)) stop.value = true
           }
         }
       } finally {
@@ -167,7 +167,8 @@ async function inspect(row: Row) {
   checking.value = row.key
   row.candidate = undefined
   row.message = ''
-  const params = new URLSearchParams({ scope: 'PERSONAL', kind: 'FILE', q: row.name.slice(0, 180), page: '1', size: '50' })
+  // 查询前缀可以相同，下方必须另外比对原始全名和原目录。候选只供打开核对，不能自动记为成功。
+  const params = new URLSearchParams({ scope: 'PERSONAL', kind: 'FILE', q: uploadLookupTerm(row.name), page: '1', size: '50' })
   if (props.parentId) params.set('parentId', props.parentId)
   const controller = pending = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), 15_000)

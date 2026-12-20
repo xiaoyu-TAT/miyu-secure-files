@@ -1,5 +1,26 @@
 # 密屿安全设计与合规对照
 
+## 文件交付与写入控制
+
+2026 年 12 月 20 日，OpenAPI 0.2.26，数据库迁移 V19。服务端按当前会话、岗位及目标对象重新判断每次请求，菜单只用于引导。上传、新版本和历史版恢复共用 [UploadInspection](../backend/src/main/java/com/miyu/backend/storage/UploadInspection.java)。
+
+通过权限、文件名、长度和后缀检查后，服务端向[本机 ClamAV](../backend/local/antivirus/README.md) 发送原件字节。检测通过后才解析格式、核算配额并写入。命中策略返回 422，引擎不可用返回 503 并暂停队列，两种情况都保留原版本、授权和邀请。回收站还原复用旧对象，未批量重扫存量文件。
+
+| 信任边界 | 判断位置 | 成功与拒绝 |
+| --- | --- | --- |
+| 浏览器进入服务端 | LocalSessions、SessionController、LocalWebConfiguration | HTTPS、一次性验证码、同源检查、短时访问令牌与轮换刷新会话。失效后重新认证并移除旧页面状态 |
+| 授权和审批 | AccessRequestServiceImpl、ApprovalServiceImpl、FileServiceImpl | 角色决定可执行的动作，个人授权约束对象、用途与期限。申请和审批分离。驳回或自审不能产生授权，另有有效授权时独立计算 |
+| 正文读取 | FileServiceImpl、LifecycleServiceImpl、ShareServiceImpl | 普通预览需要查看，当前和指定版本下载还需下载权。邀请预览、下载按收件人、领取动作、创建者资格、版本及会话另行核验 |
+| 私有存储 | UploadPolicy、PrivateFileStorage、IntegrityServiceImpl | 先校验类型、实际格式及空间。每版密文独立生成随机量，事务回滚清理新对象。读取校验长度、认证标签与摘要，失败返回受控错误并追踪 |
+| 辅助分级 | LocalTextClassification、ClassificationServiceImpl、UploadFilePanel | 合成 TXT 仅按编号选择。本机模型不得授权，建议不能越过使用者确认。真实编号校验 120 秒、身份、样例字节和单次使用，超时或非法结果保留手选 |
+| 证据与恢复 | AuditServiceImpl、ApiEventFilter、afterMigrate.sql | 业务审计和请求记录分开。审计表限应用查询、追加。恢复后检查旧授权、权限失效及审计链连续性 |
+
+普通文件不加入湖南工商大学知识库。目录只解析当前成员可读的已发布版本。资料撤回、撤销成员或会话失效后要重新核验。当前支持单轮问答。多轮任务在契约中标为规划。
+
+假设主机与本机信任根受控。私有目录与业务密文字段不覆盖所有数据库元数据、用户保存的副本或操作系统层面的临时内存。项目演示验证与生产部署评审分开。
+
+## 历史批次
+
 > 这份记录以 2026 年 12 月上旬的构建为基线。第 2 节的知识库数据流按当前[湖南工商大学知识库](local-knowledge-retrieval.md)更新。文件协作、历史版本、回收与告警等变更见[本轮规则](business-analysis.md#11-企业文件协作增量规则2026-12-20)和[最新验收记录](security-acceptance.md)。
 
 2026-12-12 · 单一组织、本机 HTTPS 工作台。业务基线见[业务规格第 6 节](business-analysis.md#6-核心能力对照)，测试结论见[专项测评报告](security-assessment.md)。本页区分实际运行的控制、待确认的管理决策和部署前还要验证的条件。

@@ -20,6 +20,8 @@ import org.springframework.stereotype.Component;
 public class LocalTextClassification {
     public static final String MODEL_VERSION = "miyu-zh-v1";
     static final int MAX_INPUT_BYTES = 2_048;
+    // 模型协议只有一个短标签，长度限制包含末尾换行，超出即按不可用处理。
+    static final int MAX_OUTPUT_BYTES = 64;
     static final int TIMEOUT_SECONDS = 8;
     public static final int REFERENCE_SECONDS = 120;
     private static final Path SANDBOX_RUNNER = Path.of("/usr/bin/sandbox-exec");
@@ -102,7 +104,11 @@ public class LocalTextClassification {
             }
             if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) return Optional.empty();
             try (var stdout = process.getInputStream()) {
-                String label = new String(stdout.readNBytes(64), StandardCharsets.US_ASCII).strip();
+                // 多读一个字节才能区分恰好到达上限和被截断的结果。只比较前缀时，
+                // 前面的合法标签可能掩盖后面的第二个结论，导致用户看到不可靠的建议。
+                byte[] response = stdout.readNBytes(MAX_OUTPUT_BYTES + 1);
+                if (response.length > MAX_OUTPUT_BYTES) return Optional.empty();
+                String label = new String(response, StandardCharsets.US_ASCII).strip();
                 return LEVELS.contains(label) ? Optional.of(label) : Optional.empty();
             }
         } catch (IOException error) {

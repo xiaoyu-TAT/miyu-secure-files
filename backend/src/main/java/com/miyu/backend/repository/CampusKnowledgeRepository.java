@@ -4,6 +4,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -87,9 +89,17 @@ public class CampusKnowledgeRepository {
                 .param(document.toString()).query(this::version).optional();
     }
 
-    /** 同步清单时按稳定来源键查找文档。未命中代表新资料，命中则由业务层比较摘要。 */
-    public Optional<Version> findByKey(String key) {
-        return db.sql(CURRENT + " WHERE d.source_key = ?").param(key).query(this::version).optional();
+    /** 增量比较只需要当前编号、修订号和摘要，不读取每份资料的 JSON。 */
+    public record Head(UUID id, String key, int revision, String digest) {}
+
+    /** 调用方先锁定控制行，再一次读取当前版本，避免同步一千份资料发出一千次已有版本查询。 */
+    public Map<String, Head> heads() {
+        return db.sql("""
+                SELECT d.id, d.source_key, d.current_revision, v.digest FROM hutb_kb_documents d
+                JOIN hutb_kb_versions v ON v.document_id=d.id AND v.revision=d.current_revision
+                """).query((row, index) -> new Head(id(row, "id"), row.getString("source_key"),
+                row.getInt("current_revision"), row.getString("digest"))).list().stream()
+                .collect(Collectors.toMap(Head::key, head -> head));
     }
 
     /** 将联表结果中的文档标识、版本标识和当前快照分开映射，供管理和阅读流程复用。 */

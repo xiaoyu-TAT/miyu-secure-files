@@ -379,7 +379,17 @@ export async function uploadFile(input: {
 
 /** 无明确业务拒绝时，可能是入库后响应丢失。不重放写请求。 */
 export function uploadUnconfirmed(error: unknown) {
+  // 仅此明确业务码保证服务在写入前停止。代理生成的普通 503 仍须按结果不明处理。
+  if (error instanceof ApiError && error.status === 503 && error.code === 'FILE_SCAN_UNAVAILABLE') return false
   return !(error instanceof ApiError) || error.status >= 500 || error.status === 408
+}
+
+/**
+ * 上传接受 255 个 UTF-16 代码单元，但查询词最多 180 个。截点若在扩展汉字等字符的代理对
+ * 中间，就退回一个单元，避免 URL 编码产生替代字符。只用前缀检索，原名保留给界面核对及重试。
+ */
+export function uploadLookupTerm(name: string) {
+  return name.trim().slice(0, 180).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
 }
 
 /** 提交新增或执行业务动作的表单，返回服务端的 JSON 回执。 */
@@ -420,12 +430,12 @@ export function requestClassification(selection: { sample: ClassificationSample 
   return api<ClassificationSuggestion>('/file-classification-suggestions', { ...json('POST', selection), signal })
 }
 
-/** 按预设编号领取合成文本和文件名，上传面板据此构造待确认的示例文件。 */
-export function fetchClassificationFixture(fixture: ClassificationFixture) {
+/** 只按预设编号领取合成 TXT。上传面板切换文件、目标目录或身份时，用 signal 停止等待旧样例。 */
+export function fetchClassificationFixture(fixture: ClassificationFixture, signal: AbortSignal) {
   return api<{
     name: string;  // 服务端预置的合成样例文件名
     text: string   // 用于构造待上传 TXT 的合成正文
-  }>(`/file-classification-fixtures/${fixture}`)
+  }>(`/file-classification-fixtures/${fixture}`, { signal })
 }
 
 export interface CaptchaChallenge {

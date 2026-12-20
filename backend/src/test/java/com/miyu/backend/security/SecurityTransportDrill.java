@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * SEC-02 只由 local/security_check.py 在一次性环境显式执行。真实 Tomcat 和证书均限定本机，
- * 不依赖 8443 或系统信任库。服务层建立合成夹具，四项交付均经 HTTPS 和正常身份拦截。
+ * 不依赖 8443 或系统信任库。服务层建立合成夹具，五个正文入口均经 HTTPS 和正常身份拦截。
  * 密码、链接和领取票据不得进入断言消息，明文检查只使用无效占位符且永不携带凭据。
  */
 @EnabledIfEnvironmentVariable(named = "MIYU_ISOLATED_HTTPS", matches = "true")
@@ -177,9 +177,28 @@ class SecurityTransportDrill {
         throw new AssertionError("未找到与请求编号及状态匹配的精简记录");
     }
 
-    /** 人员选择器在分享和申请两种用途下，均仅返回必要的标识与显示名。 */
+    /**
+     * 只获取聚合数量，避免断言失败时把账号摘要或会话凭证输出到测试报告。
+     * 本轮五个演示账号应分别产生独立的 BCrypt 摘要，普通会话保留八小时且只存刷新凭证摘要。
+     */
     @Test
-    void peopleProjectionExposesOnlyTwoFields() throws Exception {
+    void demoAccountsAndSessionsKeepOnlyProtectedValues() {
+        assertThat(db.sql("""
+                SELECT COUNT(DISTINCT password_hash) FROM accounts
+                 WHERE username IN ('jw','js','sp','sj','gl') AND CHAR_LENGTH(password_hash)=60
+                   AND LEFT(password_hash,7) IN ('$2a$12$', '$2b$12$', '$2y$12$')
+                """).query(Integer.class).single()).isEqualTo(5);
+        var identity = sessions.identity(login("jw", "OWNER"), false);
+        assertThat(db.sql("""
+                SELECT COUNT(*) FROM account_sessions WHERE id=? AND account_id=?
+                    AND OCTET_LENGTH(refresh_token_hash)=32 AND expires_at=created_at + INTERVAL 8 HOUR
+                """).params(identity.session().toString(), identity.account().toString())
+                .query(Integer.class).single()).isOne();
+    }
+
+    /** 两个选择器都只给出业务编号、显示名和同名核对所需的成员号，不包含邮箱或密码信息。 */
+    @Test
+    void peopleProjectionExposesOnlyThreeRequiredFields() throws Exception {
         String auth = login("jw", "OWNER");
         try (var client = client()) {
             for (String purpose : List.of("SHARE_RECIPIENT", "REQUEST_APPLICANT")) {

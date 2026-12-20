@@ -8,10 +8,10 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from security_check import BASE, BACKEND, isolated_mysql, load_selected, run
+from security_check import BASE, BACKEND, isolated_mysql, load_selected, run, stage_classifier
 
 
-def verify(root, measure=False, browser="firefox", catalog=False):
+def verify(root, measure=False, browser="firefox", catalog=False, classification=False):
     """工作台由两个进程验证重启。目录专项使用独立的合成资料。各项只保留脱敏结果。"""
     build = root / "backend"
     state, certs = root / "db", root / "https"
@@ -47,6 +47,11 @@ def verify(root, measure=False, browser="firefox", catalog=False):
         if catalog:
             # 先载入无个人信息的合成资料并检查浏览器，再用同一临时库核对五个岗位和撤权。
             phases = (("catalog", 3600000), ("knowledge", 3600000))
+        if classification:
+            # 与日常实例分开加载。浏览器只会把合成样例编号发给本轮服务，模型目录不传给浏览器。
+            model = stage_classifier(root)
+            env.update(MIYU_LOCAL_CLASSIFIER="true", MIYU_CLASSIFICATION_DIRECTORY=str(model.parent),
+                       MIYU_WORKSPACE_SCRIPT=str(frontend / "local" / "verify-live-classification.mjs"))
         if measure:
             phases = (("scale", 3600000),)
             env["MIYU_WORKSPACE_SCRIPT"] = str(frontend / "local" / "verify-share-scale.mjs")
@@ -77,6 +82,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--catalog", action="store_true", help="验证湖南工商大学知识库目录、问答与角色权限，仅使用临时合成资料")
+    mode.add_argument("--classification", action="store_true", help="本机模型四个合成样例的真实浏览器上传与确认")
     mode.add_argument("--measure", action="store_true", help="只测合成分享列表查询数及响应时间")
     parser.add_argument("--browser", choices=("firefox", "chromium", "webkit"), default="firefox",
                         help="工作台浏览器引擎，每次均使用独立的临时实例")
@@ -84,4 +90,4 @@ if __name__ == "__main__":
     if options.measure and options.browser != "firefox":
         parser.error("计时基线固定为 Firefox，请移除 --browser 参数")
     with tempfile.TemporaryDirectory(prefix="miyu-workspace-") as directory:
-        verify(Path(directory), options.measure, options.browser, options.catalog)
+        verify(Path(directory), options.measure, options.browser, options.catalog, options.classification)
