@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,43 @@ def fingerprint(build):
     return digest.hexdigest()
 
 
+def revocation_timings(output):
+    """仅接收整数组成的合成计时行。缺一组、重复轮次或读取次数不符均不生成证据。"""
+    groups = []
+    samples = [tuple(map(int, line.split()[1:])) for line in output.splitlines()
+               if re.fullmatch(rb"MIYU_REVOKE(?: [0-9]+){12}", line)]
+    if len(samples) != 20:
+        raise RuntimeError("撤权计时记录不完整")
+    labels = ("serviceNs", "innodbRowWaitMs", "lockQueryNs", "separateReads", "sharedReads",
+              "separateHistoryNs", "sharedHistoryNs", "separateScanNs", "sharedScanNs")
+    for rows in (16, 128):
+        for shares in (1, 12):
+            batch = [s for s in samples if s[:2] == (rows, shares)]
+            if sorted(s[2] for s in batch) != list(range(1, 6)) or any(s[6:8] != (shares, 1) for s in batch):
+                raise RuntimeError("撤权对照轮次或查询次数与预期不符")
+            medians = {key: statistics.median(values) for key, values in zip(labels, zip(*(s[3:] for s in batch)))}
+            groups.append(dict(historyRows=rows, activeShares=shares, samples=len(batch),
+                               median=medians, totalRowWaitMs=sum(s[4] for s in batch)))
+    return groups
+
+
+# 只引用当前临时构建中实际执行的测试方法。缺失、跳过或失败的检查均不能作为本次通过记录。
+def functional_checks(methods):
+    checks = {
+        "captcha": ["RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials",
+                    "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier",
+                    "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs"],
+        "renewal": ["RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials"],
+        "personalFolder": ["ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles"],
+        "accessSummary": ["FileWorkflowTests.remainingAccessShowsOnlyMyInvitations"],
+        "revocation": ["FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads",
+                       "ShareAuthorityTests.oneReadPerChangePreservesStartTimesAndActions"],
+    }
+    if not all(methods.get(name, 0) for names in checks.values() for name in names):
+        raise RuntimeError("缺少同一构建的必要功能回归")
+    return checks
+
+
 # 在临时源码副本执行普通回归或 HTTPS 专项。读取测试报告，缺少必测类或有失败、跳过时中断。
 def verify(build, env, transport=False):
     # 只允许 Maven 本地依赖。单独启动 HTTPS，避免真实握手用例被普通测试环境跳过。
@@ -95,6 +133,8 @@ def verify(build, env, transport=False):
     summary = dict(tests=counts[0], failures=counts[1], errors=counts[2], skipped=counts[3], suites=classes,
                    methods=methods, seconds=round(time.monotonic() - start, 3))
     if not transport:
+        summary["functionalChecks"] = functional_checks(methods)
+        summary["revocationTimings"] = revocation_timings(result.stdout)
         # 此处只接收专项测试发出的合成样例、密级和时间。既不保留模型原始输出，也不解析合成正文。
         pattern = (rb"^MIYU_CLASSIFICATION (PUBLIC_NOTICE|INTERNAL_GUIDE|CONFIDENTIAL_RECORD|RESTRICTED_POLICY) "
                    rb"(AVAILABLE|UNAVAILABLE) (NONE|PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED) "

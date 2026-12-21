@@ -74,8 +74,14 @@ public final class ShareAuthority {
     public void afterAuthorityChange(RequestContext call, UUID file, UUID owner, UUID subject,
                                      UUID changedAcl, LocalDateTime now) {
         var shares = grants.activeShares(file, subject, now);
+        if (shares.isEmpty()) return;
+        // 文件锁内，这批分享属于同一创建人。终止分享不改变直接授权，只在本次调用复用历史。
+        boolean enabled = canWorkWithFiles(subject);
+        boolean isOwner = subject.equals(owner);
+        List<ShareInterval> history = enabled && !isOwner ? grants.history(file, subject) : List.of();
         for (var share : shares) {
-            if (!continuous(file, owner, subject, share.download(), share.created(), now)) {
+            // 不能复用判定本身。创建时间可能位于中断的两侧，下载还要多核对一项权限。
+            if (!enabled || (!isOwner && !covered(history, share.download(), share.created(), now))) {
                 terminate(call, file, share.id(), subject, changedAcl, share.download(), now);
             }
         }

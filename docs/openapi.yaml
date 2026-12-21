@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.26
+  version: 0.2.27
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://localhost:8443/api/v1
@@ -951,7 +951,7 @@ paths:
       - 版本与完整性
       operationId: downloadVersion
       summary: 下载历史版本
-      description: '访问范围为具有 VIEW 和 DOWNLOAD 权限的用户。 每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为
+      description: '工作台核对两版 XLSX 时逐版请求、鉴权和审计。访问范围为具有 VIEW 和 DOWNLOAD 权限的用户。 每次请求均按服务端时间计算有效 ACL。存在其他有效授权时仍可使用，不可发现目标统一返回 404。 成功响应为
         Cache-Control: private, no-store。撤销和到期不能收回已交付的客户端副本。'
       responses:
         '200':
@@ -1185,6 +1185,38 @@ paths:
         in: path
         required: true
         schema: *id004
+  /files/{fileId}/access-summary:
+    get:
+      tags: [权限与申请]
+      operationId: getFileAccessSummary
+      summary: 按员工复核文件授权和本人发出的邀请
+      description: 沿用授权列表查看权限。只返回有效直接授权和本人创建的可用邀请，空结果不代表员工没有其他访问途径。实际取件独立校验。
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: subjectId
+        in: query
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 当前可管理范围内的有效项
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileAccessSummary'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
   /files/{fileId}/acl:
     get:
       tags:
@@ -4422,6 +4454,27 @@ components:
           type: boolean
           enum: [false]
           default: false
+    FileAccessSummary:
+      type: object
+      required: [subjectId, scope, directGrants, invitations]
+      properties:
+        subjectId: { type: string, format: uuid }
+        scope: { type: string, enum: [OWN_INVITATIONS_ONLY] }
+        directGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/AclEntry'
+        invitations:
+          type: array
+          items:
+            type: object
+            required: [shareId, permission, expiresAt, canRedeem, ticketUntil]
+            properties:
+              shareId: { type: string, format: uuid }
+              permission: { type: string, enum: [PREVIEW, DOWNLOAD] }
+              expiresAt: { type: string, format: date-time }
+              canRedeem: { type: boolean, description: 是否仍可申请领取，领取时仍须通过全部校验 }
+              ticketUntil: { type: string, format: date-time, nullable: true, description: 已领取且仍有效的资格最晚截止时间 }
     AclEntry:
       type: object
       required: [id, subjectId, subjectType, subjectName, memberCode, grantedBy, permissions, source, sourceFileId, status, accessRequestId, createdAt, revokedAt, expiresAt]

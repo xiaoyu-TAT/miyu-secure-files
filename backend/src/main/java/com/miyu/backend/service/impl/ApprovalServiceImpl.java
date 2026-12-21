@@ -198,11 +198,7 @@ public class ApprovalServiceImpl implements ApprovalService {
     /** ACL 管理权不附带查看正文。查询和撤权共用所有者或显式 MANAGE_ACL 判断。 */
     @Override
     public List<AclView> acl(RequestContext call, UUID fileId) {
-        Account caller = users.actor(call.actorId());
-        if (!caller.mayWorkWithFiles() || !access.canManage(caller, access.lockedFile(call, fileId, "ACL_VIEW"), time.now())) {
-            throw access.deny(call, "ACL_VIEW", fileId, caller.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
-        }
-        return approvals.acl(fileId);
+        return approvals.acl(fileId, null, access.requireAclRead(call, fileId).observedAt());
     }
 
     /** 读取决定所需的原申请信息。申请不存在时记录拒绝原因并返回 404。 */

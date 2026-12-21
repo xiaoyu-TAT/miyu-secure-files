@@ -125,6 +125,20 @@ public class FileAccessPolicy {
                 .anyMatch(grant -> grant.manage() && grant.activeAt(observedAt));
     }
 
+    /** 文件锁内确定的授权查阅范围。列表和成员汇总均以该时刻为准，不授予正文读取能力。 */
+    public record AclRead(FileRow file, LocalDateTime observedAt) {}
+
+    /** 先核对文件功能，再锁住有效文件。无管理权时沿用授权列表的拒绝审计，不查询目标成员。 */
+    public AclRead requireAclRead(RequestContext call, UUID fileId) {
+        var caller = users.actor(call.actorId());
+        if (caller.mayWorkWithFiles()) {
+            var file = lockedFile(call, fileId, "ACL_VIEW");
+            var observed = time.now();
+            if (canManage(caller, file, observed)) return new AclRead(file, observed);
+        }
+        throw deny(call, "ACL_VIEW", fileId, caller.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
+    }
+
     /** 筛出在指定时刻仍有效的第一份查看授权。下载或管理授权本身不能代替查看权。 */
     public static Optional<Grant> activeView(List<Grant> grants, LocalDateTime observedAt) {
         return grants.stream().filter(grant -> grant.view() && grant.activeAt(observedAt)).findFirst();

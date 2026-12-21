@@ -614,8 +614,10 @@ export interface TrashEntry {
   deletedBy: User
 }
 
-export async function downloadVersion(file: string, version: string) {
-  return (await request('/files/' + encodeURIComponent(file) + '/versions/' + encodeURIComponent(version) + '/download')).blob()
+/** 核对表格与手工下载共用版本交付和审计。用户切换版本或离开详情时可停止读取。 */
+export async function downloadVersion(file: string, version: string, signal?: AbortSignal) {
+  const path = '/files/' + encodeURIComponent(file) + '/versions/' + encodeURIComponent(version) + '/download'
+  return (await request(path, { signal })).blob()
 }
 
 /** 只发起可恢复的回收操作。带上界面上次看到的变更时间，避免误删已经变动的文件。 */

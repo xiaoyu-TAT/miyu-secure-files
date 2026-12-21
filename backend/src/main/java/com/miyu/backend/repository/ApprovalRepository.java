@@ -80,14 +80,22 @@ public class ApprovalRepository {
 
     /** 管理页按文件查看授权历史，联表取得被授权人姓名，并计算每条授权的当前状态。 */
     public List<AclView> acl(UUID file) {
-        var observedAt = time.now();
-        return db.sql("""
+        return acl(file, null, time.now());
+    }
+
+    /** 省略成员时列出整份授权历史。指定成员时在数据库中只取这一人仍有效的记录。 */
+    public List<AclView> acl(UUID file, UUID activeSubject, LocalDateTime observedAt) {
+        String sql = """
                 SELECT g.id, g.subject_id, a.display_name, a.member_number, g.granted_by,
                     b.display_name AS grantor, b.member_number AS grantor_number, g.permissions, g.source_access_request_id, g.created_at,
                     g.revoked_at, g.expires_at FROM file_acl g JOIN accounts a ON a.id = g.subject_id
                 JOIN accounts b ON b.id = g.granted_by
-                WHERE g.file_id = ? ORDER BY g.created_at DESC, g.id
-                """).param(file.toString()).query((r, n) -> new AclView(id(r, "id"), "USER", id(r, "subject_id"),
+                WHERE g.file_id = :file
+                """;
+        if (activeSubject != null) sql += " AND g.subject_id=:subject AND g.revoked_at IS NULL AND g.expires_at>:now";
+        var query = db.sql(sql + " ORDER BY g.created_at DESC, g.id").param("file", file.toString());
+        if (activeSubject != null) query.param("subject", activeSubject.toString()).param("now", observedAt);
+        return query.query((r, n) -> new AclView(id(r, "id"), "USER", id(r, "subject_id"),
                 User.code(r.getLong("member_number")), new User(id(r, "granted_by"), r.getString("grantor"),
                         User.code(r.getLong("grantor_number"))), r.getString("display_name"), permissions(r.getString("permissions")), "DIRECT", file, false, status(r, observedAt),
                 id(r, "source_access_request_id"), instant(r, "created_at"), instant(r, "revoked_at"), instant(r, "expires_at"))).list();

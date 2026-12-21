@@ -1,10 +1,10 @@
 # 密屿 · 接口文档
 
-版本 0.2.26。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 92 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
+版本 0.2.27。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 93 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 66 项契约操作（2026-12-20）。另有 26 项标记为 `planned`，其中包括暂停开发的四个问答轮次操作。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
+下表列出本机 HTTPS 工作台已接入的 67 项契约操作（2026-12-21）。另有 26 项标记为 `planned`，其中包括暂停开发的四个问答轮次操作。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
@@ -12,10 +12,10 @@
 | 协作提醒 | 查询待审、近期授权变化和将到期的文件 | `getDashboard` |
 | 文件工作台 `/employee` | 获取上传限制、选择人员、上传至本人目录、检索与汇总可查看的文件 | `getFileCapabilities`、`listDirectoryUsers`、`uploadFile`、`listFiles`、`getWorkspaceSummary` |
 | 个人空间与快捷入口 | 创建目录、查询路径、重命名与移动、收藏 | `createFolder`、`folderPath`、`updateFile`、`setFavorite` |
-| 版本与回收站 | 添加、下载与恢复版本，回收、查询与恢复文件 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`trashFile`、`listTrash`、`restoreTrash` |
+| 版本与回收站 | 添加、下载与恢复版本，核对两版 XLSX，回收、查询与恢复文件 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`trashFile`、`listTrash`、`restoreTrash` |
 | 文件校验与告警 | 提交与跟踪校验，查询及处置告警 | `startIntegrityCheck`、`getIntegrityCheck`、`listAlerts`、`getAlert`、`updateAlert` |
 | 上传时的分级建议 | 载入内置样例、取得建议 | `loadLocalClassificationFixture`、`suggestFileClassification` |
-| 文件详情 `/files/{fileId}` | 读取详情、预览或下载当前版本，查询、新增及撤销个人授权 | `getFile`、`previewFile`、`downloadFile`、`listAcl`、`createAcl`、`deleteAcl` |
+| 文件详情 `/files/{fileId}` | 读取详情、预览或下载当前版本，按人复核授权与本人发出的邀请，新增及撤销个人授权 | `getFile`、`previewFile`、`downloadFile`、`listAcl`、`getFileAccessSummary`、`createAcl`、`deleteAcl` |
 | 我的申请 `/employee?tab=requests`、审批工作台 `/admin` | 从文件入口申请或撤回，查本人记录或审批队列，批准或驳回 | `requestAccess`、`withdrawAccessRequest`、`listAccessRequests`、`getAccessRequest`、`decideAccessRequest` |
 | 我的分享 `/shares` | 创建、查询、撤销整条分享或单人邀请 | `createShare`、`listShares`、`getShare`、`revokeShare`、`revokeShareInvitation` |
 | 分享接收页 `/s` | 登录后检查邀请、领取凭证并使用分享 | `inspectShareLink`、`redeemShareLink`、`previewSharedFile`、`downloadSharedFile` |
@@ -282,6 +282,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 个人限时授权与撤回
 
+- `GET /files/{fileId}/access-summary?subjectId={uuid}` 沿用文件授权列表的查看范围。响应含 subjectId、固定的 scope（OWN_INVITATIONS_ONLY）、directGrants（该员工当前有效的直接 AclEntry 数组）和 invitations（仅查询人发给该员工的可用邀请）。每项含 shareId、permission（PREVIEW 或 DOWNLOAD）、expiresAt、canRedeem 及 ticketUntil（已领取的有效资格最晚截止时间，无则为空）。不返回原链接、凭证或其他人的邀请信息。动作仍须结合查看权、领取条件和交付时的资格判断。撤销沿用 DELETE 授权或个人邀请接口，成功后重新查询，空结果不能证明其他人未发邀请。
 - `POST /files/{fileId}/acl` 接收 subjectType 固定 USER、subjectId、permissions（VIEW 或 VIEW 与 DOWNLOAD）、可选 expiresAt、confirmDownloadUntil。inheritable 仅可省略或 false。期限与恢复下载确认同审批。管理员不能转授超出自身的动作和期限。只新增缺失的动作，全部已有时 409 ALREADY_AUTHORIZED，转授超限返回 403 DELEGATION_LIMIT。返回 201，授权列表增加 memberCode、grantedBy。accessRequestId 为空标识手工记录。
 - `POST /access-requests/{requestId}/withdrawal` 无请求体，仅本人可撤回待审单。成功返回 200 及 WITHDRAWN 记录，已处理返回 409，其他人的申请返回 404。手工授权覆盖所有目标动作或文件依据变更时，保留 CLOSED 记录并标明原因。这两种状态都无审批人。列表可按两种新状态查询。
 
@@ -298,6 +299,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 文件版本和回收站
 
+- 工作台核对同一文件的两版 XLSX 时，分别请求 `GET /files/{fileId}/versions/{versionId}/download`。每次独立校验 VIEW 和 DOWNLOAD，并记录版本下载结果。两次均成功才在浏览器核对明细，单次失败清除差异。已经交付的版本仍保留真实下载审计。
 - `GET /files/{fileId}/versions` 返回从新到旧的版本数组。`POST /files/{fileId}/versions` 接收 multipart file、expectedCurrentVersionId、可选 note。`POST /files/{fileId}/versions/{versionId}/restorations` 接收 expectedCurrentVersionId 和可选 note。两种写入都返回 201，基准版本已变更返回 409 VERSION_CHANGED。restoreFromId 关联恢复来源。`GET /files/{fileId}/versions/{versionId}/download` 按当前查看与下载权限交付并记录 FILE_VERSION_DOWNLOAD。
 - `DELETE /files/{fileId}` 可传 expectedUpdatedAt，成功 204。非空目录返回 409 FOLDER_NOT_EMPTY。`GET /trash` 按本人、关键词和分页查询，purgeAt 为 null。`POST /trash/{fileId}/restorations` 接收原位置空对象或 parentId、可选 name 和 expectedDeletedAt。原目录不可用返回 409 DESTINATION_UNAVAILABLE。恢复不重新启用授权、邀请及申请资格。
 - 换版与回收的分享终止原因分别为 VERSION_CHANGED 和 FILE_TRASHED。旧链接领取和旧凭证交付均返回 410 SHARE_UNAVAILABLE。管理记录和审计保留内部业务编号。

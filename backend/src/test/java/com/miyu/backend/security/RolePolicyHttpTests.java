@@ -235,6 +235,12 @@ class RolePolicyHttpTests {
         var refreshed = response(post("/api/v1/auth/refresh").header("Origin", origin).cookie(original), 200);
         var current = refreshed.getCookie("refreshToken");
         assertThat(current != null && !current.getValue().equals(original.getValue())).isTrue();
+        // 续期与首次签发保持同样的浏览器约束，响应体中不提供续期凭据。
+        assertThat(current.isHttpOnly() && current.getSecure()).isTrue();
+        assertThat(current.getPath()).isEqualTo("/api/v1/auth");
+        assertThat(current.getAttribute("SameSite")).isEqualToIgnoringCase("Lax");
+        assertThat(refreshed.getHeader("Cache-Control")).contains("no-store");
+        assertThat(json.readTree(refreshed.getContentAsByteArray()).has("refreshToken")).isFalse();
         response(post("/api/v1/auth/refresh").header("Origin", origin).cookie(original), 401);
         String bearer = "Bearer " + json.readTree(refreshed.getContentAsByteArray()).get("accessToken").asString();
         response(get("/api/v1/me").header("Authorization", bearer), 200);

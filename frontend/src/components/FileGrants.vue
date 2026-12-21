@@ -4,6 +4,7 @@ import { api, ApiError, errorMessage, revoke, submitJson } from '../api/workflow
 import type { Acl, FileView, User } from '../api/workflow'
 import { useWorkspaceRead } from './workspaceRead'
 import GrantTerm from './GrantTerm.vue'
+import MemberAccessSummary from './MemberAccessSummary.vue'
 import type { Term } from './workflowLabels'
 import { deadlineFor, displayTime, grantStateText, memberLabel, permissionText } from './workflowLabels'
 
@@ -17,6 +18,8 @@ const expire = () => emit('sessionExpired')
 const { data: rows, error, busy: loading, read } = useWorkspaceRead<Acl[]>(expire)
 const { data: members, error: searchError, busy: searching, read: find, clear } = useWorkspaceRead<User[]>(expire)
 const adding = ref(false)
+const checking = ref(false)
+const inspected = ref<User>()
 const checked = ref(false)
 const selected = ref<User>()
 const query = ref('')
@@ -37,6 +40,7 @@ const existingDownload = computed(() => downloads.value.map(item => item.expires
 const restores = computed(() => !views.value ? existingDownload.value : undefined)
 const extra = computed(() => [...(views.value ? [] : ['VIEW']), ...(download.value && !downloads.value.length ? ['DOWNLOAD'] : [])])
 const name = (item: Acl) => memberLabel({ name: item.subjectName, memberCode: item.memberCode })
+const subjectOf = (item: Acl): User => ({ id: item.subjectId, name: item.subjectName, memberCode: item.memberCode })
 
 /** 撤权只结束这一项。按账号区分其余有效授权，不读取本账号无权查看的邀请。 */
 function effect(item: Acl) {
@@ -58,13 +62,28 @@ function search() {
 watch(query, clear)
 watch([selected, term, custom, download], () => { checked.value = false })
 function reset() {
-  adding.value = false
+  adding.value = checking.value = false
   selected.value = undefined
   query.value = ''
   term.value = 'default'
   custom.value = confirming.value = notice.value = ''
   checked.value = download.value = false
   clear()
+}
+
+/** 只收到邀请的成员没有直接授权行，允许从人员目录查找。核对和新增授权共用检索，但操作分开。 */
+function chooseMember(lookup: boolean) {
+  reset()
+  inspected.value = undefined
+  feedback.value = ''
+  checking.value = lookup
+  adding.value = !lookup
+  search()
+}
+function inspect(member: User) {
+  reset()
+  feedback.value = ''
+  inspected.value = member
 }
 
 /** 写入只发一次。发生超时或状态冲突时先显示文案、回读当前授权，绝不自动补发。 */
@@ -82,6 +101,7 @@ async function save(item?: Acl) {
   try {
     if (item) {
       await revoke(props.id, item.id)
+      inspected.value = subjectOf(item)
       feedback.value = '已撤销' + name(item) + '的这项授权。其他授权和收件人邀请单独生效。'
       if (item.subjectId === props.accountId) emit('accessChanged')
     } else if (subject) {
@@ -106,28 +126,33 @@ async function save(item?: Acl) {
   <section class="panel workflow-panel" aria-labelledby="acl-title">
     <div class="panel-heading">
       <h2 id="acl-title">文件授权</h2>
-      <button v-if="file && rows && !adding" class="secondary-button" :disabled="busy"
-        @click="adding = true; confirming = ''; feedback = ''; search()">新增限时授权</button>
+      <div v-if="rows && !adding && !checking" class="workflow-actions">
+        <button class="secondary-button" :disabled="busy" @click="chooseMember(true)">按成员核对</button>
+        <button v-if="file" class="secondary-button" :disabled="busy" @click="chooseMember(false)">新增限时授权</button>
+      </div>
     </div>
     <p v-if="file && !adding" class="muted">直接授权后，成员可在“授权给我的”中打开文件。撤销授权不影响独立邀请。</p>
-    <p v-if="!file">此入口仅核对和撤销直接授权，不读取文件正文。</p>
+    <p v-if="!file">此入口可核对直接授权和你发出的邀请，不读取文件正文。</p>
     <p v-if="error" class="notice" role="alert">{{ error }} <button class="secondary-button" @click="refresh">刷新授权列表</button></p>
     <p v-if="loading" role="status">正在核对授权…</p>
     <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
     <p v-if="feedback" class="success-notice" role="status">{{ feedback }}</p>
-    <div v-if="adding && file" class="grant-editor">
+    <MemberAccessSummary v-if="inspected && rows" :key="inspected.id" :file-id="id" :member="inspected" :busy="busy"
+      @close="inspected = undefined" @revoke-grant="save" @session-expired="expire"
+      @writing="active => { busy = active; confirming = ''; feedback = '' }" />
+    <div v-if="checking || (adding && file)" class="grant-editor">
       <form v-if="!selected" class="inline-form" @submit.prevent="search">
-        <label>授权成员<input v-model="query" type="search" placeholder="姓名或成员号" maxlength="100" /></label>
+        <label>{{ checking ? '核对成员' : '授权成员' }}<input v-model="query" type="search" placeholder="姓名或成员号" maxlength="100" /></label>
         <button class="secondary-button" :disabled="searching">查找成员</button>
       </form>
       <p v-if="searchError" class="notice" role="alert">{{ searchError }} <button class="secondary-button" @click="search">重试查找</button></p>
       <p v-else-if="searching" role="status">正在查找成员…</p>
       <div v-else-if="!selected && members" class="workflow-actions member-options">
         <button v-for="person in members.filter(person => person.id !== file?.owner.id)" :key="person.id"
-          class="secondary-button" @click="selected = person">{{ memberLabel(person) }}</button>
+          class="secondary-button" @click="checking ? inspect(person) : selected = person">{{ memberLabel(person) }}</button>
         <p v-if="members.every(person => person.id === file?.owner.id)">没有可选成员，请更换关键词。</p>
       </div>
-      <form v-if="selected" class="workflow-panel" @submit.prevent="save()">
+      <form v-if="selected && file" class="workflow-panel" @submit.prevent="save()">
         <div class="workflow-actions"><strong>{{ memberLabel(selected) }}</strong>
           <button type="button" class="secondary-button" :disabled="busy" @click="selected = undefined">换人</button></div>
         <div class="workflow-actions">
@@ -144,7 +169,7 @@ async function save(item?: Acl) {
           已了解补授查看后，原下载权会恢复，两个授权同时有效时可下载。原下载截止 {{ displayTime(restores) }}。</label>
         <button class="primary-button" :disabled="busy || !rows || !extra.length || (!!restores && !checked)">确认授权</button>
       </form>
-      <button class="secondary-button" :disabled="busy" @click="reset">取消授权操作</button>
+      <button class="secondary-button" :disabled="busy" @click="reset">{{ checking ? '取消核对' : '取消授权操作' }}</button>
     </div>
     <ul v-if="rows?.length" class="workflow-list">
       <li v-for="row in rows" :key="row.id">
@@ -160,7 +185,10 @@ async function save(item?: Acl) {
           <button class="secondary-button" :disabled="busy" @click="confirming = ''">取消</button>
           <button class="secondary-button" :disabled="busy" @click="save(row)">确认撤销授权</button>
         </div>
-        <button v-else-if="row.status === 'ACTIVE' && !adding" class="secondary-button" :disabled="busy" @click="confirming = row.id">撤销授权</button>
+        <div v-else-if="!adding && !checking" class="workflow-actions">
+          <button class="secondary-button" :disabled="busy" @click="inspect(subjectOf(row))">访问详情</button>
+          <button v-if="row.status === 'ACTIVE'" class="secondary-button" :disabled="busy" @click="confirming = row.id">撤销授权</button>
+        </div>
       </li>
     </ul>
     <p v-else-if="rows">暂无直接授权。</p>

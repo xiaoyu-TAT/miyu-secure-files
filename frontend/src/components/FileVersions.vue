@@ -4,6 +4,7 @@ import { api, ApiError, downloadVersion, errorMessage, submitJson } from '../api
 import type { FileVersion, FileView } from '../api/workflow'
 import { byteCount, displayTime, memberLabel } from './workflowLabels'
 import { useWorkspaceRead } from './workspaceRead'
+import VersionComparison from './VersionComparison.vue'
 
 /**
  * 明确展开后才请求历史。写入始终使用详情所显示的版本编号，遇到冲突要求刷新再选。
@@ -26,6 +27,12 @@ const receipt = ref('')
 const canWrite = computed(() => props.file.permissions.includes('EDIT') && props.canUpload)
 const stale = computed(() => !!versions.value && !versions.value.some(v => v.current && v.id === props.file.currentVersionId))
 const extension = computed(() => props.file.name.slice(props.file.name.lastIndexOf('.')))
+/** 排序副本用于默认选择最近两版。页面根据详情决定是否显示入口，最终以每次版本下载的校验为准。 */
+const comparable = computed(() => {
+  if (extension.value.toLowerCase() !== '.xlsx' || !props.file.permissions.includes('VIEW')
+    || !props.file.permissions.includes('DOWNLOAD')) return []
+  return (versions.value ?? []).filter(v => v.integrityStatus !== 'FAILED').sort((a, b) => b.number - a.number)
+})
 let active = true
 onBeforeUnmount(() => { active = false })
 
@@ -142,6 +149,9 @@ async function take(version: FileVersion) {
     <div id="version-list" v-show="open">
       <p v-if="loading" role="status">正在核对历史版本…</p>
       <p v-if="error" role="alert" class="notice">{{ error }} <button class="secondary-button" @click="load">重试读取版本</button></p>
+      <!-- 收起版本时卸载核对区，清空明细并中止在途读取。 -->
+      <VersionComparison v-if="open && !mode && !busy && !uncertain && !stale && comparable.length >= 2"
+        :key="file.id" :file-id="file.id" :versions="comparable" @session-expired="expired" @reload="emit('reload', $event)" />
       <ul v-if="versions" class="workflow-list">
         <li v-for="item in versions" :key="item.id">
           <div>

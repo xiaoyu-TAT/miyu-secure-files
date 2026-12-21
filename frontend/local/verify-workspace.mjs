@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
+import { baseline, kind, revision, workbook } from './xlsx-fixtures.mjs'
 
 const { firefox, chromium, webkit } = createRequire(resolve(process.env.MIYU_PLAYWRIGHT_DIR, 'package.json'))('playwright')
 const { port, roles, samples, catalog } = JSON.parse(readFileSync(0, 'utf8'))
@@ -242,6 +243,7 @@ async function exerciseFile(owner, reader, approver) {
   await button(viewRow,'撤销授权').click()
   await button(viewRow,'确认撤销授权').click()
   await owner.getByText(/的这项授权。其他授权/).waitFor()
+  await owner.getByRole('region',{name:'成员访问详情'}).getByText(/仅余下载授权，缺少查看权/).waitFor()
   // 下载授权仍在，但查看已撤销。必须拿旧页真正请求一次，不能只检查隐藏的按钮。
   const rejected = reader.waitForResponse(response => new URL(response.url()).pathname.endsWith('/download'))
   await button(reader,'下载文件').click()
@@ -483,6 +485,13 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await button(owner,'撤销授权').click()
   await button(owner,'确认撤销授权').click()
   await owner.getByText(/的这项授权。其他授权/).waitFor()
+  // 删除直接授权后立即回读。两份邀请共享同一额度，只有当前核对对象的已领期限可见。
+  stage = 'member_access_exhausted'
+  const summary = owner.getByRole('region',{name:'成员访问详情'})
+  await summary.getByText(/其他人发出的邀请不在查阅范围内/).waitFor()
+  await summary.getByText('预览邀请 · 领取次数已用尽').waitFor()
+  await summary.getByText(/已领凭证最晚有效至/).waitFor()
+  assert.equal(await summary.getByText(/学院审批员/).count(),0)
   await preview(member)
   await preview(colleague)
   if (folder) await member.getByRole('region',{name:'受邀分享'}).screenshot({
@@ -534,6 +543,7 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await button(owner,'撤销授权').click()
   await button(owner,'确认撤销授权').click()
   await owner.getByText(/的这项授权。其他授权/).waitFor()
+  await summary.getByText('下载邀请 · 可领取').waitFor()
   const attempt = member.waitForResponse(r => new URL(r.url()).pathname.endsWith('/download'))
   await button(member,'下载文件').click()
   // 回收再恢复已清除指定申请资格。此时与前面仍具备申请资格的 403 不同，
@@ -561,6 +571,15 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   await inbox.getByText('附件下载已开始。').waitFor()
   if (folder) await inbox.screenshot({path:resolve(folder,'invitation-download.png'), animations:'disabled'})
 
+  // 通过人员目录重新查询，即便成员没有有效的直接授权，仍能撤销当前个人邀请。
+  stage = 'member_access_revoke'
+  await button(owner,'按成员核对').click()
+  await owner.getByRole('button',{name:/^商科任课教师 · M/}).click()
+  await summary.getByText('下载邀请 · 领取次数已用尽').waitFor()
+  await button(summary,'撤销这份邀请').click()
+  await button(summary,'确认撤销这份邀请').click()
+  await summary.getByText('暂无你可撤销的有效邀请。').waitFor()
+  assert.equal(await button(summary,'撤销这份邀请').count(),0)
   stage = 'download_revoke_invitation'
   await link(owner,'我的分享').click()
   const downloadRow = owner.getByRole('listitem').filter({hasText:name}).filter({hasText:'允许下载'})
@@ -804,6 +823,52 @@ async function exerciseCampusCatalog() {
   assert.deepEqual(failures,[])
 }
 
+/** 在同一文件中上传两版合成对账单，核对页面差异，再由审计员逐条匹配请求号和版本号。 */
+async function exerciseXlsx(owner, auditor) {
+  stage = 'xlsx_upload'
+  const name = '合成收货对账单.xlsx'
+  const fixture = buffer => ({ name, mimeType: kind + '.sheet', buffer })
+  await link(owner, '文件工作台').click()
+  await button(owner, '上传文件').click()
+  await owner.locator('#upload-panel input[type=file]').setInputFiles(fixture(await workbook(baseline)))
+  await owner.getByLabel('文件密级', { exact: false }).first().selectOption('INTERNAL')
+  await owner.getByRole('checkbox', { name: '我已确认最终密级' }).check()
+  await button(owner, '上传').click()
+  await title(owner, name).waitFor()
+  const fileId = new URL(owner.url()).pathname.split('/').at(-1)
+  stage = 'xlsx_append'
+  await button(owner, '上传新版本').click()
+  await owner.locator('.version-form input[type=file]').setInputFiles(fixture(await workbook(revision, true)))
+  await owner.getByLabel('已核对权限和分享影响').check()
+  await button(owner, '确认上传新版本').click()
+  await owner.getByText(/已生成版本 2/).waitFor()
+  stage = 'xlsx_compare'
+  await button(owner, '查看版本').click()
+  const versions = [await owner.getByLabel('基准版本').inputValue(), await owner.getByLabel('对照版本').inputValue()]
+  assert.notEqual(versions[0], versions[1])
+  const deliveries = versions.map(id => owner.waitForResponse('**/files/' + fileId + '/versions/' + id + '/download'))
+  await button(owner, '开始核对').click()
+  await owner.getByText('新增 1 · 删除 1 · 改动 1 · 未变 1').waitFor()
+  const responses = await Promise.all(deliveries)
+  assert(responses.every(response => response.status() === 200))
+  const requests = responses.map(response => response.headers()['x-request-id'])
+  assert(requests.every(Boolean) && requests[0] !== requests[1])
+  stage = 'xlsx_audit'
+  await link(auditor, '事件检索').click()
+  await title(auditor, '事件检索').waitFor()
+  await auditor.getByLabel('检索审计记录').fill(fileId)
+  const records = auditor.waitForResponse(reply => {
+    const url = new URL(reply.url())
+    return url.pathname.endsWith('/audit-events') && url.searchParams.get('q') === fileId
+  })
+  await button(auditor, '检索').click()
+  const { items } = await (await records).json()
+  const entries = items.filter(event => event.action === 'FILE_VERSION_DOWNLOAD' && event.targetId === fileId)
+  assert.equal(entries.length, 2)
+  versions.forEach((id, i) => assert(entries.some(event => event.outcome === 'SUCCESS'
+    && event.versionId === id && event.requestId === requests[i])))
+}
+
 async function run() {
   if (catalog) return exerciseCampusCatalog()
   const owner = await workspace('owner','文件工作台')
@@ -835,6 +900,7 @@ async function run() {
   await button(owner,'查看正文').click()
   await owner.getByText('合成报价 第1版').waitFor()
   await exerciseUploadQueue(owner, pages.applicant)
+  await exerciseXlsx(owner, pages.auditor)
   stage = 'uncaught'
   assert.deepEqual(failures, [])
 }

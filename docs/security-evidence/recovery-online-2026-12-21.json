@@ -1,0 +1,26 @@
+{
+  "backendSha256": "397d2f77119b96e7eb89e2ab4a9a229880490b47689e808e5abc1f3a279d5f4c",
+  "mysqlImage": "mysql:8.4.13.1",
+  "discardedCandidate": {
+    "startUtc": "2026-12-21T09:01:38.392646+00:00",
+    "endUtc": "2026-12-21T09:01:38.770345+00:00",
+    "observedAppends": 4
+  },
+  "revocationObservedUtc": "2026-12-21T09:01:38.865389+00:00",
+  "database": {
+    "startUtc": "2026-12-21T09:01:39.189887+00:00",
+    "endUtc": "2026-12-21T09:01:39.547074+00:00",
+    "observedAppends": 5
+  },
+  "fileCopy": {
+    "startUtc": "2026-12-21T09:01:42.417797+00:00",
+    "endUtc": "2026-12-21T09:01:42.587584+00:00",
+    "observedAppends": 2
+  },
+  "restoredVersions": 15,
+  "excludedLaterVersions": 45,
+  "historicalEvents": 19,
+  "totalEvents": 36,
+  "revokedDownload": "403 ACL_REVOKED",
+  "cleaned": true
+}

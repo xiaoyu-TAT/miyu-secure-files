@@ -449,6 +449,54 @@ class FileWorkflowTests {
         }
     }
 
+    /** 在同一文件上改变历史条数和分享数。每次撤销一笔独立冗余授权，维持剩余分享可用。 */
+    @Test
+    void measuresCommittedRevocationsAndComparesHistoryReads(
+            @Autowired JdbcClient db, @Autowired com.miyu.backend.security.FileAccessPolicy access,
+            @Autowired com.miyu.backend.repository.ShareAuthorityRepository grants) {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID();
+        UUID creator = UUID.randomUUID(), recipient = UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            seed(fixtures, department, owner, creator, recipient, UUID.randomUUID());
+            UUID file = fileService.upload(call(owner), "计时合成.txt", new byte[]{'a'}, "INTERNAL", null).id();
+            var timing = new RevocationTiming(db, transaction, approvalService, access, grants,
+                    file, owner, creator, LocalDateTime.ofInstant(START, ZoneOffset.UTC));
+            Instant end = START.plusSeconds(3600);
+            for (String action : List.of("VIEW", "DOWNLOAD", "SHARE")) {
+                insertGrant(fixtures, file, owner, creator, action, START.minusSeconds(5), end);
+            }
+            int existing = 3;
+            var active = new java.util.ArrayList<UUID>();
+            for (int rows : List.of(16, 128)) {
+                // 填入已过期的历史和本轮将逐项撤销的十二笔授权，组内总行数保持不变。
+                for (int n = existing; n < rows - 12; n++) {
+                    insertGrant(fixtures, file, owner, creator, "VIEW", START.minusSeconds(600 + n), START.minusSeconds(30));
+                }
+                var targets = new java.util.ArrayList<UUID>();
+                for (int n = 0; n < 12; n++) {
+                    targets.add(insertGrant(fixtures, file, owner, creator, "VIEW", START.minusSeconds(1), end));
+                }
+                existing = rows;
+                int offset = 0;
+                for (int count : rows == 16 ? List.of(1, 12) : List.of(12, 1)) {
+                    while (active.size() > count) sharing.revoke(call(creator), active.removeLast());
+                    while (active.size() < count) {
+                        var input = new ShareService.Input(file, "INVITED", List.of(recipient),
+                                active.size() % 2 == 0 ? "DOWNLOAD" : "PREVIEW", end, null, true, null);
+                        active.add(sharing.create(call(creator), input).share().id());
+                    }
+                    timing.measure(rows, count, targets.subList(offset, offset + 6));
+                    offset += 6;
+                }
+            }
+        } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
     private static void seed(JdbcClient fixtures, UUID department, UUID owner, UUID applicant, UUID admin, UUID auditor) {
         fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成授权部')").param(department.toString()).update();
         addAccount(fixtures, department, owner, "EMPLOYEE");
@@ -776,6 +824,67 @@ class FileWorkflowTests {
                     return TIME.get();
                 }
             };
+        }
+    }
+
+    /** 同一员工分别收到所有者和受托人的邀请，核对每个管理者所能看到的范围、撤销与已领资格的边界。 */
+    @Test
+    void remainingAccessShowsOnlyMyInvitations(@Autowired FileAccessSummaryService summaries) {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), delegate = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID(), session = UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            seed(fixtures, department, owner, delegate, recipient, UUID.randomUUID());
+            var file = fileService.upload(call(owner), "合成核对单.txt", new byte[] {65}, "INTERNAL", null).id();
+            Instant end = START.plusSeconds(3600);
+            for (String action : List.of("VIEW", "SHARE", "DOWNLOAD", "MANAGE_ACL")) {
+                insertGrant(fixtures, file, owner, delegate, action, START.minusSeconds(1), end);
+            }
+            var view = insertGrant(fixtures, file, owner, recipient, "VIEW", START.minusSeconds(1), end);
+            var download = insertGrant(fixtures, file, owner, recipient, "DOWNLOAD", START.minusSeconds(1), end);
+            insertGrant(fixtures, file, owner, recipient, "VIEW", START.minusSeconds(1), START);
+            var input = new ShareService.Input(file, "INVITED", List.of(recipient), "DOWNLOAD", end, 1, true, null);
+            var mine = sharing.create(call(owner), input);
+            var theirs = sharing.create(call(delegate), input);
+            rejected(() -> summaries.read(call(recipient), file, recipient), 403, "FORBIDDEN");
+            var initial = summaries.read(call(owner), file, recipient);
+            assertThat(initial.scope()).isEqualTo("OWN_INVITATIONS_ONLY");
+            assertThat(initial.directGrants()).hasSize(2);
+            assertThat(initial.invitations()).singleElement().satisfies(invitation -> {
+                assertThat(invitation.shareId()).isEqualTo(mine.share().id());
+                assertThat(invitation.canRedeem()).isTrue();
+                assertThat(invitation.ticketUntil()).isNull();
+            });
+
+            // 只撤销查看，仍保留可独立撤销的下载授权。已领资格最多到登录会话结束。
+            approvalService.revoke(call(owner), file, view);
+            var sessionEnd = START.plusSeconds(60);
+            byte[] marker = new byte[32];
+            new SecureRandom().nextBytes(marker);
+            fixtures.sql("""
+                    INSERT INTO account_sessions (id, account_id, refresh_token_hash, created_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """).params(session.toString(), recipient.toString(), marker, LocalDateTime.ofInstant(START, ZoneOffset.UTC),
+                    LocalDateTime.ofInstant(sessionEnd, ZoneOffset.UTC)).update();
+            sharing.redeem(call(recipient), session, mine.linkToken(), null);
+            var remaining = summaries.read(call(owner), file, recipient);
+            assertThat(remaining.directGrants()).singleElement().satisfies(row -> assertThat(row.id()).isEqualTo(download));
+            assertThat(remaining.invitations()).singleElement().satisfies(invitation -> {
+                assertThat(invitation.canRedeem()).isFalse();
+                assertThat(invitation.ticketUntil()).isEqualTo(sessionEnd);
+            });
+            TIME.set(sessionEnd);
+            assertThat(summaries.read(call(owner), file, recipient).invitations()).isEmpty();
+            assertThat(summaries.read(call(delegate), file, recipient).invitations()).singleElement()
+                    .satisfies(invitation -> assertThat(invitation.shareId()).isEqualTo(theirs.share().id()));
+            sharing.revokeInvitation(call(delegate), theirs.share().id(), recipient);
+            assertThat(summaries.read(call(delegate), file, recipient).invitations()).isEmpty();
+            assertThat(summaries.read(call(delegate), file, recipient).directGrants()).hasSize(1);
+        } finally {
+            TIME.set(START);
+            fixtures.sql("DELETE FROM account_sessions WHERE id=?").param(session.toString()).update();
+            cleanup(fixtures, department, owner);
         }
     }
 }

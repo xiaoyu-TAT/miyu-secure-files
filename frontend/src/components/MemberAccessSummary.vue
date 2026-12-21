@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api, ApiError, errorMessage, revokeShare } from '../api/workflow'
+import type { Acl, User } from '../api/workflow'
+import { memberLabel, permissionText } from './workflowLabels'
+import { useWorkspaceRead } from './workspaceRead'
+
+/** 只接收服务端按文件、成员和当前管理者筛出的访问记录。换人时由父组件重新挂载，清空确认与旧结果。 */
+interface Invitation {
+  shareId: string
+  permission: 'PREVIEW' | 'DOWNLOAD'
+  expiresAt: string
+  canRedeem: boolean
+  ticketUntil: string | null
+}
+interface Summary {
+  subjectId: string
+  scope: 'OWN_INVITATIONS_ONLY'
+  directGrants: Acl[]
+  invitations: Invitation[]
+}
+const props = defineProps<{ fileId: string; member: User; busy: boolean }>()
+const emit = defineEmits<{ close: []; sessionExpired: []; revokeGrant: [item: Acl]; writing: [active: boolean] }>()
+const { data, read, error, busy: loading } = useWorkspaceRead<Summary>(() => emit('sessionExpired'))
+const confirming = ref('')
+const notice = ref('')
+const failure = ref('')
+const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' })
+const format = (date: string | number) => clock.format(new Date(date))
+const invitationLabel = (item: Invitation) => item.permission === 'DOWNLOAD' ? '下载邀请' : '预览邀请'
+
+/** 查看与下载可以来自两笔不同授权，能直接下载的截止时间取两项覆盖的交集。页面只解释已有资格。 */
+const direct = computed(() => {
+  const rows = data.value?.directGrants ?? []
+  const until = (action: string) => Math.max(...rows.filter(row => row.permissions.includes(action))
+    .map(row => Date.parse(row.expiresAt)))
+  const view = until('VIEW')
+  const download = until('DOWNLOAD')
+  if (!Number.isFinite(view)) {
+    if (Number.isFinite(download)) return '仅余下载授权，缺少查看权，当前无法直接下载。'
+    return rows.length ? '现有授权未包含查看权。' : '暂无有效的直接授权。'
+  }
+  if (!Number.isFinite(download)) return '可直接查看至 ' + format(view)
+  return '可直接查看至 ' + format(view) + '，下载至 ' + format(Math.min(view, download))
+})
+
+function refresh() {
+  confirming.value = ''
+  const endpoint = '/files/' + encodeURIComponent(props.fileId) + '/access-summary?subjectId=' + encodeURIComponent(props.member.id)
+  return read(signal => api<Summary>(endpoint, { signal }))
+}
+onMounted(refresh)
+
+/** 总是指明该名收件人，只撤回其个人邀请。结果不明时重新读取，避免重复发送操作。 */
+async function withdraw(item: Invitation) {
+  if (props.busy || !props.member.id || confirming.value !== item.shareId) return
+  emit('writing', true)
+  notice.value = failure.value = ''
+  try {
+    await revokeShare(item.shareId, props.member.id)
+    notice.value = '已撤销这份邀请。其他收件人的邀请和该成员的直接授权保留。'
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) return emit('sessionExpired')
+    failure.value = cause instanceof ApiError && cause.status < 500 ? errorMessage(cause) : '撤销结果尚未确认，请核对刷新后的邀请。'
+  } finally { emit('writing', false) }
+  await refresh()
+}
+</script>
+
+<template>
+  <section class="member-access" aria-label="成员访问详情">
+    <div class="panel-heading">
+      <h3>{{ memberLabel(member) }} 的访问方式</h3>
+      <div class="workflow-actions">
+        <button class="secondary-button" :disabled="busy || loading" @click="refresh">刷新访问方式</button>
+        <button class="secondary-button" :disabled="busy" @click="emit('close')">收起</button>
+      </div>
+    </div>
+    <p class="muted">仅列出该成员的有效直接授权和你发出的有效邀请。其他人发出的邀请不在查阅范围内。取件时系统会再次核验权限。</p>
+    <p v-if="loading" role="status">正在核对访问方式…</p>
+    <p v-if="error" class="notice" role="alert">{{ error }}</p>
+    <p v-if="notice" class="success-notice" role="status">{{ notice }}</p>
+    <p v-if="failure" class="notice" role="alert">{{ failure }}</p>
+    <template v-if="data && data.subjectId === member.id && data.scope === 'OWN_INVITATIONS_ONLY'">
+      <strong>直接授权</strong>
+      <p>{{ direct }}</p>
+      <ul v-if="data.directGrants.length" class="workflow-list" aria-label="有效直接授权">
+        <li v-for="grant in data.directGrants" :key="grant.id">
+          <div class="entry">
+            <span>{{ permissionText(grant.permissions) }} · {{ grant.accessRequestId ? '申请批准' : '手工授权' }}</span>
+            <small>截止 {{ format(grant.expiresAt) }} · 授权编号 {{ grant.id }}</small>
+          </div>
+          <div v-if="confirming === grant.id" class="workflow-actions">
+            <p>撤销这笔{{ permissionText(grant.permissions) }}授权？其他直接授权和收到的邀请仍单独生效。</p>
+            <button class="secondary-button" :disabled="busy" @click="confirming = ''">取消</button>
+            <button class="secondary-button" :disabled="busy" @click="emit('revokeGrant', grant)">确认撤销这笔授权</button>
+          </div>
+          <button v-else class="secondary-button" :disabled="busy" @click="confirming = grant.id">撤销这笔授权</button>
+        </li>
+      </ul>
+      <strong>我发出的邀请</strong>
+      <p v-if="!data.invitations.length">暂无你可撤销的有效邀请。</p>
+      <ul v-else class="workflow-list" aria-label="我的有效邀请">
+        <li v-for="item in data.invitations" :key="item.shareId">
+          <div class="entry">
+            <span>{{ invitationLabel(item) }} · {{ item.canRedeem ? '可领取' : '领取次数已用尽' }}</span>
+            <span v-if="item.ticketUntil">已领凭证最晚有效至 {{ format(item.ticketUntil) }}</span>
+            <small>邀请截止 {{ format(item.expiresAt) }} · 分享编号 {{ item.shareId }}</small>
+          </div>
+          <div v-if="confirming === item.shareId" class="workflow-actions">
+            <p>撤销该成员的这份{{ invitationLabel(item) }}？已领取的凭证也会失效。</p>
+            <button class="secondary-button" :disabled="busy" @click="confirming = ''">取消</button>
+            <button class="secondary-button" :disabled="busy" @click="withdraw(item)">确认撤销这份邀请</button>
+          </div>
+          <button v-else class="secondary-button" :disabled="busy" @click="confirming = item.shareId">撤销这份邀请</button>
+        </li>
+      </ul>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.member-access, .entry { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.member-access { padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.member-access h3, .member-access p { margin: 0; }
+.member-access strong { margin-top: 8px; }
+.entry { flex: 1 1 20rem; }
+</style>

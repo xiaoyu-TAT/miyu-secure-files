@@ -2,7 +2,23 @@
 
 [项目介绍](../README.md) · [复验步骤](local-development.md#隔离验证) · [接口契约](api-contract.md)
 
-## 当前构建
+## 2026 年 12 月 21 日文件交接复验
+
+Java 21、MySQL 8.4.13、ClamAV 和 Firefox 均在本机运行，使用临时数据库、临时证书和合成文件。后端源码及测试摘要前 12 位为 `397d2f77119b`，前端入口为 `index-CBquJ56y.js`。复验使用[本机脚本](../backend/local/security_check.py)，通过 `--json` 导出分组计数、实际执行的测试名及耗时。
+
+| 检查 | 结果 |
+| --- | --- |
+| 接口 | OpenAPI 0.2.27 共 93 项，已接入 67 项，规划中 26 项。控制器与操作表一致，633 处本地引用均已解析 |
+| 后端 | [关闭本机分级](security-evidence/backend-2026-12-21.json)与[启用本机分级](security-evidence/backend-model-2026-12-21.json)两批各通过 280 项常规回归和 5 项传输与数据库检查，均无失败、错误或跳过。两批用例重叠 |
+| 工作台 | 类型检查、生产构建和 Firefox 两阶段真实 HTTPS 演练通过。核对[撤权后其余访问方式](member-access-summary.md)及[两版 XLSX](xlsx-comparison.md)，两次文件交付与审计的版本和请求编号分别一致 |
+| 撤权 | 16 或 128 条历史，1 或 12 条有效分享。12 条分享的历史读取由 12 次降为 1 次，逐条判断一致。接续和中断另有独立断言 |
+| 持续写入 | [同版恢复记录](security-evidence/recovery-online-2026-12-21.json)中 15 版内容与 19 条历史审计逐一吻合。排除恢复点后的 45 版，已撤权收件人仍收到 `403 ACL_REVOKED` |
+
+[计时夹具](../backend/src/test/java/com/miyu/backend/service/RevocationTiming.java)每组预热一次再取五次中位数。关闭本机分级时，128 条历史与 12 条分享的组合下，逐条和复用两种方式读取历史的中位数分别为 15.235、1.232 毫秒。另测实际撤权服务含事务提交的中位数为 13.268 毫秒。两段计时不能相加，未模拟锁竞争。
+
+验证码请求的来源校验、会话续期时的凭据保护和私人目录权限均已核实。每项均有正常与拒绝结果，测试入口见 JSON 中的 `regression.functionalChecks`。结论限于本次受测版本和列明的场景，原专项记录按批次保留。
+
+## 2026 年 12 月 20 日论文试验基线
 
 2026 年 12 月 20 日在 macOS 使用独立 MySQL 8.4.13、临时 HTTPS 证书、合成账号和文件复验。后端源码摘要前 12 位为 `2cd52bb84198`，前端入口为 `index-B6k3wjJW.js`，迁移至 V19。[脱敏结果](security-evidence/release-2026-12-20.json)仅保留构建、计数和判定。
 
