@@ -27,11 +27,14 @@ ROOT = check_contract.ROOT
 BACKEND = ROOT / 'backend'
 FRONTEND = ROOT / 'frontend'
 BROWSER = 'frontend/local/verify-workspace.mjs'
+FIXTURE = 'frontend/local/xlsx-fixtures.mjs'
+ZIP = '@zip.js/zip.js'
+ZIP_DIR = 'frontend/node_modules/' + ZIP
 JAVA = 'backend/src/test/java/com/miyu/backend/security'
 MVC = {'RolePolicyHttpTests': 'expectedStatus', 'ContentSecurityTests': 'expected', 'KnowledgeMenuAcceptance': 'expected'}
 SCRIPTS = ('backend/local/security_check.py', 'backend/local/workspace_check.py', 'backend/local/recovery/drill.py',
            'backend/local/https/prepare.sh', 'backend/local/mysql/compose.yaml', 'backend/local/mysql/up.sh',
-           'backend/local/mysql/init-users.sh', BROWSER)
+           'backend/local/mysql/init-users.sh', BROWSER, FIXTURE, 'frontend/package.json', 'frontend/package-lock.json')
 
 
 def check(ok, name):
@@ -52,6 +55,64 @@ def dist(base):
     """取实际前端静态文件名及内容摘要，忽略 Finder 目录属性。"""
     return {p.relative_to(base).as_posix(): sha(p) for p in sorted(base.rglob('*'))
             if p.is_file() and p.name != '.DS_Store' and not p.name.startswith('._')}
+
+
+def zip_snapshot(root):
+    """从项目声明、锁文件和已安装包交叉核对版本。仅汇总代码目录，拒绝指向外部的链接。"""
+    package = root / ZIP_DIR
+    manifest = json.loads((root / 'frontend/package.json').read_text())
+    locked = json.loads((root / 'frontend/package-lock.json').read_text())['packages']
+    version = locked['node_modules/' + ZIP]['version']
+    check(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
+          and manifest['dependencies'][ZIP] == locked['']['dependencies'][ZIP] == version, 'zipLock')
+    check(package.is_dir() and package.resolve() == root.resolve() / ZIP_DIR, 'zipPath')
+    digest = hashlib.sha256()
+    files = 0
+    for path in sorted(package.rglob('*')):
+        check(not path.is_symlink() and (path.is_file() or path.is_dir()), 'zipEntry')
+        if path.is_file():
+            digest.update(path.relative_to(package).as_posix().encode() + b'\0')
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            files += 1
+    installed = json.loads((package / 'package.json').read_text())
+    check(installed['name'] == ZIP and installed['version'] == version, 'zipVersion')
+    return dict(name=ZIP, version=version, files=files, sha256=digest.hexdigest())
+
+
+def stage_scripts(tmp):
+    """只在完整观察流程准备前端依赖。独立 MVC 样例调用 instrument 时无需 Node 或浏览器。"""
+    sources = {rel: sha(ROOT / rel) for rel in SCRIPTS}
+    dependency = zip_snapshot(ROOT)
+    for rel in SCRIPTS:
+        (tmp / rel).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copy2(ROOT / rel, tmp / rel)
+    check(sources == {rel: sha(tmp / rel) for rel in SCRIPTS}, 'scriptCopy')
+    # 复制一个已安装的包，不链接原项目 node_modules，也不在临时环境重新联网安装。
+    shutil.copytree(ROOT / ZIP_DIR, tmp / ZIP_DIR, symlinks=True)
+    copied = zip_snapshot(tmp)
+    check(copied == dependency, 'zipCopy')
+    # 在启动数据库之前使用真实 ESM 解析器生成内存中的合成工作簿。只接受副本中的解析路径，
+    # 避免测试目录上层恰好装有同名包时掩盖缺失。此处不会加载 Playwright 或访问业务接口。
+    probe = """
+import assert from 'node:assert/strict'
+import { workbook, baseline, revision } from './xlsx-fixtures.mjs'
+const entry = '@zip.js/zip.js/lib/zip-core-native.js'
+assert.equal(import.meta.resolve(entry), new URL('../node_modules/' + entry, import.meta.url).href)
+for (const bytes of [await workbook(baseline), await workbook(revision, true)]) {
+  assert.equal(bytes.readUInt32LE(0), 0x04034b50)
+}
+"""
+    result = subprocess.run(['node', '--input-type=module', '-e', probe], cwd=(tmp / FIXTURE).parent,
+                            env={'PATH': os.environ['PATH']}, capture_output=True, timeout=30)
+    check(result.returncode == 0, 'xlsxFixture')
+    return sources, dict(source=dependency, copy=copied)
+
+
+def check_inputs(tmp, sources, dependency, browser):
+    """运行完成前再次核对两端，只有临时浏览器入口允许存在已记录的被动计数改动。"""
+    check(sources == {rel: sha(ROOT / rel) for rel in SCRIPTS}, 'sourceChanged')
+    check({**sources, BROWSER: browser} == {rel: sha(tmp / rel) for rel in SCRIPTS}, 'copyChanged')
+    check(zip_snapshot(ROOT) == dependency['source'] == dependency['copy'] == zip_snapshot(tmp), 'zipChanged')
 
 
 def operations():
@@ -77,8 +138,8 @@ def operations():
 def instrument(tmp, routes):
     """仅在临时副本增加计数。保持原有请求、同源限制与断言不变。
 
-    MockMvc 的三个 JSON 助手都在 perform 后立即断言具体 HTTP 状态，记录的是断言目标，
-    为防止把预期当实测，仅原回归全部通过才输出。独立调用 perform 的用例留在单测汇总内。
+    MockMvc 在原有状态断言通过后读取实际响应，覆盖三个通用助手和成员汇总拒绝助手。
+    其他直接调用 perform 的用例留在单测汇总内，不把预设状态或未完成的请求记成实测。
     浏览器改为直接监听原有页面的 response 事件，不保存地址和请求参数，且不增加跳转或重试。
     """
     patterns = [(op, spec['method'], '^/api/v1' + re.sub(r'\{\w+\}', '[^/]+', spec['path']) + '$')
@@ -94,7 +155,7 @@ final class ContractCounts {
     static final String[][] operations = {
 @@ROWS@@
     };
-    static synchronized void note(String suite, String method, String path, int expected) {
+    static synchronized void note(String suite, String method, String path, int status) {
         String matched = "OTHER";
         for (var row : operations) {
             if (row[1].equals(method) && path.matches(row[2])) {
@@ -103,7 +164,7 @@ final class ContractCounts {
             }
         }
         try {
-            Files.writeString(Path.of(@@FOLDER@@, suite), matched + " " + expected + System.lineSeparator(),
+            Files.writeString(Path.of(@@FOLDER@@, suite), matched + " " + status + System.lineSeparator(),
                   StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (java.io.IOException failure) {
             throw new IllegalStateException("Counter write");
@@ -116,13 +177,26 @@ final class ContractCounts {
     for suite, expected in MVC.items():
         f = tmp / JAVA / (suite + '.java')
         original = f.read_text()
-        anchor = 'http.perform(request.secure(true)'
-        check(original.count(anchor) == 1 and
-              '.andExpect(status().is(' + expected + ')).andReturn()' in original.split(anchor)[1].split(';\n')[0],
-              'mvcHelper')
-        note = ('.with(sample -> { ContractCounts.note("' + suite + '", sample.getMethod(), '
-                'sample.getRequestURI(), ' + expected + '); return sample; })')
-        f.write_text(original.replace(anchor, anchor + note))
+        anchors = ['http.perform(request.secure(true)']
+        if suite == 'ContentSecurityTests':
+            # 只纳入成员汇总拒绝助手，其他同样调用 http.perform(request) 的读取路径不能重复计数。
+            anchors.append('private void summaryDenied(')
+        assertion = '.andExpect(status().is(' + expected + '))'
+        note = ('.andDo(observedCall -> ContractCounts.note("' + suite + '", '
+                'observedCall.getRequest().getMethod(), observedCall.getRequest().getRequestURI(), '
+                'observedCall.getResponse().getStatus()))')
+        for anchor in anchors:
+            check(original.count(anchor) == 1, 'mvcHelper')
+            position = original.index(anchor)
+            if anchor.startswith('private'):
+                helper = original[position:].split('\n    }', 1)[0]
+                check(helper.count('http.perform(request)') == 1, 'mvcDenied')
+                position = original.index('http.perform(request)', position)
+            expression = original[position:].split(';\n', 1)[0]
+            check(expression.count(assertion + '.andReturn()') == 1, 'mvcStatus')
+            offset = position + expression.index(assertion) + len(assertion)
+            original = original[:offset] + note + original[offset:]
+        f.write_text(original)
     browser = tmp / BROWSER
     content = browser.read_text()
     anchor = "page.on('response', response => { if (response.status() >= 500) failures.push('server') })"
@@ -158,6 +232,13 @@ def read_counts(file, routes):
             for name in sorted({op for op, _ in rows})}
 
 
+def check_summary_counts(counts):
+    """原用例含三次授权状态核对、两次输入拒绝，以及未登录、无权和资源不存在各一次。"""
+    minimum = {'200': 3, '400': 2, '401': 1, '403': 1, '404': 1}
+    observed = counts.get('getFileAccessSummary', {})
+    check(all(observed.get(code, 0) >= value for code, value in minimum.items()), 'summaryCounts')
+
+
 def replay(tmp):
     """对照原始副本，复跑与读取严格分离。一个批次异常时不输出部分计数。"""
     report, routes = operations()
@@ -165,18 +246,18 @@ def replay(tmp):
     check('MIYU_PLAYWRIGHT_DIR' in env and Path(env['MIYU_PLAYWRIGHT_DIR']).is_absolute(), 'browserPath')
     playwright = Path(env['MIYU_PLAYWRIGHT_DIR']) / 'node_modules/playwright/package.json'
     backend = tmp / 'backend'
-    for rel in (*SCRIPTS, 'backend/pom.xml'):
-        (tmp / rel).parent.mkdir(exist_ok=True, parents=True)
-        shutil.copy2(ROOT / rel, tmp / rel)
+    sources, dependency = stage_scripts(tmp)
+    shutil.copy2(BACKEND / 'pom.xml', backend / 'pom.xml')
     shutil.copytree(BACKEND / 'src', backend / 'src')
     shutil.copytree(FRONTEND / 'dist', tmp / 'frontend/dist')
     build = fingerprint(backend)
     result = dict(startedAt=now(), backendSha256=build, controllerPaths=report['controllerPaths'],
                   frontend=dist(tmp / 'frontend/dist'), playwright=json.loads(playwright.read_text())['version'],
-                  sourceSha256={p: sha(tmp / p) for p in SCRIPTS}, observerSha256=sha(Path(__file__)),
+                  sourceSha256=sources, xlsxDependency=dependency, observerSha256=sha(Path(__file__)),
                   openapiSha256=sha(ROOT / 'docs/openapi.yaml'), runs=[])
     instrument(tmp, routes)
     result['instrumentedTestsSha256'] = fingerprint(backend)
+    result['instrumentedBrowserSha256'] = sha(tmp / BROWSER)
     # 前后两次工作台运行分离临时库。服务脚本已有动态端口、回环限制、脱敏输出和 finally 资源回收。
     variants = [
         ('mvc', ['backend/local/security_check.py', '--json'], [('RolePolicyHttpTests', 'RolePolicyHttpTests'),
@@ -201,9 +282,14 @@ def replay(tmp):
             file = tmp / 'counters' / name
             summary['counts'][label] = read_counts(file, routes)
             file.unlink()
+        if phase == 'mvc':
+            # 成员汇总必须出现实际的正常和拒绝响应。其他操作、浏览器计数或仅有通过总数不能补位。
+            check_summary_counts(summary['counts']['ContentSecurityTests'])
         result['runs'].append(summary)
         print('计数完成', phase, file=sys.stderr, flush=True)
-    check(build == fingerprint(BACKEND) and dist(FRONTEND / 'dist') == result['frontend'], 'buildChanged')
+    check_inputs(tmp, sources, dependency, result['instrumentedBrowserSha256'])
+    check(build == fingerprint(BACKEND) and fingerprint(backend) == result['instrumentedTestsSha256']
+          and dist(FRONTEND / 'dist') == result['frontend'] == dist(tmp / 'frontend/dist'), 'buildChanged')
     return result
 
 

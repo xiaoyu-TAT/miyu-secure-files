@@ -165,8 +165,19 @@ class ControlExamples {
         send(member, delete(recipient), 404);
         assertThat(send(owner, get(item), 200).has("url")).isFalse();
         send(owner, delete(recipient), 204);
+        // 分享仍有效但个人邀请已撤销。实际发起领取，不能用检查链接的 GET 结果代替兑换拒绝。
+        String redeem = invitation + "/sessions";
+        var refused = send(member, post(redeem).contentType("application/json").content("{}"), 403);
+        assertThat(refused.path("code").asString()).isEqualTo("SHARE_INVITATION_REVOKED");
+        assertThat(refused.has("accessTicket")).isFalse();
+        assertThat(send(owner, get(item), 200).get("usedAccessCount").asLong()).isZero();
         send(owner, delete(item), 204);
         send(member, get(invitation), 410);
+        // 整条分享关闭后，整体终止优先于个人撤销。两次拒绝都不能签发临时凭证。
+        var closed = send(member, post(redeem).contentType("application/json").content("{}"), 410);
+        assertThat(closed.path("code").asString()).isEqualTo("SHARE_UNAVAILABLE");
+        assertThat(closed.path("details").path("status").asString()).isEqualTo("REVOKED");
+        assertThat(closed.has("accessTicket")).isFalse();
         send(owner, delete(API + "/files/" + file), 204);
     }
 

@@ -103,7 +103,7 @@ python3 -IB backend/local/antivirus/runtime.py verify
 
 ## 隔离验证
 
-以下为可选的本机开发检查。先完成一次 HTTPS 构建，准备 Python 3.12、Maven 本地缓存和项目 MySQL 镜像。数据库测试使用一次性数据和随机端口。各环境验证范围见[本地验收](security-acceptance.md)。
+先看[统一验证与任务交接](verification.md)。在干净副本准备好前端依赖之后，运行 `./verify.sh quick` 检查构建与规则。后续可选用下列单项命令定位问题。数据库和 HTTPS 复验使用一次性数据、动态回环端口及本机测试依赖，按需准备 Docker、ClamAV 和 Maven 离线缓存。请使用 Python 3.12，旧版 Python 无法解析部分 UTC 请求时间。各环境验证范围见[本地验收](security-acceptance.md)。
 
 ```sh
 python3 -B backend/local/security_check.py --json
@@ -127,16 +127,11 @@ python3 -B backend/local/assessment/remediation.py --check
 export MIYU_PLAYWRIGHT_DIR="$(mktemp -d)"
 npm --prefix "$MIYU_PLAYWRIGHT_DIR" install --no-save --no-package-lock --no-audit --no-fund playwright@1.65.2
 "$MIYU_PLAYWRIGHT_DIR/node_modules/.bin/playwright" install firefox
-npm --prefix frontend run build
-python3 -B backend/local/workspace_check.py
-python3 -B backend/local/workspace_check.py --catalog
-python3 -IB backend/local/assessment/flow.py
-for check in file-workspace sharing-knowledge workspace-boundaries role-workspaces homepage upload-classification; do
-  node "frontend/local/verify-$check.mjs" || break
-done
+./verify.sh browser
+./verify.sh knowledge
 ```
 
-`flow.py` 通过五个合成岗位复验分次审批、撤权、受邀下载和审计，截图只保存在本机的 `.local/supplement-app/`。
+普通浏览器验收包含七组受控响应和真实 Firefox 工作台，任一失败均使整体退出非零。只需要定位真实工作台时，使用 `python3 -B backend/local/workspace_check.py`。
 
 `--catalog` 使用合成资料验证知识库目录、五个岗位的管理和阅读权限、本地问答与引用，并核对撤销成员资格后旧引用返回 404。该检查不会调用外部搜索。安装对应浏览器后，工作台脚本还支持 `--browser chromium` 和 `--browser webkit`。
 
@@ -144,14 +139,17 @@ done
 
 基础工作台继续使用上面的跨平台启动步骤。macOS 已安装 Xcode 和 Core ML 编译器时，可在项目根目录用 `MIYU_LOCAL_CLASSIFIER=true ./start.sh https` 显式开启合成 TXT 模型。选择内置样例，点击“用本机模型分析”，采用或调整后仍需勾选确认。模型未启用或暂不可用时可手动分级。普通文件不交给模型。
 
-以下三项在一次性库中分别验证真实模型、同文件恢复和浏览器确认。先完成上方工具准备，保留同一终端的 Playwright 环境变量。分类器准备只依赖本机 SDK 和内置训练样本。
+以下各项在一次性库中分别验证真实模型、同文件恢复、浏览器确认及分次审批交接。先完成上方工具准备，保留同一终端的 Playwright 环境变量。分类器准备只依赖本机 SDK 和内置训练样本。
 
 ```sh
 /bin/bash backend/local/classification/prepare.sh
 python3 -B backend/local/security_check.py --json --with-model
 python3 -I -B backend/local/recovery/journey.py
 python3 -B backend/local/workspace_check.py --classification
+python3 -IB backend/local/assessment/flow.py --discard-images
 ```
+
+`flow.py` 实际操作本机分级、审批、撤权、分享、审计和注销。使用 `--discard-images` 仍核对八张合成截图，完成后自动清理。去掉该选项时它会写入本机 `.local/supplement-app/` 的同名文件。
 
 可将 `MIYU_BROWSER_EVIDENCE_DIRECTORY` 设为项目 `output/playwright/` 下的新目录，在隔离工作台保存合成截图。复验不要覆盖已有批次。真实浏览器使用合成会话，证书信任和主机名由单独的 Java 客户端校验。
 

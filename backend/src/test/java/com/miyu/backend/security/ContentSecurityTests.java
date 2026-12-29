@@ -245,6 +245,84 @@ class ContentSecurityTests {
         assertThat(changed.path("requestApplicant").isNull()).isTrue();
     }
 
+    /** 通过真实控制器和数据库检查授权管理范围。直接授权和本人邀请可分别撤销，响应不得夹带领取凭据。 */
+    @Test
+    void enforcesMemberAccessSummaryContract() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成成员核对.txt", BODY, "INTERNAL", reader);
+        var issuer = login(owner);
+        var recipient = login(reader);
+        var grant = approvalService.grant(call(owner), file.id(), reader, false, EXPIRY, null);
+        var invitation = invite("PREVIEW");
+        String path = "/api/v1/files/" + file.id() + "/access-summary";
+        String member = reader.toString();
+        var summary = send(issuer, get(path).param("subjectId", member), 200);
+        assertThat(summary.propertyNames()).containsExactlyInAnyOrder("subjectId", "scope", "directGrants", "invitations");
+        assertThat(summary.path("subjectId").asString()).isEqualTo(member);
+        assertThat(summary.path("scope").asString()).isEqualTo("OWN_INVITATIONS_ONLY");
+        var grants = summary.path("directGrants");
+        assertThat(grants.isArray() && grants.size() == 1).isTrue();
+        var row = grants.get(0);
+        assertThat(row.propertyNames()).containsExactlyInAnyOrder("id", "subjectId", "subjectType", "subjectName",
+                "memberCode", "grantedBy", "permissions", "source", "sourceFileId", "inheritable", "status",
+                "accessRequestId", "createdAt", "revokedAt", "expiresAt");
+        assertThat(row.path("id").asString()).isEqualTo(grant.id().toString());
+        assertThat(row.path("subjectId").asString()).isEqualTo(member);
+        assertThat(row.path("grantedBy").propertyNames()).containsExactlyInAnyOrder("id", "name", "memberCode");
+        assertThat(row.path("grantedBy").path("id").asString()).isEqualTo(owner.toString());
+        assertThat(row.path("permissions").get(0).asString()).isEqualTo("VIEW");
+        assertThat(row.path("status").asString()).isEqualTo("ACTIVE");
+        var invitations = summary.path("invitations");
+        assertThat(invitations.isArray() && invitations.size() == 1).isTrue();
+        var item = invitations.get(0);
+        assertThat(item.propertyNames()).containsExactlyInAnyOrder("shareId", "permission", "expiresAt", "canRedeem", "ticketUntil");
+        assertThat(item.path("shareId").asString()).isEqualTo(invitation.id.toString());
+        assertThat(item.path("permission").asString()).isEqualTo("PREVIEW");
+        assertThat(Instant.parse(item.path("expiresAt").asString())).isEqualTo(EXPIRY);
+        assertThat(item.path("canRedeem").isBoolean() && item.path("canRedeem").asBoolean()).isTrue();
+        assertThat(item.path("ticketUntil").isNull()).isTrue();
+
+        // 持有查看权及邀请并不授予管理权。分别验证输入、身份、管理权和文件不存在的错误契约。
+        summaryDenied(issuer, get(path), 400, "INVALID_INPUT");
+        summaryDenied(issuer, get(path).param("subjectId", "invalid"), 400, "INVALID_INPUT");
+        summaryDenied(null, get(path).param("subjectId", member), 401, "UNAUTHENTICATED");
+        summaryDenied(recipient, get(path).param("subjectId", member), 403, "FORBIDDEN");
+        summaryDenied(issuer, get("/api/v1/files/{id}/access-summary", UUID.randomUUID())
+                .param("subjectId", member), 404, "NOT_FOUND");
+
+        // 撤销直接授权后，已领邀请的有效期仍须展示。撤销个人邀请后才应清空该数组。
+        invitation.redeem(recipient);
+        approvalService.revoke(call(owner), file.id(), grant.id());
+        var remaining = send(issuer, get(path).param("subjectId", member), 200);
+        assertThat(remaining.path("directGrants").isArray() && remaining.path("directGrants").isEmpty()).isTrue();
+        var redeemed = remaining.path("invitations").get(0);
+        assertThat(redeemed.propertyNames()).containsExactlyInAnyOrder("shareId", "permission", "expiresAt", "canRedeem", "ticketUntil");
+        assertThat(Instant.parse(redeemed.path("ticketUntil").asString())).isAfter(START).isBeforeOrEqualTo(EXPIRY);
+        shares.revokeInvitation(call(owner), invitation.id, reader);
+        var removed = send(issuer, get(path).param("subjectId", member), 200);
+        assertThat(removed.path("invitations").isArray() && removed.path("invitations").isEmpty()).isTrue();
+    }
+
+    /** 错误体限于公共字段。仅 403 返回拒绝原因，其他状态均不能借 details 泄露授权或成员信息。 */
+    private void summaryDenied(Client client, AbstractMockHttpServletRequestBuilder<?> request,
+                               int expected, String code) throws Exception {
+        request.secure(true);
+        if (client != null) request.header("Authorization", client.authorization());
+        var response = http.perform(request).andExpect(status().is(expected)).andReturn().getResponse();
+        var error = json.readTree(response.getContentAsByteArray());
+        assertThat(error.propertyNames()).containsExactlyInAnyOrder("code", "message", "details", "requestId");
+        assertThat(error.path("code").asString()).isEqualTo(code);
+        assertThat(error.path("requestId").asString()).isEqualTo(response.getHeader("X-Request-Id"));
+        var details = error.path("details");
+        assertThat(details.isObject()).isTrue();
+        if (expected == 403) {
+            assertThat(details.propertyNames()).containsExactly("reasonCode");
+            assertThat(details.path("reasonCode").asString()).isEqualTo("NO_GRANT");
+        } else {
+            assertThat(details.isEmpty()).isTrue();
+        }
+    }
+
     /** 文件级的有效截止与单张申请的有效期分开。分批给权后，各自校验早到期和精确截止。 */
     @Test
     void fileDeadlinesIntersectActionsForTheCurrentMemberOnly() throws Exception {

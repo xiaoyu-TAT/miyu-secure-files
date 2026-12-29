@@ -65,7 +65,7 @@ def revocation_timings(output):
     groups = []
     samples = [tuple(map(int, line.split()[1:])) for line in output.splitlines()
                if re.fullmatch(rb"MIYU_REVOKE(?: [0-9]+){12}", line)]
-    if len(samples) != 20:
+    if len(samples) != 20 or sum(line.startswith(b"MIYU_REVOKE") for line in output.splitlines()) != 20:
         raise RuntimeError("撤权计时记录不完整")
     labels = ("serviceNs", "innodbRowWaitMs", "lockQueryNs", "separateReads", "sharedReads",
               "separateHistoryNs", "sharedHistoryNs", "separateScanNs", "sharedScanNs")
@@ -80,60 +80,151 @@ def revocation_timings(output):
     return groups
 
 
-# 只引用当前临时构建中实际执行的测试方法。缺失、跳过或失败的检查均不能作为本次通过记录。
-def functional_checks(methods):
-    checks = {
-        "captcha": ["RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials",
-                    "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier",
-                    "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs"],
-        "renewal": ["RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials"],
-        "personalFolder": ["ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles"],
-        "accessSummary": ["FileWorkflowTests.remainingAccessShowsOnlyMyInvitations"],
-        "revocation": ["FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads",
-                       "ShareAuthorityTests.oneReadPerChangePreservesStartTimesAndActions"],
-    }
-    if not all(methods.get(name, 0) for names in checks.values() for name in names):
-        raise RuntimeError("缺少同一构建的必要功能回归")
+# 按业务而非总数定义最低回归集合。方法名均为代码标识符，不包含测试输入。
+# 新增普通测试无需修改清单。若拆分、重命名以下场景，应先核对断言，再同步更新清单与自测。
+REGRESSION = {
+    "captcha": ["RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials",
+                "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier",
+                "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs"],
+    "renewal": ["RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials"],
+    "personalFolder": ["ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles"],
+    "accessSummary": ["FileWorkflowTests.remainingAccessShowsOnlyMyInvitations",
+                      "ContentSecurityTests.enforcesMemberAccessSummaryContract"],
+    "contentRead": ["ContentSecurityTests.verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges",
+                    "ContentSecurityTests.followsOneApplicationFromUploadThroughRevocationAndAudit",
+                    "ContentSecurityTests.tracksExactPagesAndVersionForBothReadPaths",
+                    "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent",
+                    "ContentSecurityTests.restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources",
+                    "FileWorkflowTests.verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles"],
+    "approval": ["FileWorkflowTests.concurrentApproversCanIssueOnlyOneGrant"],
+    "quota": ["FileWorkflowTests.concurrentUploadsCannotReserveTheSameQuota",
+              "FileWorkflowTests.serializesWritersAndCleansUpRollback"],
+    "audit": ["MySqlFoundationTests.versionsStorageEngineAndAuditPrivilegesMatchLocalDesign",
+              "MySqlFoundationTests.writesApprovalAndAuditWithinOneRollbackableTransaction",
+              "ContentSecurityTests.exportsOnlyPermittedAuditColumnsWithAnIndependentCapability",
+              "ContentSecurityTests.limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure",
+              "ApiEventFilterTests.switchesDayAtMidnightAndLimitsColumns",
+              "WorkflowQueriesTests.bindsPunctuationAsTextAndRestrictsQueryOptions"],
+    "revocation": ["FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads",
+                   "ShareAuthorityTests.contiguousGrantsPreserveEarlierInvitations",
+                   "ShareAuthorityTests.interruptedGrantsEndEarlierInvitations",
+                   "IntervalCoverageTest.exhaustiveHistoriesMatchPointwiseReference"],
+    "sharing": ["FileWorkflowTests.creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap",
+                "FileWorkflowTests.roleGrantChangesTakeEffectAndDoNotReviveOldShares",
+                "ContentSecurityTests.versionsKeepDirectRightsButRetireInvitationsAndPendingWork",
+                "ContentSecurityTests.independentGrantClosesOriginalAndKeepsInvitationIndependent"],
+    "knowledge": ["FileWorkflowTests.removedMemberCannotReceiveInFlightAnswer",
+                  "FileWorkflowTests.unpublishedSourceDiscardsInFlightCitations",
+                  "HutbKnowledgeServiceTests.cannotReturnASourceOutsideTheReadableSnapshots",
+                  "HutbKnowledgeServiceTests.changedSourceStopsTheModelBeforePublicationRecheck"],
+    "upload": ["FileWorkflowTests.clamAvBlocksTestMarkerWithoutChangingStorageOrVersion",
+               "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused",
+               "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples",
+               "LocalTextClassificationTests.acceptsOnlyOneCompleteBoundedLabel"],
+}
+TRANSPORT = {"https": [
+    "SecurityTransportDrill.deliversOnlyThroughTrustedHttps",
+    "SecurityTransportDrill.demoAccountsAndSessionsKeepOnlyProtectedValues",
+    "SecurityTransportDrill.matchesDownloadResultsToBusinessAuditAcrossRevocation",
+    "SecurityTransportDrill.onlyConfiguredFixtureIdentifiersAreAccepted",
+    "SecurityTransportDrill.peopleProjectionExposesOnlyThreeRequiredFields"]}
+# 同名短类不能在其他包替代必测类。公开摘要继续使用短名，实际核对完整包名。
+PACKAGES = {
+    "security": ("RolePolicyHttpTests", "LoginCaptchasTests", "ContentSecurityTests", "ShareAuthorityTests",
+                 "IntervalCoverageTest", "SecurityTransportDrill"),
+    "service": ("FileWorkflowTests", "ClassificationPolicyTests"),
+    "ai.campus": ("HutbKnowledgeServiceTests",), "ai.classification": ("LocalTextClassificationTests",),
+    "repository": ("WorkflowQueriesTests",), "filter": ("ApiEventFilterTests",),
+    "storage": ("EncryptedStorageCoverageTests",), "": ("MySqlFoundationTests",),
+}
+REQUIRED_CLASSES = {name: "com.miyu.backend." + (package + "." if package else "") + name
+                    for package, names in PACKAGES.items() for name in names}
+# 对仍使用参数化形式的必测方法逐个验序号，并锁定应有次数，防止最后一项消失而未察觉。
+PARAMETER_COUNTS = {
+    "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent": 3,
+    "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples": 4,
+    "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused": 2,
+}
+
+
+def functional_checks(methods, transport=False):
+    """只把本次实际执行且次数符合预期的场景写入验收摘要，避免同类中的无关测试补位。"""
+    checks = TRANSPORT if transport else REGRESSION
+    for names in checks.values():
+        for name in names:
+            if methods.get(name) != PARAMETER_COUNTS.get(name, 1):
+                raise RuntimeError(f"缺少必要回归或执行次数不符：{name}")
     return checks
 
 
-# 在临时源码副本执行普通回归或 HTTPS 专项。读取测试报告，缺少必测类或有失败、跳过时中断。
+def read_suite(report, transport):
+    """核对 Surefire 文件名、类身份、成功状态和逐条执行明细。错误不得回显 XML、参数或异常正文。"""
+    try:
+        suite = ET.parse(report).getroot()
+    except ET.ParseError:
+        raise RuntimeError("Surefire 报告格式错误") from None
+    full = suite.get("name", "")
+    name = full.rsplit(".", 1)[-1]
+    if (suite.tag != "testsuite" or not re.fullmatch(r"com\.miyu\.backend\.(?:\w+\.)*\w+", full)
+            or report.name != f"TEST-{full}.xml" or full != REQUIRED_CLASSES.get(name, full)
+            or transport != (name == "SecurityTransportDrill")):
+        raise RuntimeError("Surefire 报告的文件名、测试类或阶段不一致")
+    cases = suite.findall("testcase")
+    if (not cases or suite.get("tests") != str(len(cases))
+            or any(suite.get(field) != "0" for field in ("failures", "errors", "skipped"))):
+        raise RuntimeError("Surefire 套件为空、计数不一致或存在失败、错误、跳过")
+
+    # JUnit 参数用例在 Surefire 中通常写成 方法名(参数类型)[序号]。仅保留方法标识和次数，
+    # 序号只证明执行位置不同。成员移除、资料下架等语义不同的分支由独立具名方法证明。
+    indexes, signatures = {}, {}
+    for case in cases:
+        if (case.get("classname") != full
+                or any(child.tag not in {"system-out", "system-err", "properties"} for child in case)):
+            raise RuntimeError("Surefire 用例归属异常或存在未通过的执行记录")
+        match = re.fullmatch(r"([A-Za-z_]\w*)(\([A-Za-z0-9_.$, ]*\))?(?:\[([1-9][0-9]{0,5})\])?",
+                             case.get("name", ""), re.ASCII)
+        if not match:
+            raise RuntimeError("无法核对 Surefire 测试方法或参数序号")
+        method, signature, index = match.groups()
+        key = name + "." + method
+        position = int(index) if index else 0
+        seen = indexes.setdefault(key, set())
+        if position in seen or signatures.setdefault(key, signature) != signature:
+            raise RuntimeError("Surefire 用例重复或方法签名矛盾")
+        seen.add(position)
+    for key, seen in indexes.items():
+        if seen != {0} and seen != set(range(1, len(seen) + 1)):
+            raise RuntimeError("参数化回归序号不完整或混入普通用例")
+    return name, len(cases), {key: len(seen) for key, seen in indexes.items()}
+
+
 def verify(build, env, transport=False):
-    # 只允许 Maven 本地依赖。单独启动 HTTPS，避免真实握手用例被普通测试环境跳过。
+    """在临时副本运行普通回归或真实 HTTPS 专项。仅消费本轮报告，两个阶段不可互相补位。"""
+    folder = build / "target/surefire-reports"
+    # 第二轮共享构建目录，只允许留有上一轮普通测试报告。任何旧的同阶段文件都不能充当新证据。
+    if any(not transport or p.name.endswith(".SecurityTransportDrill.xml") for p in folder.glob("TEST-*.xml")):
+        raise RuntimeError("执行前发现同阶段的旧测试报告")
     options = ["-Dtest=SecurityTransportDrill"] if transport else []
     start = time.monotonic()
     result = subprocess.run(["mvn", "-o", "-B", "-ntp", "-DargLine=-Djava.awt.headless=true", *options, "test"],
                             cwd=build, env=env, capture_output=True, timeout=240)
-    counts = [0, 0, 0, 0]
+    if result.returncode:
+        raise RuntimeError("Maven 专项验收失败，请核对 Java 21、离线依赖和测试环境")
     classes, methods = {}, {}
-    for report in (build / "target/surefire-reports").glob("TEST-*.xml"):
-        if transport != report.name.endswith(".SecurityTransportDrill.xml"):
+    for report in sorted(folder.glob("TEST-*.xml")):
+        if transport and not report.name.endswith(".SecurityTransportDrill.xml"):
             continue
-        suite = ET.parse(report).getroot()
-        name = suite.attrib["name"].split(".")[-1]
-        # 留档只保留测试类名和汇总数，不复制 XML 的环境属性、异常详情或请求内容。
-        classes[name] = int(suite.attrib["tests"])
-        for i, field in enumerate(("tests", "failures", "errors", "skipped")):
-            counts[i] += int(suite.attrib[field])
-        for case in suite.findall("testcase"):
-            # 参数值可能包含测试输入，仅汇总项目内规范的方法名，不复制参数、日志或请求详情。
-            method = case.attrib["name"].split("(", 1)[0].split("[", 1)[0]
-            if re.fullmatch(r"[A-Za-z0-9_]+", method):
-                key = name + "." + method
-                methods[key] = methods.get(key, 0) + 1
-            if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
-                print("需复查", name, file=sys.stderr)
-    required = {"SecurityTransportDrill"} if transport else {
-        "ContentSecurityTests", "MySqlFoundationTests", "RolePolicyHttpTests", "WorkflowQueriesTests", "FileWorkflowTests",
-        "EncryptedStorageCoverageTests", "ApiEventFilterTests", "ClassificationPolicyTests",
-        "LocalTextClassificationTests"}
-    print("真实 HTTPS" if transport else "后端回归", "共 %d 项，失败 %d，错误 %d，跳过 %d" % tuple(counts), file=sys.stderr)
-    if result.returncode or any(not classes.get(name) for name in required) or any(counts[1:]):
-        raise RuntimeError("专项验收未通过。请核对本机 Java 21、Maven 离线缓存、测试类及构建状态。")
-    summary = dict(tests=counts[0], failures=counts[1], errors=counts[2], skipped=counts[3], suites=classes,
-                   methods=methods, seconds=round(time.monotonic() - start, 3))
+        name, count, entries = read_suite(report, transport)
+        if name in classes:
+            raise RuntimeError("测试类短名重复，不能合并验收记录")
+        classes[name] = count
+        methods.update(entries)
+    checks = functional_checks(methods, transport)
+    total = sum(classes.values())
+    print("真实 HTTPS" if transport else "后端回归", "共 %d 项，失败 0，错误 0，跳过 0" % total, file=sys.stderr)
+    summary = dict(tests=total, failures=0, errors=0, skipped=0, suites=classes, methods=methods,
+                   functionalChecks=checks, seconds=round(time.monotonic() - start, 3))
     if not transport:
-        summary["functionalChecks"] = functional_checks(methods)
         summary["revocationTimings"] = revocation_timings(result.stdout)
         # 此处只接收专项测试发出的合成样例、密级和时间。既不保留模型原始输出，也不解析合成正文。
         pattern = (rb"^MIYU_CLASSIFICATION (PUBLIC_NOTICE|INTERNAL_GUIDE|CONFIDENTIAL_RECORD|RESTRICTED_POLICY) "
@@ -141,7 +232,11 @@ def verify(build, env, transport=False):
                    rb"(PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED) ([0-9]+)$")
         rows = re.findall(pattern, result.stdout, re.MULTILINE)
         expected = b"AVAILABLE" if "MIYU_ISOLATED_MODEL_DIRECTORY" in env else b"UNAVAILABLE"
-        if len(rows) != 4 or len({r[0] for r in rows}) != 4 or any(r[1] != expected for r in rows):
+        # 确认等级由四组固定夹具决定。模型建议允许与最终选择不同，缺席时不可声称给出了建议。
+        if (sum(line.startswith(b"MIYU_CLASSIFICATION") for line in result.stdout.splitlines()) != 4
+                or len(rows) != 4 or len({r[0] for r in rows}) != 4
+                or any(status != expected or (level == b"NONE") != (status == b"UNAVAILABLE")
+                       or chosen != sample.split(b"_")[0] for sample, status, level, chosen, _ in rows)):
             raise RuntimeError("分级样例或推理来源与本次配置不符")
         summary["classification"] = [
             dict(sample=sample.decode(), status=status.decode(), suggested=None if level == b"NONE" else level.decode(),
