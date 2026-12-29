@@ -82,6 +82,9 @@ def run_examples(root):
         check(len(set(methods)) == 6 and all(re.fullmatch('[a-zA-Z]+', v) for v in methods), 'methodNames')
         counts = read_counts(root / 'counters/ControlExamples', routes)
         check('OTHER' not in counts, 'unexpectedOperation')
+        # 仅接受实际兑换请求的两种拒绝。检查链接和读取分享使用不同的契约操作，不能互相补位。
+        redemption = counts.get('redeemShareLink', {})
+        check(all(redemption.get(code, 0) > 0 for code in ('403', '410')), 'redemptionDenied')
         proof.update(methods=methods, counts=counts, exitCode=proc.returncode,
                      tests=6, failures=0, errors=0, skipped=0)
     check_cleanup(root, project)

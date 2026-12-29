@@ -157,6 +157,49 @@ MARKERS = {
 }
 
 
+def status_sample(*groups):
+    """只合并观察器与补充用例已按契约过滤的操作名及状态，未知路径不计作任何操作的拒绝。"""
+    sample = {}
+    for group in groups:
+        for operation, counts in group.items():
+            if operation == "OTHER":
+                continue
+            require(re.fullmatch("[a-zA-Z][a-zA-Z0-9]+", operation) and counts)
+            target = sample.setdefault(operation, {})
+            for status, count in counts.items():
+                require(re.fullmatch("[245][0-9]{2}", status) and type(count) is int and count > 0)
+                target[status] = target.get(status, 0) + count
+    return sample
+
+
+def classification_sample(journey):
+    """取同文件演练实测的 HTTPS 结果。服务可用 HTTP 200 表示推理不可用，故须复核业务状态。"""
+    model = journey["classification"]
+    require(model["source"] == "LOCAL_MODEL" and model["status"] == "AVAILABLE" and
+            model["suggestedSecurityLevel"] in ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"))
+    result = {}
+    # JourneyExchange.get 记录通用成功，post 还会把响应体中的业务状态写入调用明细。
+    for action, method, outcome, operation in (
+            ("LOAD_FIXTURE", "GET", "SUCCESS", "loadLocalClassificationFixture"),
+            ("CLASSIFICATION_SUGGESTION", "POST", "AVAILABLE", "suggestFileClassification")):
+        calls = [c for step in journey["steps"] for c in step["calls"] if c["operation"] == action]
+        require(len(calls) == 1)
+        call = calls[0]
+        require(call["method"] == method and call.get("tls") == "TLSv1.3" and
+                call["business"] == outcome and call["http"] == 200)
+        result[operation] = {str(call["http"]): 1}
+    return result
+
+
+def operation_coverage(routes, *samples):
+    """逐项对照已实现的操作。只有同一操作分别出现成功与拒绝才合格，5xx 不算拒绝。"""
+    combined = status_sample(*samples)
+    require(routes and set(combined) == set(routes))
+    both = sum({"2", "4"} <= {status[0] for status in counts} for counts in combined.values())
+    require(both == len(routes))
+    return {"implemented": len(routes), "both": both}
+
+
 def proof(name, result):
     """每一步先检查退出码，再校验它的成功证据。原始请求、XML、截图、构建日志一律不回显。"""
     if name.startswith("unittest-"):
@@ -223,13 +266,17 @@ def proof(name, result):
         require(obj["cleanupVerified"] and len(set(obj["methods"])) == len(obj["methods"]) == expected)
         if name == "examples":
             require(obj["tests"] == expected and obj["failures"] == obj["errors"] == obj["skipped"] == 0)
+            sample = status_sample(obj["counts"])
+            require({"403", "410"} <= sample["redeemShareLink"].keys())
+            return {"methods": expected, "cleaned": True, "operations": sample}
         return {"methods": len(obj["methods"]), "cleaned": True}
     if name == "observer":
         require([x["name"] for x in obj["runs"]] == ["mvc", "workspace", "catalog"] and obj["temporaryCopyRemoved"])
         states = obj["runs"][0]["counts"]["ContentSecurityTests"]["getFileAccessSummary"]
         require(states.get("200", 0) >= 3 and states.get("400", 0) >= 2 and
                 all(states.get(k, 0) > 0 for k in ("401", "403", "404")))
-        return {"accessSummary": states, "playwright": obj["playwright"], "cleaned": True}
+        sample = status_sample(*(group for phase in obj["runs"] for group in phase["counts"].values()))
+        return {"accessSummary": states, "playwright": obj["playwright"], "cleaned": True, "operations": sample}
     if name == "flow":
         require(obj["passedPhases"] == ["prepare", "verify"] and obj["pageErrorsAndServerErrors"] == 0)
         require(len(obj["logout"]) == 5 and len({r["role"] for r in obj["logout"]}) == 5 and
@@ -243,7 +290,8 @@ def proof(name, result):
         return {"logout": 5, "audit": obj["audit"]["total"], "approvals": len(obj["approvals"])}
     if name == "journey":
         require(obj["completed"] and obj["cleanupVerified"] and obj["totals"]["passed"] == 26)
-        return {"steps": 26, "routes": len(obj["routes"]), "audit": obj["recovery"]["totalEvents"], "cleaned": True}
+        return {"steps": 26, "routes": len(obj["routes"]), "audit": obj["recovery"]["totalEvents"],
+                "cleaned": True, "operations": classification_sample(obj)}
     if name == "online":
         require(obj["cleaned"] and obj["revokedDownload"] == "403 ACL_REVOKED")
         return {k: obj[k] for k in ("restoredVersions", "historicalEvents", "excludedLaterVersions", "revokedDownload")}
@@ -338,6 +386,16 @@ def main():
                 summary["steps"].append(row)
         with ThreadPoolExecutor(max_workers=opts.jobs) as pool:
             summary["steps"].extend(pool.map(perform, [step for step in steps if step.name not in previous]))
+        # 完整模式使用当次三个来源。默认观察仍可在没有本机模型时运行，不借历史样本填空。
+        if opts.mode == "full" and all(row["status"] == "passed" for row in summary["steps"]):
+            try:
+                from assessment.observe_controls import operations
+                _, routes = operations()
+                results = {row["name"]: row["evidence"] for row in summary["steps"]}
+                summary["operationCoverage"] = operation_coverage(
+                    routes, *(results[name]["operations"] for name in ("observer", "examples", "journey")))
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+                summary["steps"].append({"name": "operation-coverage", "status": "failed"})
         require(baseline == fingerprint(ROOT / "backend") and summary["inputsSha256"] == input_digest(steps))
     except (OSError, ValueError):
         summary["steps"].append({"name": "source-missing-or-changed", "status": "failed"})

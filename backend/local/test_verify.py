@@ -8,6 +8,37 @@ import verify
 
 
 class RunnerTests(unittest.TestCase):
+    def test_must_observe_both_status_classes_per_operation(self):
+        routes = {"readOne", "readTwo"}
+        positive = {"readOne": {"200": 1}, "readTwo": {"201": 2}}
+        negative = {"readOne": {"410": 1}, "readTwo": {"403": 1}}
+        self.assertEqual(verify.operation_coverage(routes, positive, negative), {"implemented": 2, "both": 2})
+        for invalid in ({"readOne": {"410": 1}, "OTHER": {"403": 1}},
+                        {"readOne": {"410": 1}, "readTwo": {"503": 1}},
+                        {"readOne": {"410": 1}, "readTwo": {"403": 0}},
+                        {"readOne": {"410": 1}, "readTwo": {"403": True}},
+                        {**negative, "extra": {"200": 1, "403": 1}}):
+            with self.subTest(sample=invalid), self.assertRaises(ValueError):
+                verify.operation_coverage(routes, positive, invalid)
+
+    def test_model_http_success_requires_real_inference(self):
+        # 同样是 HTTP 200，降级响应、少一次调用、明文和重复调用均不得计入真实模型成功。
+        load = dict(operation="LOAD_FIXTURE", method="GET", http=200, business="SUCCESS", tls="TLSv1.3")
+        suggest = dict(load, operation="CLASSIFICATION_SUGGESTION", method="POST", business="AVAILABLE")
+        model = dict(source="LOCAL_MODEL", status="AVAILABLE", suggestedSecurityLevel="PUBLIC")
+        def sample(calls, **changes):
+            return verify.classification_sample(dict(classification=dict(model, **changes), steps=[dict(calls=calls)]))
+        self.assertEqual(sample([load, suggest]), {"loadLocalClassificationFixture": {"200": 1},
+                                                 "suggestFileClassification": {"200": 1}})
+        for cases in ([load], [suggest], [load, load, suggest], [load, dict(suggest, tls=None)],
+                      [dict(load, http=400), suggest], [load, dict(suggest, method="GET")],
+                      [load, dict(suggest, business="UNAVAILABLE")]):
+            with self.assertRaises(ValueError):
+                sample(cases)
+        for changes in ({"source": "MOCK"}, {"status": "UNAVAILABLE"}, {"suggestedSecurityLevel": None}):
+            with self.assertRaises(ValueError):
+                sample([load, suggest], **changes)
+
     def test_full_contains_all_local_groups(self):
         names = [s.name for s in verify.plan("full")]
         self.assertEqual(len(names), len(set(names)))
