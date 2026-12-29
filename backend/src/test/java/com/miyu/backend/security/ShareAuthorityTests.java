@@ -8,8 +8,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -25,9 +23,20 @@ class ShareAuthorityTests {
     private final ActiveShare early = new ActiveShare(UUID.randomUUID(), true, preview.created());
     private final ActiveShare late = new ActiveShare(UUID.randomUUID(), true, now.minusSeconds(20));
 
-    @ParameterizedTest
-    @ValueSource(ints = {0, 1})
-    void oneReadPerChangePreservesStartTimesAndActions(int gapSeconds) {
+    /** 授权首尾接续时，已有邀请仍按各自的起点和必要动作判定。 */
+    @Test
+    void contiguousGrantsPreserveEarlierInvitations() {
+        checkHistoryReadAndActions(0);
+    }
+
+    /** 间断一秒时，依赖中断动作的早期邀请失效，后续邀请按新起点判断。 */
+    @Test
+    void interruptedGrantsEndEarlierInvitations() {
+        checkHistoryReadAndActions(1);
+    }
+
+    /** 对比逐条判断与一次读取历史后批量判断的结果，并核对每轮实际查询次数。 */
+    private void checkHistoryReadAndActions(int gapSeconds) {
         var edge = now.minusMinutes(1);
         var history = List.of(
                 new ShareInterval(now.minusMinutes(3), now.plusHours(1), true, true, false),

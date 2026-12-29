@@ -26,6 +26,8 @@
 
 ## 验收要求
 
+按[统一验证与任务交接](verification.md)选择检查范围。交付时标出独立工作副本、基线、允许改动的文件、实际变更、测试结论和未测项。先核实失败能被检查器发现，再委派独立任务。
+
 - 首次上传、换版及恢复成新版都经过[本机检测](../backend/local/antivirus/README.md)。分别验证可用、策略拒绝和检测故障，核对失败请求没有写入新版本或密文。
 - 重要链路至少覆盖上传、无权拒绝、申请、批准、取件、到期、撤销与事件回查。新正文入口纳入 [ContentSecurityTests](../backend/src/test/java/com/miyu/backend/security/ContentSecurityTests.java) 与 [SecurityTransportDrill](../backend/src/test/java/com/miyu/backend/security/SecurityTransportDrill.java)。
 - 使用隔离的合成资料。报告只保留计数、版本、时间和必要的业务编号。禁止收集口令、分享地址、凭证、原文及原始浏览器记录。

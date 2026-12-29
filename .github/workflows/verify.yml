@@ -1,0 +1,43 @@
+name: Miyu quick verification
+
+# 不使用 pull_request_target，不向待审代码提供仓库写权限、部署密钥或本机业务服务。
+"on":
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: 核对 PR 变更中的私有路径
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 -IB backend/local/check_scope.py --base "$BASE_SHA"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          overwrite-settings: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: 核对工具与锁文件
+        run: |
+          ruby -ryaml -rjson -e 'puts RUBY_VERSION'
+          npm --prefix frontend ci --no-audit --no-fund
+      - name: 编译、契约、架构与轻量回归
+        run: ./verify.sh quick --resolve

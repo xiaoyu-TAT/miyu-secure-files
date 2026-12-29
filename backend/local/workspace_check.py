@@ -58,6 +58,10 @@ def verify(root, measure=False, browser="firefox", catalog=False, classification
         for phase, interval in phases:
             env["MIYU_BROWSER_PHASE"] = phase
             suite = "KnowledgeMenuAcceptance" if phase == "knowledge" else "WorkspaceBrowserDrill"
+            # prepare 与 verify 共用测试类。先移除临时目录中的上阶段报告，避免没有生成新结果时误用旧证据。
+            reports_dir = build / "target/surefire-reports"
+            for previous in reports_dir.glob(f"TEST-*.{suite}.xml"):
+                previous.unlink()
             result = subprocess.run(["mvn", "-o", "-B", "-ntp", f"-Dtest={suite}",
                                      "-DargLine=-Djava.awt.headless=true", f"-Dmiyu.integrity.delay-ms={interval}", "test"],
                                     cwd=build, env=env, capture_output=True, timeout=1500 if measure else 260)

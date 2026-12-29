@@ -34,8 +34,6 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -665,10 +663,20 @@ class FileWorkflowTests {
         return id;
     }
 
-    /** 在本地检索阶段暂停，分别验证成员被移出和资料下架均会阻止发布旧答案及引用。 */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void knowledgeRevocationDuringAnswerDiscardsEverythingAndDoesNotReuseEvidence(boolean removeMember) throws Exception {
+    /** 成员被移出后，本次回答与后续访问都必须拒绝。单独命名以便验收器确认该分支已运行。 */
+    @Test
+    void removedMemberCannotReceiveInFlightAnswer() throws Exception {
+        checkKnowledgeRevocationDuringAnswer(true);
+    }
+
+    /** 资料下架后仍有成员资格，但旧答案与引用不能返回或进入下一轮检索。 */
+    @Test
+    void unpublishedSourceDiscardsInFlightCitations() throws Exception {
+        checkKnowledgeRevocationDuringAnswer(false);
+    }
+
+    /** 暂停本地检索，等待成员移除或资料下架提交后再继续。两条路径共用同一时序和夹具。 */
+    private void checkKnowledgeRevocationDuringAnswer(boolean removeMember) throws Exception {
         UUID department = UUID.randomUUID();
         UUID reader = UUID.randomUUID();
         UUID document = UUID.randomUUID();

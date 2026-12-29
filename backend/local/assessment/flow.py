@@ -4,6 +4,7 @@
 使用已有项目本机依赖。成功才保留审核范围内的 PNG 和脱敏 JSON。
 使用独立的临时目录作为工作台入口，无需改写原有脚本、后端源码或前端产物。
 """
+import argparse
 import contextlib
 import io
 import json
@@ -62,17 +63,21 @@ def replay(tmp, output):
         check(path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), 'image')
         report['imagesSha256'][path.name] = sha(path)
     for name in report['imagesSha256']:
-        shutil.copyfile(tmp / name, output / name)
+        if output is not None:
+            shutil.copyfile(tmp / name, output / name)
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--discard-images", action="store_true", help="仍校验截图，结束时随临时副本清理，避免覆盖已有批次")
+    options = parser.parse_args()
     os.umask(0o077)
     output = ROOT / '.local/supplement-app'
     output.mkdir(exist_ok=True, parents=True)
     try:
         with tempfile.TemporaryDirectory(prefix='flow-', dir=output) as folder:
-            replay(Path(folder), output)
+            replay(Path(folder), None if options.discard_images else output)
     except Exception as exc:
         # 只放行原夹具识别的阶段名和脚本行号，避免回显地址、账号和表单内容。
         safe = re.fullmatch('工作台验收未通过，阶段 (prepare|verify)，步骤 [a-z0-9_ -]{1,100}', str(exc))
