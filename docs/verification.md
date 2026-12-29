@@ -22,7 +22,7 @@ npm --prefix frontend ci --no-audit --no-fund
 | `./verify.sh model` | 合成 TXT 本机模型开启回归、浏览器分级、同文件分次审批与分享交接。临时截图核验后清理 |
 | `./verify.sh recovery` | 停写恢复、持续写入恢复及同文件 26 步演练。后者要求本机模型 |
 | `./verify.sh observer` | 单独复制浏览器夹具、锁文件和 ZIP 包，在副本统计 MVC、真实工作台、校园目录操作。核对成员汇总的实际响应 |
-| `./verify.sh full` | 串行运行以上检查，去重共同前置步骤。仅在内存足够时使用 `--jobs 2` 并行两项独立检查 |
+| `./verify.sh full` | 串行运行以上检查，去重共同前置步骤，并核对每个已接入接口的成功及拒绝样本。仅在内存足够时使用 `--jobs 2` 并行两项独立检查 |
 
 ### 本地专项所需条件
 
@@ -67,35 +67,38 @@ git diff --check
 4. 按影响选择检查。文件授权关联 `backend` 与 `browser`，问答还需 `knowledge`，模型分级需 `model`，存储变化需 `recovery`。若涉及验证器自身或稳定交付，准备完整环境后运行 `full`。
 5. 交接写明基线、允许范围、实际变更、复现方式、运行命令、状态、摘要、失败原因与剩余风险。保留合成计数，排除请求原文、口令、会话、链接、凭据与原始日志。只有通过上述核对才扩大并行任务范围，提交、推送、合并和发布仍需明确授权。
 
-[轻量工作流](../.github/workflows/verify.yml)面向 main、dev 的拉取请求及手动检查。它只读代码、检查 PR 路径并运行 quick，不提供业务凭据，不上传原始产物，不部署或合并。手动触发没有 PR 基线，需另行执行范围核对。
+[轻量工作流](../.github/workflows/verify.yml)在 main、dev 的推送、面向这两个分支的拉取请求及手动触发时运行。它只读代码，推送时检查推送前后的路径差异，拉取请求使用目标提交作为基线。它运行 quick，不提供业务凭据，不上传原始产物，不部署或合并。手动触发没有变更基线，需另行执行范围核对。
 
 ## 复核本地验收记录
 
-[12 月 29 日的存档](security-evidence/verification-2026-12-29.json)保留一次完整输出，并在末尾附加独立检查记录。以下命令只读取源码、脚本和报告，不启动服务。适用于当次交付版本。后续版本摘要发生变化时应保存新批次，原始历史记录继续保留。
+完整验收合并同一轮的三类状态样本。观察器记录 MockMvc 和 Firefox 的实测状态，补充业务用例检查个人和整条分享的撤销，恢复演练提供两个真实 HTTPS 分级请求。分级建议还必须来自本机模型并且可用。合成分类器无法使用时，单独运行 `observer` 仍能核对成员汇总，但不生成完整覆盖结论。
+
+每个已接入操作都要有至少一次 2xx 和一次 4xx。5xx、未匹配的路径、受控前端响应和以前批次均不能补位。覆盖率只描述状态抽样，具体权限、错误和审计语义由业务用例断言。
+
+[首次验收存档](security-evidence/verification-2026-12-29.json)对应提交 `85b13d2`，可在该版本按当时手册复核。以下命令复核[本轮完整输出](security-evidence/operation-coverage-2026-12-29.json)，读取本次构建的输入并从三个来源重新统计。需要 Python 和 Ruby，不启动业务服务。
 
 ```sh
 python3 -IB - <<'PY'
-import hashlib, json, sys
+import json, sys
 from pathlib import Path
 sys.path.insert(0, "backend/local")
 import verify
+from assessment.observe_controls import operations
 
-data = json.loads(Path("docs/security-evidence/verification-2026-12-29.json").read_text())
-extra = data.pop("additionalEvidence")
-original = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
-assert hashlib.sha256(original).hexdigest() == extra["fullOutputSha256"]
-assert hashlib.sha256(Path(".github/workflows/verify.yml").read_bytes()).hexdigest() == extra["workflowSha256"]
-for report in (data, extra["localCleanQuick"]):
-    plan = list(verify.plan(report["mode"]))
-    assert report["backendSha256"] == verify.fingerprint(Path("backend"))
-    assert report["inputsSha256"] == verify.input_digest(plan)
-    assert [s.name for s in plan] == [s["name"] for s in report["steps"]]
-    assert report["status"] == "passed" and all(s["status"] == "passed" for s in report["steps"])
-    print(report["mode"], len(plan), report["status"])
-counts = extra["separateOperationSample"]["combinedStatusCounts"]
-both = sum({"2", "4"} <= {code[0] for code, n in row.items() if n} for row in counts.values())
-print("同时观察到 2xx 和 4xx 的操作", both, "/", len(counts))
+data = json.loads(Path("docs/security-evidence/operation-coverage-2026-12-29.json").read_text())
+plan = list(verify.plan("full"))
+assert data["mode"] == "full" and data["status"] == "passed"
+assert data["backendSha256"] == verify.fingerprint(Path("backend"))
+assert data["inputsSha256"] == verify.input_digest(plan)
+assert [s.name for s in plan] == [s["name"] for s in data["steps"]]
+assert all(s["status"] == "passed" for s in data["steps"])
+results = {s["name"]: s["evidence"] for s in data["steps"]}
+samples = [results[name]["operations"] for name in ("observer", "examples", "journey")]
+_, routes = operations()
+coverage = verify.operation_coverage(routes, *samples)
+assert coverage == data["operationCoverage"]
+print("全量步骤", len(plan), "同时观察到成功和拒绝", coverage["both"], "/", len(routes))
 PY
 ```
 
-摘要可用来发现版本不一致，无法证明结果由谁出具。附录中的 `deliveryPaths` 仅用于事后对照。下次变更仍需事先明确允许写入的文件，不能从实际差异反向生成授权清单。
+摘要可用来发现版本不一致，无法证明结果由谁出具。每次变更仍需事先明确允许写入的文件，不能从实际差异反向生成授权清单。
