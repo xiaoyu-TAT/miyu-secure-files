@@ -27,7 +27,7 @@ Spring Boot serves the workspace and the `/api/v1` endpoints from the same HTTPS
 
 ```mermaid
 flowchart TD
-    web["Vue 3 workspace"] -->|HTTPS| api["Java 21 · Spring Boot"]
+    web["Vue 3 workspace"] -->|HTTPS| api["Spring Boot<br/>Java 21"]
     api --> files["Files and versions"]
     api --> access["Approvals and sharing"]
     files -->|Scan before saving| scan["ClamAV"]

@@ -27,9 +27,9 @@ Spring Boot 通过同一个 HTTPS 地址提供工作台和 `/api/v1` 接口。�
 
 ```mermaid
 flowchart TD
-    web["Vue 3 工作台"] -->|HTTPS| api["Java 21 · Spring Boot"]
+    web["Vue 3 工作台"] -->|HTTPS| api["Spring Boot<br/>Java 21"]
     api --> files["文件与版本管理"]
-    api --> access["权限审批与定向分享"]
+    api --> access["审批与定向分享"]
     files -->|写入前检测| scan["ClamAV"]
     files -->|加密原件| store[("本机私有目录")]
     files -->|版本信息| db[("MySQL 8.4")]
