@@ -7,7 +7,7 @@
   <a href="README.md">简体中文</a> · <strong>English</strong>
 </p>
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="docs/local-development.md">Setup guide</a> · <a href="docs/local-knowledge-retrieval.md">Knowledge base</a> · <a href="docs/openapi.yaml">OpenAPI</a>
+  <a href="#quick-start">Quick start</a> · <a href="#system-architecture">System architecture</a> · <a href="docs/local-development.md">Setup guide</a> · <a href="docs/local-knowledge-retrieval.md">Knowledge base</a> · <a href="docs/openapi.yaml">OpenAPI</a>
 </p>
 
 ![Miyu file workspace](docs/images/workspace.png)
@@ -20,6 +20,25 @@
 - **Private sharing** — Invite named recipients, set a password or a redemption limit, and revoke individual invitations.
 - **Audit trail** — Trace a download to a file version and the grant or invitation that allowed it.
 - **Knowledge base** — Search published materials by topic and follow citations to their sources.
+
+## System architecture
+
+Spring Boot serves the workspace and the `/api/v1` endpoints from the same HTTPS origin. The server checks access on every preview and download.
+
+```mermaid
+flowchart TD
+    web["Vue 3 workspace"] -->|HTTPS| api["Java 21 · Spring Boot"]
+    api --> files["Files and versions"]
+    api --> access["Approvals and sharing"]
+    files -->|Scan before saving| scan["ClamAV"]
+    files -->|Encrypted originals| store[("Private local directory")]
+    files -->|Version metadata| db[("MySQL 8.4")]
+    access -->|Grants and invitations| db
+```
+
+- **Workspace** — The Vue 3 frontend uses TypeScript and Vue Router. Vite builds the static assets.
+- **Backend** — The application uses Spring JDBC to store version metadata, access grants and audit records in MySQL. Flyway manages schema migrations.
+- **Local setup** — The Java application runs on the host. MySQL and ClamAV run in separate Docker containers.
 
 ## Quick start
 
@@ -40,6 +59,6 @@ Open [https://localhost:8443](https://localhost:8443/) when the service is ready
 
 ## Development
 
-Miyu uses Vue 3, TypeScript and Vite on the frontend, with Java 21, Spring Boot and MySQL 8.4 on the backend. The interface and project guides are in Simplified Chinese.
+The interface and project guides are in Simplified Chinese.
 
 [Business rules](docs/business-analysis.md) · [API contract](docs/api-contract.md) · [Development workflow](docs/development-workflow.md) · [Test results](docs/security-acceptance.md)
