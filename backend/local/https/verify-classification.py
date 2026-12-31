@@ -62,7 +62,8 @@ def run():
     check(restricted['securityLevel'] == 'RESTRICTED', '模拟建议替代了人工提交的密级')
     invitee_id = expect(recipient.send('/me'), 200)['id']
     expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
-    expect(owner.send('/shares', 'POST', {'fileId': restricted['id'], 'audience': 'INVITED', 'inviteeIds': [invitee_id],
+    expect(owner.send('/shares', 'POST', {'fileId': restricted['id'], 'audience': 'INVITED',
+        'expectedCurrentVersionId': restricted['currentVersionId'], 'operationId': str(uuid.uuid4()), 'inviteeIds': [invitee_id],
                                          'permission': 'DOWNLOAD', 'expiresAt': expiry.isoformat()}), 422, 'POLICY_BLOCKED')
 
     unavailable = suggest(owner, 'UNAVAILABLE', 'UNAVAILABLE', None)

@@ -36,8 +36,8 @@ function checkCapsLock(event: KeyboardEvent) {
       </svg>
       <input :id="id" v-model="password" :name="name" :type="revealed ? 'text' : 'password'"
         :autocomplete="name === 'password' ? 'current-password' : 'new-password'" autocapitalize="none" spellcheck="false"
-        :placeholder="name === 'newPassword' ? '至少 8 个字符' : '请输入' + label" required
-        :readonly="busy" :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : undefined"
+        :placeholder="name === 'newPassword' ? undefined : '请输入' + label" required
+        :readonly="busy" :aria-invalid="!!error" :aria-describedby="error ? id + '-error' : name === 'newPassword' ? id + '-hint' : undefined"
         @keydown="checkCapsLock" @keyup="checkCapsLock" @blur="capsLock = false" />
       <button type="button" :aria-label="(revealed ? '隐藏' : '显示') + label"
         :aria-controls="id" :disabled="busy" @mousedown.prevent @click="revealed = !revealed">
@@ -51,11 +51,13 @@ function checkCapsLock(event: KeyboardEvent) {
       </button>
     </div>
     <span v-if="error" :id="id + '-error'" class="field-error">{{ error }}</span>
+    <span v-else-if="name === 'newPassword'" :id="id + '-hint'" class="length-hint">至少 8 个字符，最多 72 字节。</span>
   </div>
 </template>
 
 <style scoped>
 .password-row { position: relative; }
+.length-hint { display: block; margin-top: 6px; color: var(--muted); font-size: .83rem; }
 .password-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .password-label span { color: var(--amber); font-size: .78rem; }
 .password-row input { padding-right: 48px; }

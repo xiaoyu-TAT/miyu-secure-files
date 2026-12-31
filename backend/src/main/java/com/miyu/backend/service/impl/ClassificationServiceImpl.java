@@ -1,6 +1,10 @@
 package com.miyu.backend.service.impl;
 
 import com.miyu.backend.ai.classification.ClassificationSuggestion;
+import com.miyu.backend.ai.classification.ContentClassifier;
+import com.miyu.backend.repository.FileRepository;
+import com.miyu.backend.storage.UploadInspection;
+import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.exception.FileWorkflowException;
@@ -26,11 +30,35 @@ public class ClassificationServiceImpl implements ClassificationService {
     private final FileAccessPolicy access;
     private final BusinessTime time;
 
+    private final UploadInspection uploads;
+    private final FileRepository files;
+
     public ClassificationServiceImpl(LocalTextClassification localClassification, FileAccessPolicy access,
-            BusinessTime time) {
+            BusinessTime time, UploadInspection uploads, FileRepository files) {
+        this.uploads=uploads;
+        this.files=files;
         this.localClassification = localClassification;
         this.access = access;
         this.time = time;
+    }
+
+    /**
+     * 与正式入库复用文件检查。这里只检查当时的剩余容量，不预占空间，也不保留文件或内容片段。
+     * 本机规则与分类器不会调用外部推理服务。该请求号不能当作内置样例的上传凭据使用。
+     */
+    @Override
+    public ContentClassifier.Assessment assess(RequestContext call, String name, byte[] bytes) {
+        var owner=access.requireUploadActor(call,"FILE_LEVEL_ADVICE");
+        String media=uploads.check(call,"FILE_LEVEL_ADVICE",null,name,bytes);
+        long used=files.usedBytes(owner.id());
+        if (used>uploads.quotaBytes()-bytes.length) {
+            access.audit(call,"FILE_LEVEL_ADVICE","DENIED",null,owner.id(),null,null,"QUOTA_EXCEEDED");
+            throw new FileWorkflowException(422,"QUOTA_EXCEEDED",java.util.Map.of("quotaBytes",uploads.quotaBytes(),"usedBytes",used));
+        }
+        var result=ContentClassifier.assess(media,bytes);
+        access.audit(call,"FILE_LEVEL_ADVICE","SUCCESS",null,owner.id(),null,null,result.status(),
+                new ClassificationAudit(result.status(),null,null,null,null));
+        return result;
     }
 
     /** 建议沿用个人根目录上传资格。演示结果不读取文件，也不消耗存储配额。 */

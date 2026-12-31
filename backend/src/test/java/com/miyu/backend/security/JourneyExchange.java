@@ -39,6 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * SecurityJourneyDrill 专用的串行客户端。请求和响应原文只用于内存校验。
  * 先读 send 看真实 HTTPS 调用，再读 event 看如何根据响应头的追踪号验证同一条业务审计。
+ * 后台索引通过 indexEvent 单独按文件和版本核对，不能为它构造客户端请求或借用上传人的身份。
  * 交付证据只从允许字段构造，不序列化 URL、请求体、响应体、HTTP 头或用户资料。
  */
 final class JourneyExchange implements AutoCloseable {
@@ -270,7 +271,7 @@ final class JourneyExchange implements AutoCloseable {
         String trace = (String) call.get("requestId");
         Role actor = Role.valueOf((String) call.get("role"));
         var row = db.sql("""
-                SELECT id, action, outcome, actor_id, target_id, subject_id, reason_code, occurred_at, source_ip,
+                SELECT id, category, action, outcome, risk, actor_id, target_id, subject_id, reason_code, occurred_at, source_ip,
                        access_request_id, acl_id, view_request_id, view_acl_id, share_id, version_id, source_version_id,
                        preview_page, classification_request_id, classification_status, confirmed_security_level,
                        expires_at, permissions, export_rows
@@ -287,6 +288,10 @@ final class JourneyExchange implements AutoCloseable {
         event.put("id", uuid((String) row.get("id")));
         event.put("requestId", trace);
         event.put("actorId", account(actor));
+        check(Set.of("LOGIN", "FILE", "PERMISSION", "SHARE", "ADMIN").contains(row.get("category"))
+                && Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(row.get("risk")));
+        event.put("category", row.get("category"));
+        event.put("risk", row.get("risk"));
         event.put("action", call.get("operation"));
         event.put("outcome", outcome);
         event.put("occurredAt", time.toString());
@@ -318,6 +323,30 @@ final class JourneyExchange implements AutoCloseable {
         events.add(event);
         call.put("audit", event);
         return event;
+    }
+
+    /**
+     * 索引由服务端自动调度。以刚上传的确定版本为预期，只允许一笔独立成功事件。
+     * 事件必须晚于或等于上传动作、早于本轮核对，并且没有操作者、源地址、授权或外发审批。
+     * 将追踪号纳入去重集，可同时发现它与已完成或后续 HTTP 请求重号。这里不写入 calls 或 events。
+     */
+    Map<String, Object> indexEvent(String file, String version, String reason, Instant uploadedAt) {
+        check(Set.of("ELIGIBLE", "UNCONFIRMED", "SENSITIVE_CONTENT", "LOCAL_LEVEL").contains(reason));
+        var row = db.sql("""
+                SELECT id, request_id, occurred_at FROM audit_events
+                WHERE target_id=? AND version_id=? AND action='FILE_INDEX_LOCAL'
+                    AND category='FILE' AND outcome='SUCCESS' AND risk='LOW' AND reason_code=?
+                    AND actor_id IS NULL AND source_ip IS NULL AND subject_id=? AND JSON_LENGTH(permissions)=0
+                    AND ai_review_id IS NULL AND share_id IS NULL AND acl_id IS NULL AND access_request_id IS NULL
+                """).params(file, version, reason, account(Role.EMPLOYEE)).query().singleRow();
+        var time = ((LocalDateTime) row.get("occurred_at")).toInstant(ZoneOffset.UTC);
+        String trace = uuid((String) row.get("request_id"));
+        check(traces.add(trace) && !time.isBefore(uploadedAt) && !time.isAfter(clock.instant()));
+        return Map.ofEntries(Map.entry("id", uuid((String) row.get("id"))), Map.entry("requestId", trace),
+                Map.entry("category", "FILE"), Map.entry("action", "FILE_INDEX_LOCAL"), Map.entry("outcome", "SUCCESS"),
+                Map.entry("risk", "LOW"), Map.entry("reasonCode", reason), Map.entry("occurredAt", time.toString()),
+                Map.entry("targetId", file), Map.entry("versionId", version), Map.entry("subjectId", account(Role.EMPLOYEE)),
+                Map.entry("permissions", List.of()));
     }
 
     @Override public void close() {

@@ -129,7 +129,8 @@ def request(client, file_path, actions):
 
 # 用审批账号处理已有申请，额外字段用于覆盖截止时间等条件。
 def approve(client, application, **fields):
-    return expect(client.send('/access-requests/' + application['id'] + '/decisions', 'POST', {'decision': 'APPROVE', **fields}), 200)
+    return expect(client.send('/access-requests/' + application['id'] + '/decisions', 'POST', {
+        'decision': 'APPROVE', 'expectedGrantPermissions': application['proposedPermissions'], **fields}), 200)
 
 
 def two_page_pdf():

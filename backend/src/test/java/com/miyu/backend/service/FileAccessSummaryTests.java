@@ -37,7 +37,7 @@ class FileAccessSummaryTests {
 
     private void manager(UUID owner, String level) {
         var info = new FileInfo(file, UUID.randomUUID(), "合成台账.txt", owner, level);
-        when(policy.requireAclRead(call, file)).thenReturn(new FileAccessPolicy.AclRead(new FileRow(info, null), now));
+        when(policy.requireAclRead(call, file)).thenReturn(new FileAccessPolicy.AclRead(new FileRow(info, null, false), now));
     }
 
     private Candidate invite(int minutes, String action, boolean redeem, boolean held) {

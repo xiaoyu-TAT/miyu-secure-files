@@ -44,6 +44,16 @@ public class UserRepository {
         return new Account(account, department, RolePermissions.permissions(db, account));
     }
 
+    /**
+     * 角色调整会先排他锁住角色成员。审批与交接申请先取得同一账号的共享锁，再核对权限和菜单，
+     * 避免等待文件锁时沿用已撤销的资格。不同文件上的操作可以共享同一账号锁。
+     */
+    public Account lockForAuthorization(UUID account) {
+        db.sql("SELECT id FROM accounts WHERE id=? FOR SHARE").param(account.toString())
+                .query(String.class).optional().orElseThrow(() -> new FileWorkflowException(401, "UNAUTHENTICATED"));
+        return actor(account);
+    }
+
     /** 检查被授权账号能否使用文件功能。审批时还需按申请动作复核文件范围。 */
     public boolean canReceiveGrant(UUID account) {
         return RolePermissions.has(db, account, "MANAGE_FILES");

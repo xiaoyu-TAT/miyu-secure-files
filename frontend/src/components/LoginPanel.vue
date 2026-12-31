@@ -24,6 +24,8 @@ const newPassword = ref('')
 const errors = ref<Record<string, string>>({})
 const form = ref<HTMLFormElement>()
 const captcha = ref<InstanceType<typeof CaptchaField>>()
+// 先给出可以采取的动作，再解释为什么字符数没到 72 也可能超长。原密码只提示核对，不能自动截断后提交。
+const passwordLimit = '上限为 72 字节（UTF-8），常用汉字通常占 3 字节，半角英文字母和数字各占 1 字节。'
 // 进入改密或改密后返回登录时，清理旧口令并将键盘交给当前步骤的第一个必填项。
 watch(() => props.changing, async changing => {
   errors.value = {}
@@ -61,10 +63,10 @@ function validate() {
   }
   // 密码上限按 UTF-8 编码后的字节数计算，中文等多字节字符不能仅靠字符串长度判断。
   if (!password.value) messages.password = props.changing ? '请输入当前密码。' : '请输入密码。'
-  else if (new TextEncoder().encode(password.value).length > 72) messages.password = '密码最多支持 72 个 UTF-8 字节。'
+  else if (new TextEncoder().encode(password.value).length > 72) messages.password = '密码过长，请核对输入。' + passwordLimit
   if (props.changing) {
     if (newPassword.value.length < 8) messages.newPassword = '新密码至少需要 8 个字符。'
-    else if (new TextEncoder().encode(newPassword.value).length > 72) messages.newPassword = '新密码最多支持 72 个 UTF-8 字节。'
+    else if (new TextEncoder().encode(newPassword.value).length > 72) messages.newPassword = '请缩短新密码。' + passwordLimit
   }
   errors.value = messages
   const first = Object.keys(messages)[0]
@@ -85,10 +87,10 @@ function validate() {
   <AccessLayout>
     <h1 id="login-title">{{ changing ? '修改初始密码' : '登录工作台' }}</h1>
     <div v-if="waiting" class="session-check" role="status">
-      <p class="access-intro">正在检查会话…</p>
+      <p class="access-intro">正在检查登录状态…</p>
     </div>
     <template v-else>
-      <p class="access-intro">{{ changing ? '设置新密码，然后重新登录。' : '使用账号或邮箱，安全访问你的文件。' }}</p>
+      <p v-if="changing" class="access-intro">设置新密码后，请重新登录。</p>
       <form ref="form" class="sign-in" novalidate @submit.prevent="validate">
         <div v-if="!changing">
           <label for="login-name">账号或邮箱</label>

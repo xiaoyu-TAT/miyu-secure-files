@@ -1,6 +1,7 @@
 package com.miyu.backend.controller;
 
 import com.miyu.backend.config.LocalWebConfiguration;
+import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.vo.IntegrityCheck;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.SecurityAlert;
@@ -20,8 +21,14 @@ public class IntegrityController {
     public IntegrityController(IntegrityService service) { this.service = service; }
 
     @PostMapping("/files/{fileId}/integrity-checks")
-    ResponseEntity<IntegrityCheck> submit(@PathVariable UUID fileId, HttpServletRequest request) {
-        return ResponseEntity.accepted().body(service.submit(LocalWebConfiguration.call(request), fileId));
+    ResponseEntity<IntegrityCheck> submit(@PathVariable UUID fileId, @RequestParam(required=false) UUID versionId,
+                                          HttpServletRequest request) {
+        // 只有完全省略参数才表示默认校验当前版。防止空串、重复值或被宽松转换的编号指向意外版本。
+        String[] values = request.getParameterValues("versionId");
+        if (values != null && (values.length != 1 || versionId == null || !versionId.toString().equalsIgnoreCase(values[0]))) {
+            throw new FileWorkflowException(400, "INVALID_INPUT");
+        }
+        return ResponseEntity.accepted().body(service.submit(LocalWebConfiguration.call(request), fileId, versionId));
     }
 
     @GetMapping("/integrity-checks/{checkId}")

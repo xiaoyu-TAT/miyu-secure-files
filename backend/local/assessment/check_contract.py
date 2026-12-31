@@ -184,6 +184,219 @@ def check_summary(root, tree, actions):
         require(kind == expected + ("|null" if spec.get("nullable") else ""), "summary_acl_ts")
 
 
+def check_confirmations(root, tree):
+    """输入缺失不能默认为最新版或全量审批。检查两端字段、可空实测值和按版本复检入口。"""
+    schemas = tree["components"]["schemas"]
+    java = root / "backend/src/main/java/com/miyu/backend"
+    workflow = (root / "frontend/src/api/workflow.ts").read_text()
+    share = schemas["ShareInput"]
+    service = fields((java / "service/ShareService.java").read_text(), "Input", java=True)
+    client = fields(workflow, "ShareInput")
+    for name in ("expectedCurrentVersionId", "operationId"):
+        spec = share["properties"][name]
+        require(name in share["required"] and spec.get("type") == "string" and spec.get("format") == "uuid"
+                and not spec.get("nullable") and service.get(name) == "UUID" and client.get(name) == "string",
+                "share_confirmation")
+    for path, method, query in (("/shares", "get", "operationId"),
+                                ("/files/{fileId}/integrity-checks", "post", "versionId")):
+        options = [p for p in tree["paths"][path][method]["parameters"] if p.get("name") == query]
+        require(len(options) == 1 and options[0]["in"] == "query" and not options[0].get("required")
+                and options[0]["schema"].get("format") == "uuid", "confirmation_query")
+    decision = schemas["DecisionInput"]
+    variants = {v["properties"]["decision"]["enum"][0]: v for v in decision["oneOf"]}
+    scope = "expectedGrantPermissions"
+    require("decision" in decision["required"] and scope in variants["APPROVE"]["required"]
+            and {"required": [scope]} in variants["REJECT"]["not"]["anyOf"]
+            and decision["properties"][scope] == {"$ref": "#/components/schemas/AccessPermissions"}
+            and schemas["AccessPermissions"]["uniqueItems"] and schemas["AccessPermissions"]["minItems"] == 1,
+            "approval_confirmation")
+    service = fields((java / "pojo/vo/RequestView.java").read_text(), "RequestView", java=True)
+    client = fields(workflow, "AccessRequest")
+    for name in ("proposedPermissions", "grantedPermissions"):
+        prop = schemas["AccessRequest"]["properties"][name]
+        require(name in schemas["AccessRequest"]["required"] and prop["type"] == "array"
+                and prop["items"]["enum"] == ["VIEW", "DOWNLOAD"]
+                and service.get(name) == "List<String>" and client.get(name) == "string[]", "approval_receipt")
+    check = schemas["IntegrityCheck"]
+    require("actualSha256" in check["required"] and check["properties"]["actualSha256"].get("nullable")
+            and fields(workflow, "IntegrityCheck").get("actualSha256") == "string|null", "integrity_measurement")
+
+
+def check_request_notices(root, tree):
+    """交接发生在授权之前。核对最小披露字段、计数类型和版本约束，实际可见范围另由隔离库验证。"""
+    schemas = tree["components"]["schemas"]
+    java = root / "backend/src/main/java/com/miyu/backend/pojo"
+    frontend = root / "frontend/src"
+    operation = tree["paths"]["/workspace/request-notices"]["get"]
+    args = {p["name"]: p["schema"] for p in operation["parameters"] if p["in"] == "query"}
+    response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    page = schemas["RequestNoticePage"]
+    require(args == {"page": {"type": "integer", "minimum": 1, "default": 1},
+                     "size": {"type": "integer", "minimum": 1, "maximum": 100, "default": 5}}
+            and len(operation["parameters"]) == 2
+            and response == {"$ref": "#/components/schemas/RequestNoticePage"}
+            and set(page["required"]) == set(page["properties"]) == {"items", "page", "size", "total"}
+            and page["properties"]["items"] == {"type": "array", "items": {"$ref": "#/components/schemas/RequestNotice"}},
+            "notice_pagination")
+    notice = schemas["RequestNotice"]
+    declared = {"fileId": "UUID", "versionId": "UUID", "ownerName": "String", "ownerCode": "String",
+                "createdAt": "Instant", "previewAvailable": "boolean"}
+    types = {"UUID": {"type": "string", "format": "uuid"}, "String": {"type": "string"},
+             "Instant": {"type": "string", "format": "date-time"}, "boolean": {"type": "boolean"}}
+    require(notice.get("additionalProperties") is False and set(notice["required"]) == set(declared)
+            and notice["properties"] == {key: types[kind] for key, kind in declared.items()}
+            and fields((java / "vo/RequestNotice.java").read_text(), "RequestNotice", java=True) == declared
+            and fields((frontend / "api/workflow.ts").read_text(), "RequestNotice")
+            == {k: types[v]["type"] for k, v in declared.items()}, "notice_fields")
+    name = "availableRequests"
+    count = schemas["Dashboard"]["properties"][name]
+    require(name in schemas["Dashboard"]["required"] and count.get("type") == "integer"
+            and count.get("format") == "int64" and count.get("minimum") == 0 and not count.get("nullable")
+            and fields((java / "vo/Dashboard.java").read_text(), "Dashboard", java=True).get(name) == "long"
+            and fields((frontend / "components/WorkspaceReminders.vue").read_text(), "Dashboard").get(name) == "number",
+            "notice_count")
+    # 普通入口没有待办版本。站内入口的提交体与缺少版本时禁止发送由浏览器场景验证。
+    form = schemas["AccessRequestInput"]
+    name = "noticeVersionId"
+    prop = form["properties"][name]
+    require(name not in form["required"] and prop.get("type") == "string" and prop.get("format") == "uuid"
+            and fields((java / "dto/AccessInput.java").read_text(), "AccessInput", java=True).get(name)
+            in ("UUID", "java.util.UUID"), "notice_version")
+
+
+def check_enterprise(root, tree):
+    """企业流程核对三方字段。敏感确认和只读投影须完整，不能凭页面提示推断服务端状态。"""
+    schema = tree["components"]["schemas"]
+    java = root / "backend/src/main/java/com/miyu/backend"
+    frontend = root / "frontend/src"
+    for name, client, api in (
+            ("FileReview", "FileReview", "shareReviews"), ("InvitationNotice", "InvitationNotice", "shareReviews"),
+            ("Retention", "Retention", "fileLifecycle"), ("ArchivedFile", "ArchivedFile", "fileLifecycle"),
+            ("Alert", "SecurityAlert", "workflow")):
+        record = fields((java / ("pojo/vo/" + client + ".java")).read_text(), client, java=True)
+        ui = fields((frontend / ("api/" + api + ".ts")).read_text(), client)
+        definition = schema[name]
+        require(record.keys() == ui.keys() == definition["properties"].keys() == set(definition["required"]),
+                "enterprise_fields_" + client)
+        for key, kind in record.items():
+            base = {"UUID": "string", "String": "string", "Instant": "string", "Integer": "number",
+                    "int": "number", "long": "number", "boolean": "boolean", "List<User>": "User[]", "User": "User"}[kind]
+            if key in ("securityLevel", "targetLevel"):
+                base = "SecurityLevel"
+            if key == "permission":
+                base = "SharePermission"
+            if (key in ("kind", "status") and client == "FileReview") or key == "destructionStatus":
+                base = "|".join("'" + part + "'" for part in definition["properties"][key]["enum"])
+            if key == "status" and client == "SecurityAlert":
+                base = "AlertState"
+            nullable = definition["properties"][key].get("nullable", False)
+            require(ui[key] == base + ("|null" if nullable else ""), "enterprise_type_" + client + "_" + key)
+    for name in ("FileReview", "InvitationNotice", "LevelAdvice", "Retention", "ArchivedFile"):
+        require(not ({"accessTicket", "password", "passwordHash", "url", "linkToken", "storageKey", "text"}
+                     & schema[name]["properties"].keys()), "enterprise_private_" + name)
+    review_source = (java / "service/FileReviewService.java").read_text()
+    for name, record in (("LevelReviewInput", "LevelProposal"), ("ShareReviewInput", "ShareProposal"),
+                         ("FileReviewDecision", "Decision")):
+        require(fields(review_source, record, java=True).keys() == schema[name]["properties"].keys(), "review_input_" + name)
+    require(set(schema["LevelReviewInput"]["required"]) == {"expectedCurrentVersionId", "expectedSecurityLevel",
+            "operationId", "targetLevel", "reason"} == fields((frontend / "api/fileLifecycle.ts").read_text(),
+                                                             "LevelReviewInput").keys(), "expected_level")
+    require(set(schema["FileReviewDecision"]["required"]) == {"decision", "expectedCurrentVersionId"}
+            and "inviteeIds" not in schema["FileReviewDecision"]["properties"], "review_decision")
+    require(set(schema["RetentionInput"]["required"]) == {"expectedCurrentVersionId", "retentionUntil", "revision"}
+            and schema["RetentionInput"]["properties"]["retentionUntil"].get("nullable") is True, "retention_revision")
+    for name in ("VersionUpload", "VersionRestore"):
+        require({"expectedSecurityLevel", "expectedCurrentVersionId", "confirmedSecurityLevel"}
+                <= schema[name]["properties"].keys(), "version_level_" + name)
+    version_form = re.sub(r"\s+", "", without_comments((frontend / "components/FileVersions.vue").read_text()))
+    require("body.set('expectedSecurityLevel',expectedSecurityLevel)" in version_form
+            and "expectedCurrentVersionId,expectedSecurityLevel,confirmedSecurityLevel," in version_form,
+            "version_level_client")
+    classifier = (java / "ai/classification/ContentClassifier.java").read_text()
+    require(set(schema["LevelAdvice"]["required"]) == fields(classifier, "Assessment", java=True).keys()
+            and schema["LevelAdvice"]["properties"]["confidence"].get("nullable") is True, "level_result")
+    require("fileReviewId" in schema["AuditEvent"]["required"]
+            and schema["AuditEvent"]["properties"]["fileReviewId"].get("nullable") is True
+            and "fileReviewId" in fields((java / "pojo/vo/AuditView.java").read_text(), "AuditView", java=True)
+            and fields((frontend / "api/workflow.ts").read_text(), "Audit").get("fileReviewId") == "string|null",
+            "audit_review_id")
+    counters = {"pendingAiReviews", "pendingDestructions", "pendingFileReviews", "reviewUpdates", "receivedShares"}
+    response = fields((java / "pojo/vo/Dashboard.java").read_text(), "Dashboard", java=True)
+    screen = fields((frontend / "components/WorkspaceReminders.vue").read_text(), "Dashboard")
+    require(counters <= set(schema["Dashboard"]["required"])
+            and all(response.get(key) == "long" and screen.get(key) == "number" for key in counters), "enterprise_counts")
+
+
+def check_hybrid(root, tree):
+    """运行前检查数据最小化、二次确认及云端意愿字段。测试中还需实际核对不同身份的响应与出站次数。"""
+    schemas = tree["components"]["schemas"]
+    java = root / "backend/src/main/java/com/miyu/backend"
+    src = root / "frontend/src"
+    dtos = (java / "search/EnterpriseModels.java").read_text()
+    web = (src / "api/enterpriseSearch.ts").read_text()
+    form = (src / "api/aiReviews.ts").read_text()
+    for name, record in (("EnterpriseQuestion","Question"),("SearchReference","Reference"),
+                         ("EnterpriseSource","Source"),("EnterpriseResult","Result"),("SearchState","State"),
+                         ("RebuildIndex","Rebuild"),("AiProposal","Proposal"),("AiReview","Review"),
+                         ("AiDecision","Decision")):
+        definition = schemas[name]
+        actual = fields(dtos,record,java=True)
+        require(actual.keys() == definition["properties"].keys(), "search_fields_" + name)
+        if name in {"EnterpriseQuestion","EnterpriseSource","EnterpriseResult"}:
+            client = fields(web, "Search" + ("Question" if record == "Question" else record))
+            require({key.rstrip("?") for key in client} == actual.keys(), "search_client_" + record)
+        if name in {"SearchState","AiReview"}:
+            # 只展开受控的公共字段集。审批单将 generation 从可空收紧为必有。
+            tag = "IndexState" if name == "SearchState" else name
+            suffix = fields(form.replace("interface "+tag+" extends Basis","interface "+tag),tag)
+            combined = {**fields(form,"Basis"), **suffix}
+            require(combined.keys() == actual.keys(), "search_client_" + tag)
+            if name == "AiReview":
+                require(combined["generation"]=="string", "ai_review_binding")
+        if name in {"EnterpriseSource","SearchReference","AiProposal","AiDecision","RebuildIndex"}:
+            expected = set(actual) - ({"reason"} if name=="AiDecision" else set())
+            require(set(definition["required"]) == expected, "required_" + name)
+    question = schemas["EnterpriseQuestion"]
+    require(question["additionalProperties"] is False and question["properties"]["cloud"]=={"type":"boolean"}
+            and set(question["required"]) == {"question","scope"}
+            and fields(web, "SearchQuestion").get("cloud")=="boolean", "search_consent")
+    receipt = schemas["EnterpriseResult"]
+    require({"route","attempt","reason","sources","citations","scopeCount","searchableCount"} == set(receipt["required"])
+            and receipt["properties"]["attempt"]["enum"] == ["NONE","QUESTION","CONTEXT"]
+            and fields(web, "SearchResult").get("attempt")=="CloudAttempt", "search_receipt")
+    # 同一份审批须精确绑定文件、版本、分段和处理规则，不允许仅凭旧页面勾选直接覆盖新规则。
+    policy = re.search(r'\bPOLICY\s*=\s*"([a-z0-9.-]+)"',dtos)
+    require(policy and ("const knownPolicy = '" + policy[1] + "'") in form, "ai_policy")
+    require(set(schemas["DestructionProposal"]["required"]) == {"expectedCurrentVersionId","expectedVersionCount",
+                "expectedTotalBytes","operationId","reason"}, "destruction_confirmation")
+    require(fields((java / "pojo/vo/DestructionReview.java").read_text(),"DestructionReview",java=True).keys()
+            == schemas["DestructionReview"]["properties"].keys(), "destruction_fields")
+    # 申请人和审批人用不同标识核对回执。不能让互斥查询参数或脱敏后的空值在契约里消失。
+    query = {p["name"]: p for p in tree["paths"]["/destruction-reviews"]["get"]["parameters"]}
+    require(set(query) == {"fileId", "reviewId", "operationId", "scope", "page", "size"}
+            and query["scope"]["required"] is True
+            and set(query["scope"]["schema"]["enum"]) == {"PENDING","MINE","SUBMITTED","DECIDED"}
+            and all(query[key]["required"] is False and query[key]["in"]=="query"
+                    and query[key]["schema"]=={"type":"string","format":"uuid"}
+                    for key in ("reviewId","operationId","fileId")), "destruction_receipt_lookup")
+    disposal = schemas["DestructionReview"]
+    require(all(key in disposal["required"] and disposal["properties"][key]["nullable"] is True
+                and disposal["properties"][key]["format"]=="uuid" for key in ("operationId","decidedBy")),
+            "destruction_receipt_privacy")
+    for field in ("aiReviewId","destructionReviewId"):
+        require(field in schemas["AuditEvent"]["required"] and schemas["AuditEvent"]["properties"][field].get("nullable")
+                and fields((java / "pojo/vo/AuditView.java").read_text(), "AuditView", java=True).get(field)=="UUID"
+                and fields((src / "api/workflow.ts").read_text(), "Audit").get(field)=="string|null", "audit_processing_id")
+    for field in ("endingAiRequests","endingAiApprovals"):
+        require(field in schemas["WorkspacePolicyImpact"]["required"]
+                and fields((src / "components/RoleSettings.vue").read_text(), "Impact").get(field)=="number"
+                and re.search(r"\bint "+field+r"\b",(java / "service/RolePolicyService.java").read_text()), "ai_role_impact")
+    filters = tree["paths"]["/ai-reviews"]["get"]["parameters"]
+    require({p["name"] for p in filters}=={"scope","operationId","reviewId","page","size"}
+            and set(next(p for p in filters if p["name"]=="scope")["schema"]["enum"])==
+            {"MINE","SUBMITTED","PENDING","DECIDED"}, "review_confirmation_query")
+
+
 def check(root=ROOT):
     """已实现路径与前端表双向对齐，规划项不得混入。保留统计以便与上批对照。"""
     parser = 'puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0)), aliases: true))'
@@ -203,6 +416,10 @@ def check(root=ROOT):
     actions = routes(root / "backend/src/main/java/com/miyu/backend")
     actual = set(actions)
     check_summary(root, tree, actions)
+    check_confirmations(root, tree)
+    check_request_notices(root, tree)
+    check_enterprise(root, tree)
+    check_hybrid(root, tree)
     report = dict(version=tree["info"]["version"], total=len(active) + len(planned),
                   refs=check_refs(tree, tree), controllerPaths=len(actual), planned=len(planned),
                   summarySchema="FileAccessSummary",

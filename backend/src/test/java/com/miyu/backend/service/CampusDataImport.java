@@ -203,11 +203,11 @@ class CampusDataImport {
         UUID reviewer = applicant.equals(ACCOUNTS.get("sp")) ? ACCOUNTS.get("gl") : ACCOUNTS.get("sp");
         clock.at(uploaded.plus(Duration.ofMinutes(9)));
         if (scenario == 1) {
-            approvalService.decide(call(reviewer), request, false, null, "请补充使用范围和归档日期后重新提交。");
+            approvalService.decide(call(reviewer), request, false, null, "请补充使用范围和归档日期后重新提交。", null, Set.of());
             return;
         }
         Instant expiry = uploaded.plus(scenario == 3 ? Duration.ofMinutes(24) : Duration.ofDays(14));
-        var decision = approvalService.decide(call(reviewer), request, true, expiry, "用途与本次工作相符，已按申请范围授权。");
+        var decision = approvalService.decide(call(reviewer), request, true, expiry, "用途与本次工作相符，已按申请范围授权。", null, previewOnly ? Set.of("VIEW") : Set.of("VIEW", "DOWNLOAD"));
         clock.at(uploaded.plus(Duration.ofMinutes(12)));
         if (previewOnly) {
             files.view(call(applicant), file);
@@ -232,7 +232,7 @@ class CampusDataImport {
         boolean preview = item.kind().equals("guide") || item.kind().equals("case");
         var input = new ShareService.Input(file, "INVITED", scenario == 3 ? List.of(applicant, second) : List.of(applicant),
                 preview ? "PREVIEW" : "DOWNLOAD", uploaded.plus(scenario == 2 ? Duration.ofMinutes(26) : Duration.ofDays(7)),
-                10, true, null);
+                10, true, null, files.file(call(owner), file).currentVersionId(), UUID.randomUUID());
         var created = shares.create(call(owner), input);
         assertThat(shares.inspect(call(applicant), created.linkToken()).status()).isEqualTo("ACTIVE");
         clock.at(uploaded.plus(Duration.ofMinutes(23)));

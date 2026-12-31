@@ -31,10 +31,10 @@ FIXTURE = 'frontend/local/xlsx-fixtures.mjs'
 ZIP = '@zip.js/zip.js'
 ZIP_DIR = 'frontend/node_modules/' + ZIP
 JAVA = 'backend/src/test/java/com/miyu/backend/security'
-MVC = {'RolePolicyHttpTests': 'expectedStatus', 'ContentSecurityTests': 'expected', 'KnowledgeMenuAcceptance': 'expected'}
+MVC = {'DestructionFlowTests': 'code', 'EnterpriseFlowTests': 'expected', 'RolePolicyHttpTests': 'expectedStatus', 'ContentSecurityTests': 'expected', 'KnowledgeMenuAcceptance': 'expected'}
 SCRIPTS = ('backend/local/security_check.py', 'backend/local/workspace_check.py', 'backend/local/recovery/drill.py',
            'backend/local/https/prepare.sh', 'backend/local/mysql/compose.yaml', 'backend/local/mysql/up.sh',
-           'backend/local/mysql/init-users.sh', BROWSER, FIXTURE, 'frontend/package.json', 'frontend/package-lock.json')
+           'backend/local/mysql/init-users.sh', 'backend/local/mysql/instance.sh', BROWSER, FIXTURE, 'frontend/package.json', 'frontend/package-lock.json')
 
 
 def check(ok, name):
@@ -138,7 +138,7 @@ def operations():
 def instrument(tmp, routes):
     """仅在临时副本增加计数。保持原有请求、同源限制与断言不变。
 
-    MockMvc 在原有状态断言通过后读取实际响应，覆盖三个通用助手和成员汇总拒绝助手。
+    MockMvc 在原有状态断言通过后读取实际响应，覆盖五组通用助手和成员汇总拒绝助手。
     其他直接调用 perform 的用例留在单测汇总内，不把预设状态或未完成的请求记成实测。
     浏览器改为直接监听原有页面的 response 事件，不保存地址和请求参数，且不增加跳转或重试。
     """
@@ -239,6 +239,21 @@ def check_summary_counts(counts):
     check(all(observed.get(code, 0) >= value for code, value in minimum.items()), 'summaryCounts')
 
 
+ENTERPRISE = ('assessFileLevel', 'requestShareReview', 'requestLevelReview', 'listFileReviews', 'decideFileReview',
+              'withdrawFileReview', 'listReceivedInvitations', 'getFileRetention', 'setFileRetention', 'listArchives',
+              'queryEnterpriseFiles', 'resolveEnterpriseSource', 'getIndexStatus', 'rebuildIndex',
+              'requestAiProcessing', 'listAiReviews', 'decideAiReview', 'withdrawAiReview')
+DISPOSAL = ('downloadArchive', 'requestDestruction', 'listDestructionReviews', 'decideDestruction', 'retryDestruction')
+
+
+def check_enterprise_counts(counts, required=ENTERPRISE):
+    """每条企业操作必须有自身成功与明确拒绝。其他路径的数量、错误或浏览器模拟响应不能补位。"""
+    for operation in required:
+        statuses = counts.get(operation, {})
+        for family in ('2', '4'):
+            check(any(status.startswith(family) and count > 0 for status, count in statuses.items()), 'enterpriseCounts')
+
+
 def replay(tmp):
     """对照原始副本，复跑与读取严格分离。一个批次异常时不输出部分计数。"""
     report, routes = operations()
@@ -261,7 +276,9 @@ def replay(tmp):
     # 前后两次工作台运行分离临时库。服务脚本已有动态端口、回环限制、脱敏输出和 finally 资源回收。
     variants = [
         ('mvc', ['backend/local/security_check.py', '--json'], [('RolePolicyHttpTests', 'RolePolicyHttpTests'),
-                                                              ('ContentSecurityTests', 'ContentSecurityTests')]),
+                                                              ('ContentSecurityTests', 'ContentSecurityTests'),
+                                                              ('EnterpriseFlowTests', 'EnterpriseFlowTests'),
+                                                              ('DestructionFlowTests', 'DestructionFlowTests')]),
         ('workspace', ['backend/local/workspace_check.py'], [('browser', 'workspaceFirefox')]),
         ('catalog', ['backend/local/workspace_check.py', '--catalog'],
          [('browser', 'catalogFirefox'), ('KnowledgeMenuAcceptance', 'KnowledgeMenuAcceptance')])]
@@ -285,6 +302,8 @@ def replay(tmp):
         if phase == 'mvc':
             # 成员汇总必须出现实际的正常和拒绝响应。其他操作、浏览器计数或仅有通过总数不能补位。
             check_summary_counts(summary['counts']['ContentSecurityTests'])
+            check_enterprise_counts(summary['counts']['EnterpriseFlowTests'])
+            check_enterprise_counts(summary['counts']['DestructionFlowTests'], DISPOSAL)
         result['runs'].append(summary)
         print('计数完成', phase, file=sys.stderr, flush=True)
     check_inputs(tmp, sources, dependency, result['instrumentedBrowserSha256'])

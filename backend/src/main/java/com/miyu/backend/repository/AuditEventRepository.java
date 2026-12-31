@@ -17,9 +17,11 @@ public class AuditEventRepository {
 
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final JdbcClient db;
+    private final DownloadMonitor downloads;
 
-    public AuditEventRepository(JdbcClient db) {
+    public AuditEventRepository(JdbcClient db, DownloadMonitor downloads) {
         this.db = db;
+        this.downloads = downloads;
     }
 
     /** 记录生成结果或拒绝。只写维度名称和实际条数，绝不保存搜索条件的值及导出内容。 */
@@ -71,27 +73,28 @@ public class AuditEventRepository {
                        UUID version, Integer page, com.miyu.backend.pojo.entity.Grant view) {
         // 审计只记录结构化业务关联。文件正文、自由文本和凭证永远不作为参数传入。
         String category = action.startsWith("FILE_") || action.startsWith("CLASSIFICATION_") ? "FILE" : "PERMISSION";
+        var sample = DownloadMonitor.tracks(action,outcome) ? downloads.observe(call,file,version) : null;
         // 以传入的编号构造一行，再左联授权和申请。这样没有申请单的上传或访问拒绝也能写入审计。
         db.sql("""
                 INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, target_id, subject_id,
                     access_request_id, acl_id, reason_code, source_ip, permissions, expires_at, occurred_at,
                     classification_status, confirmed_security_level, classification_request_id, classification_fixture,
-                    version_id, preview_page, view_acl_id, view_request_id)
+                    version_id, preview_page, view_acl_id, view_request_id, download_level)
                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(a.permissions,
                     CASE WHEN r.id IS NULL THEN JSON_ARRAY() WHEN r.requested_view AND r.requested_download THEN JSON_ARRAY('VIEW', 'DOWNLOAD')
                         WHEN r.requested_download THEN JSON_ARRAY('DOWNLOAD') ELSE JSON_ARRAY('VIEW') END),
-                    COALESCE(?, a.expires_at), ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    COALESCE(?, a.expires_at), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 FROM (SELECT ? AS acl_id, ? AS access_request_id) related
                 LEFT JOIN file_acl a ON a.id = related.acl_id
                 LEFT JOIN access_requests r ON r.id = related.access_request_id
                 """).params(UUID.randomUUID().toString(), call.requestId().toString(), category, action, outcome,
-                        call.actorId().toString(), text(file), text(subject), text(request), text(grant), reason,
+                        text(call.actorId()), text(file), text(subject), text(request), text(grant), reason,
                         call.sourceIp(), classification == null ? null : classification.expiresAt(),
-                        occurredAt, classification == null ? null : classification.status(),
+                        sample == null ? occurredAt : sample.at(), classification == null ? null : classification.status(),
                         classification == null ? null : classification.confirmedLevel(),
                         classification == null ? null : text(classification.suggestionRequest()),
                         classification == null || classification.fixture() == null ? null : classification.fixture().name(),
                         text(version), page, view == null ? null : text(view.id()), view == null ? null : text(view.request()),
-                        text(grant), text(request)).update();
+                        sample == null ? null : sample.level(), text(grant), text(request)).update();
     }
 }

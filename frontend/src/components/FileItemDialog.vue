@@ -52,7 +52,7 @@ function failed(cause: unknown) {
   else if (cause instanceof ApiError && cause.code === 'STATE_CONFLICT') {
     message.value = '此条目已变动。请关闭窗口并刷新后再操作。'
     uncertain.value = true
-  } else if (cause instanceof ApiError && cause.status < 500) message.value = errorMessage(cause)
+  } else if (cause instanceof ApiError && cause.status < 500 && cause.status !== 408 && cause.code !== 'HTTP_ERROR') message.value = errorMessage(cause)
   else {
     message.value = '未能确认结果，请关闭窗口并刷新核对。'
     uncertain.value = true
@@ -80,10 +80,10 @@ async function submit() {
     <div v-if="confirming && item" class="workflow-panel">
       <h2 id="item-title">移入回收站</h2>
       <p>确定将“{{ item.name }}”移入回收站吗？</p>
-      <p v-if="item.kind === 'FOLDER'">只能回收空文件夹。恢复后可重新选择位置。</p>
+      <p v-if="item.kind === 'FOLDER'">只能回收空文件夹。恢复时可重新选择位置。</p>
       <template v-else>
-        <p>将撤销直接授权，终止分享和领取凭证，关闭待审申请。恢复文件后需要重新授权或分享。</p>
-        <p class="muted">所有版本仍保留，占用的存储空间不变。</p>
+        <p>直接授权和指定申请资格将取消，待审申请会关闭。原分享不能再领取，已领取的收件人也不能再用它打开文件。</p>
+        <p>恢复文件后需要重新授权或分享。所有版本仍保留，占用的存储空间不变。</p>
       </template>
       <p v-if="message" class="notice" role="alert">{{ message }}</p>
       <div class="workflow-actions">

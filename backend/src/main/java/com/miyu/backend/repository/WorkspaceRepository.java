@@ -2,6 +2,11 @@ package com.miyu.backend.repository;
 
 import com.miyu.backend.pojo.entity.Account;
 import com.miyu.backend.pojo.vo.Dashboard.Notice;
+import com.miyu.backend.pojo.vo.Page;
+import com.miyu.backend.pojo.vo.RequestNotice;
+import com.miyu.backend.pojo.vo.User;
+import com.miyu.backend.storage.UploadPolicy;
+import java.util.Map;
 import java.util.List;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -20,7 +25,12 @@ import static com.miyu.backend.repository.QuerySupport.*;
 @Profile("mysql")
 public class WorkspaceRepository {
     private final JdbcClient db;
-    public WorkspaceRepository(JdbcClient db) { this.db = db; }
+    private final com.miyu.backend.utils.BusinessTime time;
+
+    public WorkspaceRepository(JdbcClient db, com.miyu.backend.utils.BusinessTime time) {
+        this.db=db;
+        this.time=time;
+    }
 
     /** 分组投影不含成员和文件元信息。代码限定在密级或申请状态的数据库枚举中。 */
     public record Group(String key, long count) {}
@@ -29,12 +39,12 @@ public class WorkspaceRepository {
     public java.util.List<Group> fileCounts(UUID actor, LocalDateTime observed) {
         return db.sql("""
                 SELECT f.security_level, COUNT(*) FROM file_entries f
-                WHERE f.state='ACTIVE' AND f.kind='FILE' AND (f.owner_id=? OR EXISTS (
+                WHERE f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>?) AND f.kind='FILE' AND (f.owner_id=? OR EXISTS (
                     SELECT 1 FROM file_acl g WHERE g.file_id=f.id AND g.subject_id=?
                       AND g.revoked_at IS NULL AND g.expires_at>?
                       AND JSON_CONTAINS(g.permissions,JSON_QUOTE('VIEW'))))
                 GROUP BY f.security_level
-                """).params(text(actor), text(actor), observed)
+                """).params(observed, text(actor), text(actor), observed)
                 .query((r, n) -> new Group(r.getString(1), r.getLong(2))).list();
     }
 
@@ -46,9 +56,42 @@ public class WorkspaceRepository {
     }
 
     /** 待办只计算自己有资格处理的申请，跨岗位账号也不能把自己的申请当作可批事项。 */
+    public long pendingDestructions(UUID actor) {
+        return db.sql("""
+                SELECT COUNT(*) FROM destruction_reviews d JOIN file_entries f ON f.id=d.file_id
+                WHERE d.status='PENDING' AND d.applicant_id<>? AND f.state='ARCHIVED'
+                """).param(actor.toString()).query(Long.class).single();
+    }
+
     public long pendingReviews(UUID actor) {
-        return db.sql("SELECT COUNT(*) FROM access_requests WHERE status='PENDING' AND applicant_id<>?")
-                .param(text(actor)).query(Long.class).single();
+        return db.sql("SELECT COUNT(*) FROM access_requests r JOIN file_entries f ON f.id=r.file_id "
+                + "WHERE r.status='PENDING' AND r.applicant_id<>? AND f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>?)")
+                .params(text(actor),time.now()).query(Long.class).single();
+    }
+
+    // 只用当前文件上的交接标记。授权或申请完成后已在文件锁内清除，不从旧记录推断或补发。
+    // 文件所有者和当前版本均有外键，汇总只走文件表。分页和汇总共用条件，不能把总数扩大到其他成员。
+    private static final String REQUEST_NOTICE_FILTER = """
+            WHERE f.request_applicant_id=:actor AND f.request_notice_pending=TRUE AND (f.retention_until IS NULL OR f.retention_until>:observed)
+                AND f.kind='FILE' AND f.state='ACTIVE' AND f.current_version_id IS NOT NULL AND f.owner_id<>:actor
+            """;
+
+    public long availableRequests(UUID actor) {
+        return db.sql("SELECT COUNT(*) FROM file_entries f " + REQUEST_NOTICE_FILTER)
+                .param("actor", text(actor)).param("observed",time.now()).query(Long.class).single();
+    }
+
+    /** 人员只取目录中用于核对的称呼和成员号。媒体类型在服务端转成是否可预览，禁止提前返回文件名。 */
+    public Page<RequestNotice> requestNotices(UUID actor, int page, int size) {
+        return paged(db, """
+                SELECT f.id, f.current_version_id, f.created_at, a.display_name, a.member_number, v.media_type
+                """, """
+                FROM file_entries f JOIN accounts a ON a.id=f.owner_id
+                JOIN file_versions v ON v.file_id=f.id AND v.id=f.current_version_id
+                """ + REQUEST_NOTICE_FILTER, "f.created_at DESC, f.id ASC", Map.of("actor", text(actor),"observed",time.now()), page, size,
+                (row, n) -> new RequestNotice(id(row, "id"), id(row, "current_version_id"), row.getString("display_name"),
+                        User.code(row.getLong("member_number")), instant(row, "created_at"),
+                        UploadPolicy.canPreview(row.getString("media_type"))));
     }
 
     public record Notices(long total, List<Notice> items) {}
@@ -66,17 +109,25 @@ public class WorkspaceRepository {
             )
             """;
 
-    /** 下载还要求查看。查看先到期会使两种动作同时失效，孤立的下载授权不产生任何提醒。 */
+    /**
+     * 保留期只影响实际可访问时间，不修改历史授权。先取查看权与保留期的较早截止，再判断下载是否更早结束。
+     * 下载先到期时只提示下载。保留期或查看先到期时两项同时失效，孤立的下载授权仍不产生任何提醒。
+     * 计数、排序和前五条都基于同一有效时刻，防止保留期较短的文件被排除在 72 小时之外。
+     */
     public Notices expiring(UUID actor, LocalDateTime now, boolean detail) {
         return notices(RIGHTS + """
-                , visible AS (
+                , effective AS (
+                    SELECT a.file_id, a.download_end,
+                        CASE WHEN f.retention_until < a.view_end THEN f.retention_until ELSE a.view_end END AS view_end
+                    FROM rights_by_file a JOIN file_entries f ON f.id=a.file_id
+                    WHERE a.view_end IS NOT NULL
+                ), visible AS (
                     SELECT a.file_id, NULL AS request_id,
                         CASE WHEN a.download_end IS NULL THEN 'VIEW_ENDING'
                              WHEN a.download_end<a.view_end THEN 'DOWNLOAD_ENDING'
                              ELSE 'BOTH_ENDING' END AS kind,
                         LEAST(a.view_end, COALESCE(a.download_end,a.view_end)) AS at_time
-                    FROM rights_by_file a
-                    WHERE a.view_end IS NOT NULL
+                    FROM effective a
                 )
                 """, " AND v.at_time<=:boundary", actor, now, now.plusHours(72), detail, true);
     }
@@ -114,7 +165,7 @@ public class WorkspaceRepository {
                             boolean detail, boolean ascending) {
         String from = """
                  FROM visible v JOIN file_entries f ON f.id=v.file_id
-                 WHERE f.state='ACTIVE' AND f.kind='FILE' AND f.owner_id<>:actor
+                 WHERE f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:observed) AND f.kind='FILE' AND f.owner_id<>:actor
                 """ + condition;
         var args = java.util.Map.<String,Object>of("actor", text(actor), "observed", now, "boundary", boundary);
         if (!detail) {
@@ -138,11 +189,16 @@ public class WorkspaceRepository {
     /** 只在本人空间内查找。根目录由空编号表示，不能作为普通条目修改。 */
     public Optional<Entry> owned(UUID owner, UUID id, boolean trash, boolean lock) {
         return db.sql("""
-                SELECT id,parent_id,name,kind,security_level,current_version_id,updated_at FROM file_entries
+                SELECT id,parent_id,name,kind,security_level,current_version_id,updated_at,retention_until FROM file_entries
                 WHERE id=? AND owner_id=? AND state=?
                 """ + (lock ? " FOR UPDATE" : "")).params(text(id), text(owner), trash ? "TRASHED" : "ACTIVE")
-                .query((r, n) -> new Entry(id(r, "id"), id(r, "parent_id"), r.getString("name"), r.getString("kind"),
-                        r.getString("security_level"), id(r, "current_version_id"), instant(r, "updated_at"))).optional();
+                .query((r, n) -> {
+                    // 等待行锁期间也可能到期，原地还原和换版都不能重启过期文件的协作。
+                    var deadline=r.getObject("retention_until",LocalDateTime.class);
+                    if (deadline!=null && !deadline.isAfter(time.now())) return null;
+                    return new Entry(id(r, "id"), id(r, "parent_id"), r.getString("name"), r.getString("kind"),
+                        r.getString("security_level"), id(r, "current_version_id"), instant(r, "updated_at"));
+                }).optional();
     }
 
     /** 新建目录不产生内容版本，也绝不复制相邻或上级对象的 ACL。 */

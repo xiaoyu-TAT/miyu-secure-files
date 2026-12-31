@@ -31,6 +31,9 @@ public class LocalDemoAccounts implements ApplicationRunner {
     /** 用独立迁移连接在同一事务中补齐账号，缺少必需配置或创建失败时终止启动。 */
     @Override
     public void run(ApplicationArguments args) {
+        // 已有企业实例复用原账号、角色及展示名。只关闭初始化，仍允许演示文件分级。
+        // 必须在改名和补建账号之前退出，防止重启时把企业岗位映射成校园岗位。
+        if (!environment.getProperty("MIYU_SEED_DEMO_ACCOUNTS", Boolean.class, true)) return;
         var dataSource = new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
                 environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password"));
         var accounts = new DemoAccountRepository(dataSource);
@@ -41,16 +44,22 @@ public class LocalDemoAccounts implements ApplicationRunner {
                 new Demo("AUDITOR", "14", "sj", "校务审计员", "审计分析员", "AUDITOR"),
                 new Demo("SUPERADMIN", "15", "gl", "校园平台管理员", "平台管理员", "SUPER_ADMIN"));
         new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(tx -> {
-            accounts.ensureDepartment(DEPARTMENT, "湖南工商大学");
+            // 只为空库选择一次五个演示身份。独立网关、双击和企业入口稍后可以共用同一套账号。
+            // 以固定编号的已建账号为准，避免给已有样例补入另一种登录名或把企业岗位改回校园称呼。
+            boolean enterprise = accounts.initializedLogin(UPLOAD_EMPLOYEE).map("owner"::equals)
+                    .orElseGet(() -> environment.getProperty("MIYU_ENTERPRISE_ACCOUNTS", Boolean.class, false));
+            accounts.ensureDepartment(DEPARTMENT, enterprise ? "密屿示例企业" : "湖南工商大学");
             fixtures.forEach(fixture -> {
-                // 角色配置页与个人工作台共用角色名；仅替换迁移内的默认称谓，保留自定义名称。
-                accounts.renameDefaultRole(fixture.role(), fixture.defaultRole(), fixture.displayName());
                 String id = "00000000-0000-4000-8000-0000000000" + fixture.suffix();
                 // 固定编号已存在说明该账号已经初始化，重启时保留既有名称、密码、状态和角色。
                 if (accounts.exists(id)) return;
+                // 企业使用迁移内的岗位名。只在初始化校园演示身份时调整对应默认岗位，自定义名不动。
+                if (!enterprise) accounts.renameDefaultRole(fixture.role(), fixture.defaultRole(), fixture.displayName());
+                String login = enterprise ? fixture.key().toLowerCase(java.util.Locale.ROOT) : fixture.shortName();
+                String name = enterprise ? fixture.defaultRole() : fixture.displayName();
                 String hash = passwords.encode(environment.getRequiredProperty("MIYU_DEMO_" + fixture.key()));
-                accounts.create(id, DEPARTMENT, fixture.shortName(), fixture.displayName(),
-                        fixture.shortName() + "@hutb.example", hash, fixture.role());
+                accounts.create(id, DEPARTMENT, login, name, login + (enterprise ? "@miyu.example" : "@hutb.example"),
+                        hash, fixture.role());
             });
         });
     }

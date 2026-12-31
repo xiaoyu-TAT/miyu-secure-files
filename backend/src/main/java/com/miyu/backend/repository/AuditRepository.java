@@ -98,16 +98,25 @@ public class AuditRepository {
     private record Selection(String from, java.util.Map<String, Object> args) {}
     private static final String ORDER = "e.occurred_at DESC, e.id";
 
-    /** 列表及导出共用匹配范围和顺序，防止同一个关键词在两处返回不同对象。 */
+    /**
+     * 列表和导出共用查询范围。按完整审批编号联查时，只返回这张单的事件，避免将碰巧含有
+     * 相同编号的文件名、成员姓名当成同一次审批。仅在审计表判断业务编号，绝不联查申请理由、
+     * 口令或审批意见。导出仍由 exportRows 的固定列集合决定，不把新增关联编号写进附件。
+     */
     private static Selection select(String query, String category, String action, String outcome, String risk,
                                     String actor, Instant start, Instant end) {
         String from = """
                 FROM audit_events e LEFT JOIN accounts a ON a.id = e.actor_id LEFT JOIN file_entries f ON f.id = e.target_id
                 LEFT JOIN roles role_target ON role_target.id = e.policy_role_id
-                WHERE (:q = '' OR :asciiQuery IN (e.id, e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
-                    e.classification_request_id, e.policy_role_id, e.view_acl_id, e.view_request_id, e.version_id, e.source_version_id, e.check_id, e.alert_id)
-                    OR LOCATE(:asciiQuery, e.action) > 0 OR LOCATE(:q, a.display_name) > 0 OR LOCATE(:q, f.name) > 0
-                    OR LOCATE(:q, role_target.name) > 0)
+                WHERE (:q = '' OR e.file_review_id = :asciiQuery OR e.ai_review_id = :asciiQuery
+                    OR e.destruction_review_id = :asciiQuery OR
+                    (NOT EXISTS (SELECT 1 FROM audit_events hit WHERE hit.file_review_id = :asciiQuery
+                       OR hit.ai_review_id = :asciiQuery OR hit.destruction_review_id = :asciiQuery)
+                     AND (:asciiQuery IN (e.id, e.target_id, e.request_id, e.access_request_id, e.acl_id, e.share_id,
+                              e.classification_request_id, e.policy_role_id, e.view_acl_id, e.view_request_id,
+                              e.version_id, e.source_version_id, e.check_id, e.alert_id)
+                          OR LOCATE(:asciiQuery, e.action) > 0 OR LOCATE(:q, a.display_name) > 0
+                          OR LOCATE(:q, f.name) > 0 OR LOCATE(:q, role_target.name) > 0)))
                   AND (:category IS NULL OR e.category = :category) AND (:action IS NULL OR e.action = :action)
                   AND (:outcome IS NULL OR e.outcome = :outcome) AND (:risk IS NULL OR e.risk = :risk)
                   AND (:actor IS NULL OR :asciiActor = e.actor_id OR LOCATE(:actor, a.display_name) > 0)
@@ -158,14 +167,17 @@ public class AuditRepository {
 
     /**
      * 将事件、当前操作人名称以及文件或角色名称组合成 AuditView。
-     * request_id 是请求追踪号，access_request_id 是业务申请单号。detail 固定为空，避免返回自由文本。
+     * request_id 追踪单次请求，access_request_id 对应访问申请，file_review_id 对应分享或降密。
+     * detail 固定为空，保留历史记录缺少关联编号时的空值，不从文件名或其他字段推测关联。
      */
     private static AuditView auditRow(ResultSet r, int index) throws SQLException {
         return new AuditView(id(r, "id"), r.getString("category"), r.getString("action"), r.getString("actor_name"),
                 r.getString("target_name"), r.getString("source_ip"), instant(r, "occurred_at"), r.getString("outcome"),
                 r.getString("risk"), id(r, "request_id"), "", id(r, "actor_id"), id(r, "target_id"),
                 id(r, "access_request_id"), id(r, "acl_id"), id(r, "version_id"), r.getObject("preview_page", Integer.class),
-                id(r, "source_version_id"), id(r, "check_id"), id(r, "alert_id"), id(r, "view_acl_id"), id(r, "view_request_id"), id(r, "share_id"), id(r, "subject_id"), r.getString("reason_code"),
+                id(r, "source_version_id"), id(r, "check_id"), id(r, "alert_id"), id(r, "view_acl_id"), id(r, "view_request_id"),
+                id(r, "ai_review_id"), id(r, "destruction_review_id"),
+                id(r, "file_review_id"), id(r, "share_id"), id(r, "subject_id"), r.getString("reason_code"),
                 stringArray(r.getString("permissions")), instant(r, "expires_at"), r.getString("classification_status"),
                 r.getString("confirmed_security_level"), id(r, "classification_request_id"),
                 r.getString("knowledge_scope"), knowledgeSources(r.getString("knowledge_sources")),

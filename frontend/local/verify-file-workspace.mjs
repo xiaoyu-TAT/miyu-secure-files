@@ -82,14 +82,16 @@ async function prepare(context) {
     if (state.temporaryAccess && path === '/files/' + memberFile.id) return json({
       ...memberFile, ...state.temporaryAccess,
     })
-    if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0],
+    if (state.sharing && path === '/files/' + files[0].id) return json({ ...files[0], currentVersionId:uuid(800), versionNumber:1,
       requestApplicantId:other.id, requestApplicant:state.noApplicant ? null : { ...other, memberCode:'M000032' }, permissions:['VIEW','DOWNLOAD','SHARE'], previewAvailable:true })
     if (state.sharing && path === '/directory/users' && !state.directoryDown) return json([
       { ...other, memberCode:'M000032' }, { ...other, id:uuid(333), memberCode:'M000037' },
     ])
     if (state.sharing && path === '/shares' && req.method() === 'POST') {
+      assert.equal(req.postDataJSON().expectedCurrentVersionId, uuid(800))
+      assert(req.postDataJSON().operationId)
       state.sent.push(req.postDataJSON().inviteeIds)
-      return json({ url:'https://file-workspace.test/s', id:uuid(310) },201)
+      return json({ url:origin + '/s#' + 'A'.repeat(43), id:uuid(310), fileId:files[0].id },201)
     }
     routes.push({ path, query: url.search, method: req.method() })
     if (path === '/auth/refresh' && state.lateRefresh) {
@@ -127,12 +129,13 @@ async function prepare(context) {
       ? json({code: 'UNAUTHENTICATED', message: '会话失效'}, 401)
       : json({ accessToken: 'synthetic-workspace-session', mustChangePassword: false })
     if (path === '/auth/logout') return json({})
+    if (path === '/workspace/request-notices') return json({ items: [], page: 1, size: 5, total: 0 })
     if (path === '/dashboard') {
       if (state.reminderDown) return json({ message: '合成提醒服务暂不可用' }, 503)
       const at = '2026-12-20T02:11:00Z'
       const updates = state.reminder && state.person === owner
         ? [{ kind:'REJECTED', fileId:files[20].id, name:state.reminder, requestId:requests[20].id, at }] : []
-      return json({ asOf: at, pendingReviews: 0, expiringFiles: 0, recentUpdates: updates.length,
+      return json({ asOf: at, availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: updates.length,
         expiring: [], updates: url.searchParams.get('view') === 'DETAIL' ? updates : [] })
     }
     if (path === '/me') return json({ ...state.person, email: 'synthetic@example.test', permissions: state.features, roleCodes: ['EMPLOYEE'], roleNames: ['教务资料员'], menus: ['FILES','SHARES'] })
@@ -205,7 +208,8 @@ async function prepare(context) {
       const target = '/files/' + files[0].id
       if (state.bodyTest && path === target) {
         if (state.bodyTest.denied) return json({ code:'FORBIDDEN', message:'当前账号无权执行此操作' }, 403)
-        return json({ ...files[0], previewAvailable:true, currentVersionId:uuid(800) })
+        return json({ ...files[0], previewAvailable:true, currentVersionId:uuid(800),
+          integrityStatus:state.bodyTest.isolated ? 'FAILED' : 'VERIFIED' })
       }
       if (state.bodyTest && [target + '/preview', target + '/download'].includes(path)) {
         assert.equal(url.searchParams.get('expectedVersionId'), uuid(800))
@@ -213,6 +217,7 @@ async function prepare(context) {
         const mode = path.endsWith('/preview') ? state.bodyTest.preview : state.bodyTest.download
         if (mode === 'missing') return json({code:'FILE_CONTENT_MISSING', message:'工作台找不到这份文件的原件。请联系平台管理员恢复原件。', requestId:uuid(700)}, 503)
         if (mode === 'render') return json({code:'PREVIEW_UNAVAILABLE', message:'暂时无法生成预览，请稍后重试。', requestId:uuid(702)}, 503)
+        if (mode === 'integrity') state.bodyTest.isolated=true
         if (mode === 'integrity') return route.fulfill({status:503, headers:{'X-Request-Id':uuid(701)}, json:{code:'FILE_INTEGRITY_FAILED', message:'文件原件未通过完整性校验。请联系平台管理员核对原件。'}})
         if (mode === 'network') return route.abort('connectionreset')
         if (mode === 'denied') {
@@ -264,7 +269,7 @@ async function exerciseUploadQueue(browser) {
     assert(!(await confirm.isChecked()))
     await confirm.check()
     await button('上传 3 份文件').click()
-    await queue.getByText(/未收到可靠回执/).waitFor()
+    await queue.getByText(/暂时无法确认是否已上传/).waitFor()
     assert.equal(state.uploadPosts,2)
     await button('核对原目录，' + names[1]).click()
     await queue.getByText(/原目录有同名文件/).waitFor()
@@ -276,13 +281,13 @@ async function exerciseUploadQueue(browser) {
     await button('上传 2 份文件').click()
     await queue.getByText(/待核对 2 份/).waitFor()
     await button('核对原目录，' + names[2]).click()
-    await queue.getByText(/尚未找到同名文件/).waitFor()
+    await queue.getByText(/还没有找到同名文件/).waitFor()
     assert.equal(state.uploadPosts,3)
     await page.setViewportSize({width:320,height:640})
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
     await confirm.check()
     await button('上传 1 份文件').click()
-    await queue.getByText(/已入库 2 份.*待核对 2 份/).waitFor()
+    await queue.getByText(/已上传 2 份.*待核对 2 份/).waitFor()
     assert.equal(state.uploadPosts,4)
     await button('清空选择').click()
     await button('取消').click()
@@ -342,6 +347,129 @@ async function exerciseReminders(browser) {
   } finally { await context.close() }
 }
 
+/** 覆盖 430px 断点外的首个宽度。长姓名、大小与三个操作同时出现时，数字和单位不能挤成竖排。 */
+async function exerciseLongOwner(browser) {
+  const context = await browser.newContext({viewport:{width:431,height:844}, locale:'zh-CN'})
+  try {
+    const {page} = await prepare(context)
+    const file = { ...files[0], owner:{...owner,name:'合成资料交接协调与归档同事'}, sizeBytes:10000000,
+      permissions:['VIEW','DOWNLOAD','SHARE','EDIT','DELETE'] }
+    await page.route(origin + '/api/v1/files?*', route => route.fulfill({json:paginate(new URL(route.request().url()), [file])}))
+    await page.reload()
+    const row = page.locator('.file-list li').filter({hasText:file.owner.name})
+    await row.getByRole('link',{name:'分享此文件，' + file.name}).waitFor()
+    assert.equal(await row.getByRole('button').count(), 2)
+    const size = row.locator('.bytes')
+    assert.equal(await size.innerText(), '10 MB')
+    assert(await size.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return rect.width >= 4.5 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+        && rect.height <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))
+        && document.documentElement.scrollWidth <= innerWidth
+    }))
+    console.log('通过 431px 长所有者、文件大小及三项文件操作同列可读性检查。')
+  } finally { await context.close() }
+}
+
+/** 同一张申请在翻页期间获批，回到第一页时不能用旧的单笔待审覆盖列表，也不能继续允许撤回。 */
+async function exerciseApplicationProgress(browser) {
+  const context = await browser.newContext({viewport:{width:390,height:844}, locale:'zh-CN'})
+  try {
+    const {page} = await prepare(context)
+    const rows = requests.map(item => ({...item}))
+    const first = rows[0]
+    const button = name => page.getByRole('button', {name, exact:true})
+    const progress = page.locator('.record-detail')
+    const row = page.locator('.request-list li').first()
+    const view = row.getByRole('button', {name:/查看进度/})
+    let detailReads = 0
+    await page.route(origin + '/api/v1/access-requests?*', route =>
+      route.fulfill({json:paginate(new URL(route.request().url()),rows)}))
+    await page.route(origin + '/api/v1/access-requests/' + first.id, route => {
+      ++detailReads
+      return route.fulfill({json:first})
+    })
+    await button('我的申请').click()
+    await view.click()
+    await button('撤回申请').waitFor()
+    Object.assign(first,{status:'APPROVED',grantStatus:'ACTIVE',grantedPermissions:['VIEW'],decidedAt:'2026-12-02T01:00:00Z'})
+    await button('下一页').click()
+    await page.getByText('第 21–21 条，共 21 条').waitFor()
+    await button('上一页').click()
+    await row.getByText('已批准',{exact:true}).waitFor()
+    await progress.getByText('已批准',{exact:true}).waitFor()
+    assert.equal(await button('撤回申请').count(), 0)
+    await row.getByRole('link',{name:/打开文件/}).waitFor()
+    // 再点同一笔时 URL 没变，仍要重新查授权状态，并同时更新列表入口。
+    first.grantStatus = 'REVOKED'
+    const before = detailReads
+    await view.click()
+    await progress.getByText('已撤销',{exact:true}).waitFor()
+    assert.equal(detailReads, before + 1)
+    await row.getByRole('link',{name:/核对当前权限/}).waitFor()
+    assert.equal(await row.getByRole('link',{name:/打开文件/}).count(), 0)
+    console.log('通过翻页期间获批、同一笔再次核对撤权和单笔进度同步。')
+  } finally { await context.close() }
+}
+
+/** 大写手输及混合大小写直达必须匹配服务端的小写 UUID。相同交接号的另一文件、其他申请人都不能混入。 */
+async function exerciseFileEntryCase(browser) {
+  const context = await browser.newContext({viewport:{width:320,height:844}, locale:'zh-CN'})
+  try {
+    const {page} = await prepare(context)
+    const id = 'aabbccdd-aaaa-4aaa-8aaa-bbccddeeffff'
+    const own = {...requests[0], fileId:id}
+    const mismatches = [{...own, fileId:'ffffffff' + id.slice(8)}, {...own, applicant:other}]
+    let pending = [], response = own, posts = 0
+    const submit = page.getByRole('button',{name:'提交申请',exact:true})
+    const progress = page.getByRole('region',{name:'申请进度',exact:true})
+    await page.route(origin + '/api/v1/files/*', route => {
+      assert.equal(new URL(route.request().url()).pathname.toLowerCase(), '/api/v1/files/' + id)
+      return route.fulfill({status:403,json:{code:'ACCESS_REQUESTABLE',message:'当前无权查看，可提交申请。',
+        details:{requestOptions:[['VIEW']],previewAvailable:true}}})
+    })
+    await page.route(origin + '/api/v1/access-requests?*', route => {
+      const url = new URL(route.request().url())
+      assert.equal(url.searchParams.get('fileId')?.toLowerCase(), id)
+      assert.equal(url.searchParams.get('scope'), 'MINE')
+      return route.fulfill({json:paginate(url,pending)})
+    })
+    await page.route(origin + '/api/v1/files/*/access-requests', route => {
+      ++posts
+      assert.equal(route.request().method(),'POST')
+      assert.equal(new URL(route.request().url()).pathname.toLowerCase(), '/api/v1/files/' + id + '/access-requests')
+      return route.fulfill({status:201,json:response})
+    })
+    await page.locator('summary').filter({hasText:'通过编号'}).click()
+    const input = page.locator('#file-lookup')
+    await input.fill(id.toUpperCase())
+    await input.press('Enter')
+    await page.getByLabel('申请理由').fill('核对合成资料')
+    const refresh = page.waitForResponse('**/dashboard?view=SUMMARY')
+    await submit.click()
+    await refresh
+    await progress.getByText(/待审批/).waitFor()
+    pending = [own]
+    const direct = origin + '/files/AA' + id.slice(2)
+    await page.goto(direct)
+    await progress.getByText(/待审批/).waitFor()
+    assert.equal(await submit.count(),0)
+    assert.equal(posts,1)
+    // 即使非预期列表或 201 带回别的文件和账号，也不能展示进度或报告提交成功。
+    for (const wrong of mismatches) {
+      pending = [wrong]
+      response = wrong
+      await page.goto(direct)
+      await page.getByLabel('申请理由').fill('核对合成资料')
+      await submit.click()
+      await page.getByRole('alert').filter({hasText:'未能确认申请结果'}).waitFor()
+      assert.equal(await progress.count(),0)
+    }
+    assert.equal(posts,3)
+    console.log('通过手输与直达编号大小写核对、本人提醒刷新、跨文件及跨账号回执拒绝。')
+  } finally { await context.close() }
+}
+
 /** 仅剩下载时最多补查看。目录加载、策略加载先后失败都必须能独立恢复，同名人员按成员号核对。 */
 async function exerciseGrantAndShare(page, state) {
   state.split = true
@@ -379,7 +507,7 @@ async function exerciseGrantAndShare(page, state) {
   }))
   const copy = page.getByRole('button',{name:'复制申请入口'})
   await copy.click()
-  await page.getByText('已复制申请入口，请发给指定申请人。').waitFor()
+  await page.getByText('已复制申请入口。').waitFor()
   assert.equal(await page.evaluate(() => window.copiedEntry), address)
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('模拟拒绝') } })
   await copy.click()
@@ -431,6 +559,7 @@ async function exerciseFileDetails(page, state, routes) {
   const notice = panel.getByRole('alert')
   await open.click()
   await notice.getByText('预览未打开。工作台找不到这份文件的原件。请联系平台管理员恢复原件。',{exact:true}).waitFor()
+  await notice.locator('summary').click()
   await notice.getByText(uuid(700),{exact:true}).waitFor()
   state.bodyTest.preview = 'ok'
   await open.click()
@@ -438,11 +567,21 @@ async function exerciseFileDetails(page, state, routes) {
   assert.equal(await notice.count(), 0)
   await panel.getByRole('button',{name:'下载文件'}).click()
   await notice.getByText('下载未开始。文件原件未通过完整性校验。请联系平台管理员核对原件。',{exact:true}).waitFor()
+  await notice.locator('summary').click()
   await notice.getByText(uuid(701),{exact:true}).waitFor()
   assert.equal(await panel.locator('pre').count(), 0)
+  // 确证隔离后清空旧正文、预览、下载和分享。模拟管理员已修复并通过复查，刷新后才可恢复访问。
+  await panel.getByText('文件检查未通过',{exact:true}).waitFor()
+  assert.equal(await open.count(),0)
+  assert.equal(await panel.getByRole('button',{name:'下载文件'}).count(),0)
+  assert.equal(await page.getByRole('button',{name:'创建分享'}).count(),0)
+  state.bodyTest.isolated = false
+  await page.reload()
+  await open.waitFor()
   state.bodyTest.preview = 'render'
   await open.click()
   await notice.getByText('预览未打开。暂时无法生成预览，请稍后重试。',{exact:true}).waitFor()
+  await notice.locator('summary').click()
   await notice.getByText(uuid(702),{exact:true}).waitFor()
   state.bodyTest.preview = 'ok'
   await open.click()
@@ -787,6 +926,13 @@ async function exercise(page, state, routes) {
 
 /** 测量任务按钮组底部、页面宽度与可视区大小，用于判断缩放后能否直接看到全部三个入口。 */
 async function taskPositions(page) {
+  // 搜正文独立于文件、申请和上传，紧邻标题。四个入口都应在首屏完整可见。
+  const contentSearch = page.getByRole('button', {name:'搜文件内容', exact:true})
+  await contentSearch.waitFor()
+  assert(await contentSearch.evaluate(b => {
+    const box = b.getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+  }), '搜正文的入口应留在首屏')
   return page.getByRole('navigation',{name:'文件工作台任务'}).evaluate(nav => {
     const buttons = [...nav.querySelectorAll('button')]
     if (buttons.length !== 3) throw new Error('缺少任务入口')
@@ -798,6 +944,9 @@ async function taskPositions(page) {
 const browser = await firefox.launch()
 try {
   await exerciseReminders(browser)
+  await exerciseLongOwner(browser)
+  await exerciseApplicationProgress(browser)
+  await exerciseFileEntryCase(browser)
   await exerciseUploadQueue(browser)
   const context = await browser.newContext({viewport:{width:1440,height:900}, locale:'zh-CN', timezoneId:'Asia/Shanghai'})
   const { page, state, routes } = await prepare(context)

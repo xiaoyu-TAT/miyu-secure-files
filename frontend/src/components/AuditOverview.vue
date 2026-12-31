@@ -247,7 +247,9 @@ a.day-column:hover, a.day-column:focus-visible, a.result-row:hover, a.result-row
   .today-metrics > div:nth-child(odd) { border-left: none; }
   .activity-card, .result-card { padding: 16px; }
   .series-switch { width: 100%; }
-  .series-switch button { min-height: 40px; padding-inline: 4px; }
+  .series-switch button { min-height: 44px; padding-inline: 4px; }
+  .today-metrics dd > * { min-height: 44px; align-items: center; }
+  .wide-labels .day-column { min-height: 44px; }
   .day-column time, .bar-value { font-size: .6875rem; }
   .bar-track { height: 144px; }
 }

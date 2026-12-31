@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 import javax.net.ssl.SSLContext;
@@ -89,7 +90,7 @@ class SecurityTransportDrill {
         var reader = sessions.identity(readerHeader, false);
         var file = files.upload(call(owner), "合成传输.txt", BODY, "INTERNAL", reader.account());
         var invite = shares.create(call(owner), new ShareService.Input(file.id(), "INVITED", List.of(reader.account()),
-                "DOWNLOAD", Instant.now().plusSeconds(600), null, true, null));
+                "DOWNLOAD", Instant.now().plusSeconds(600), null, true, null, file.versionId(), UUID.randomUUID()));
         String ticket = shares.redeem(call(reader), reader.session(), invite.linkToken(), null).accessTicket();
         try (var client = client()) {
             for (String action : List.of("preview", "download")) {
@@ -124,7 +125,7 @@ class SecurityTransportDrill {
             checkDownload(client, file.id(), file.versionId(), null, 401, "UNAUTHENTICATED");
             checkDownload(client, file.id(), file.versionId(), auth, 403, "ACCESS_REQUESTABLE");
             UUID id = accessRequests.request(call(reader), file.id(), true, true, "合成复验");
-            var grant = approvalService.decide(call(admin), id, true, Instant.now().plusSeconds(600), null);
+            var grant = approvalService.decide(call(admin), id, true, Instant.now().plusSeconds(600), null, null, Set.of("VIEW", "DOWNLOAD"));
             checkDownload(client, file.id(), auth, 200, null);
             checkDownload(client, file.id(), file.versionId(), auth, 200, null);
             approvalService.revoke(call(owner), file.id(), grant.grantId());

@@ -137,8 +137,9 @@ async function exerciseFile(owner, reader, approver) {
   assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1))
   await owner.setViewportSize({width:1440,height:960})
   await owner.locator('.protection summary').click()
-  await button(owner,'校验当前版本').click()
-  await owner.locator('.protection summary small').waitFor()
+  await button(owner,'复查当前版本').click()
+  await owner.locator('.protection .check-state time').waitFor()
+  await owner.locator('.protection').getByText(/上次复查时，文件与保存时一致/).waitFor()
   stage = 'submit_request'
   await reader.goto(address)
   await reader.getByLabel('申请权限').selectOption('VIEW,DOWNLOAD')
@@ -173,7 +174,7 @@ async function exerciseFile(owner, reader, approver) {
   stage = 'approve_remainder'
   await button(approver,'筛选与排序').click()
   await approver.getByLabel('查找申请').fill('采购报价')
-  await approver.getByLabel('申请动作').selectOption('VIEW_DOWNLOAD')
+  await approver.getByLabel('申请权限').selectOption('VIEW_DOWNLOAD')
   await approver.getByLabel('等待时间').selectOption('24')
   await button(approver,'应用筛选').click()
   await approver.getByText('没有符合条件的申请。').waitFor()
@@ -182,6 +183,9 @@ async function exerciseFile(owner, reader, approver) {
   await approver.getByLabel('提交顺序').selectOption('OLDEST')
   await button(approver,'应用筛选').click()
   await approver.getByText('匹配 1 份').waitFor()
+  await approver.getByText('已有查看',{exact:true}).waitFor()
+  await approver.getByText('本次将开通下载',{exact:true}).waitFor()
+  await approver.getByText(/查看期限不变/).waitFor()
   await approver.getByRole('button', {name:/^其他期限，采购报价复核\.txt，商科任课教师/}).click()
   await approver.locator('#approval-options select').selectOption('3')
   // 只保留本轮合成申请和期限选择，排除浏览器地址、账号栏和登录凭据。
@@ -190,6 +194,7 @@ async function exerciseFile(owner, reader, approver) {
   })
   await button(approver,'确认批准').click()
   await approver.locator('.success-notice').waitFor()
+  await approver.getByRole('status').filter({ hasText: '实际新增下载' }).waitFor()
   await link(approver,'已批准').click()
   await title(approver,'已批准').waitFor()
   await button(approver,'筛选与排序').click()
@@ -300,7 +305,7 @@ async function exerciseFile(owner, reader, approver) {
   await download.delete()
   stage = 'history_restore'
   await button(owner,'查看版本').click()
-  await button(owner,'恢复版本 1').click()
+  await button(owner,'用版本 1 创建新版').click()
   await owner.getByLabel('已核对权限和分享影响').check()
   await button(owner,'确认恢复为新版本').click()
   await owner.getByText(/已生成版本 3/).waitFor()
@@ -489,8 +494,8 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   stage = 'member_access_exhausted'
   const summary = owner.getByRole('region',{name:'成员访问详情'})
   await summary.getByText(/其他人发出的邀请不在查阅范围内/).waitFor()
-  await summary.getByText('预览邀请 · 领取次数已用尽').waitFor()
-  await summary.getByText(/已领凭证最晚有效至/).waitFor()
+  await summary.getByText('预览邀请 · 不能再领取').waitFor()
+  await summary.getByText(/已领取，最晚可用至/).waitFor()
   assert.equal(await summary.getByText(/学院审批员/).count(),0)
   await preview(member)
   await preview(colleague)
@@ -532,7 +537,7 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   stage = 'download_invite'
   await button(form, '设置限时邀请').click()
   await form.getByRole('checkbox', {name:/^商科任课教师 · M/}).check()
-  await form.getByLabel('分享动作').selectOption('DOWNLOAD')
+  await form.getByLabel('分享权限').selectOption('DOWNLOAD')
   await form.getByLabel('最多领取次数').fill('1')
   await button(form, '创建分享').click()
   const inviteField = form.getByLabel('一次性显示的分享链接')
@@ -575,7 +580,7 @@ async function exerciseSharing(owner, member, colleague, visitor) {
   stage = 'member_access_revoke'
   await button(owner,'按成员核对').click()
   await owner.getByRole('button',{name:/^商科任课教师 · M/}).click()
-  await summary.getByText('下载邀请 · 领取次数已用尽').waitFor()
+  await summary.getByText('下载邀请 · 不能再领取').waitFor()
   await button(summary,'撤销这份邀请').click()
   await button(summary,'确认撤销这份邀请').click()
   await summary.getByText('暂无你可撤销的有效邀请。').waitFor()
@@ -642,7 +647,7 @@ async function exerciseUploadQueue(owner, reader) {
   await confirm.check()
   stage = 'queue_send'
   await button(queue,'上传 3 份文件').click()
-  await queue.getByText(/已入库 2 份.*失败 1 份/).waitFor()
+  await queue.getByText(/已上传 2 份.*失败 1 份/).waitFor()
   assert.deepEqual(replies,[201,409,201])
   await queue.getByText('目录中已有同名文件').waitFor()
   await confirm.check()
@@ -662,7 +667,7 @@ async function exerciseUploadQueue(owner, reader) {
   }
   stage = 'queue_retry'
   await button(queue,'重试，' + renamed).click()
-  await queue.getByText(/已入库 3 份/).waitFor()
+  await queue.getByText(/已上传 3 份/).waitFor()
   assert.deepEqual(replies,[201,409,201,201])
   owner.off('response',track)
   const result = link(queue,'新窗口核对，' + renamed)
@@ -682,6 +687,62 @@ async function exerciseUploadQueue(owner, reader) {
   await reader.goto(entry.href)
   await reader.getByRole('heading',{name:'申请文件权限'}).waitFor()
   assert.equal(await button(reader,'查看正文').count(),0)
+  assert.equal(await button(reader,'下载文件').count(),0)
+  // 手动交付路径仍受保护。此后收件人从工作台重新进入，申请过程不再使用发件人提供的链接。
+  await exerciseNotices(reader, pages.admin, entry.pathname.slice(-8), renamed)
+}
+
+/** 三份有效交接对应三个入口，同名被拒的那次不多出提醒。由两人在实际服务中提交、批准与取件。 */
+async function exerciseNotices(reader, approver, suffix, filename) {
+  stage = 'notices_bell'
+  await reader.goto(origin + '/employee')
+  await button(reader, '协作提醒').click()
+  const panel = reader.getByRole('dialog', { name:'协作提醒' })
+  await panel.getByRole('button', {name:/可申请的文件.*3 份/}).click()
+  const inbox = reader.getByRole('region', { name:'可申请的文件' })
+  const trigger = inbox.getByRole('button', {name: new RegExp('申请访问，.*交接号 ' + suffix + '$')})
+  await trigger.waitFor()
+  assert.equal(await inbox.locator('li').count(), 3)
+  assert(!(await inbox.innerText()).includes(filename))
+  assert.equal(await inbox.getByRole('link').count(), 0)
+  stage = 'notices_form'
+  await trigger.focus()
+  await reader.keyboard.press('Enter')
+  const form = inbox.getByRole('form', { name:'提交交接申请' })
+  await reader.waitForFunction(() => document.activeElement?.id === 'notice-permissions')
+  assert.equal(await form.getByLabel('申请权限').inputValue(),'false')
+  assert(await button(form,'提交申请').isDisabled())
+  await form.getByLabel('申请理由').fill('核对补充报价，仅查看本次采购明细')
+  for (const width of [320,390,1280]) {
+    await reader.setViewportSize({width, height:width===1280?720:844})
+    assert(await inbox.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth))
+    if (folder && width !== 320) await inbox.screenshot({
+      path: resolve(folder, 'request-notices-' + width + '.png'), animations: 'disabled',
+    })
+  }
+  stage = 'notices_submit'
+  await button(form,'提交申请').click()
+  const progress = reader.getByRole('region', {name:'申请进度'})
+  await progress.getByText('待审批',{exact:true}).waitFor()
+  await progress.getByText(filename,{exact:true}).waitFor()
+  await progress.getByText('查看',{exact:true}).waitFor()
+  assert.equal(await button(reader,'查看正文').count(),0)
+  await button(reader, '协作提醒').click()
+  await panel.getByRole('button', {name:/可申请的文件.*2 份/}).waitFor()
+  await reader.keyboard.press('Escape')
+  stage = 'notices_approval'
+  await button(approver,'协作提醒').click()
+  await approver.getByRole('button', {name:/待我审批.*1 份/}).click()
+  const queue = approver.getByRole('region', {name:'待处理队列'})
+  await queue.getByText('本次将开通查看',{exact:true}).waitFor()
+  await queue.getByRole('button', {name:/^批准 7 天，采购报价补充说明/}).click()
+  await queue.getByRole('status').filter({hasText:'实际新增查看'}).waitFor()
+  stage = 'notices_open'
+  await button(reader, '协作提醒').click()
+  await panel.getByRole('button', {name:/采购报价补充说明.*申请已批准/}).click()
+  await title(reader,filename).waitFor()
+  await button(reader,'查看正文').click()
+  await reader.getByText('合成批量资料 1').waitFor()
   assert.equal(await button(reader,'下载文件').count(),0)
 }
 
@@ -890,7 +951,8 @@ async function run() {
   await shares.uncheck()
   await button(manager,'预览影响').click()
   await manager.getByText('成员的实际业务权限不变。').waitFor()
-  await manager.getByText('没有分享会被终止。').waitFor()
+  await manager.getByText('没有已发出的分享会被终止。').waitFor()
+  await manager.getByText('没有待审批的分享申请会被关闭。').waitFor()
   stage = 'policy_save'
   await button(manager,'确认保存').click()
   await manager.getByText('教务资料员的配置已保存。').waitFor()

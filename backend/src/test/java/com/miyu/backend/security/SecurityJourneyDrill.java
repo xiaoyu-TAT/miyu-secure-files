@@ -11,8 +11,10 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,7 +60,8 @@ import static org.mockito.Mockito.doAnswer;
 @Import(SecurityJourneyDrill.TestTime.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SecurityJourneyDrill {
-    private static final String LEVEL = "CONFIDENTIAL";
+    // 本演练覆盖普通文件的直发、口令、凭证与恢复。机密文件在独立企业流程中核对先审批后领取。
+    private static final String LEVEL = "INTERNAL";
     private static final String PURPOSE = "合成文件协作验收";
     private static final List<String> BOTH = List.of("VIEW", "DOWNLOAD");
     private static final List<String> DIRECT = List.of("FILE_PREVIEW", "FILE_DOWNLOAD", "FILE_VERSION_DOWNLOAD");
@@ -75,6 +78,7 @@ class SecurityJourneyDrill {
     @MockitoSpyBean LoginCaptchas captchas;
     private final AtomicReference<String> nextAnswer = new AtomicReference<>();
     private final List<Map<String, Object>> steps = new ArrayList<>();
+    private final List<Map<String, Object>> backgroundAudits = new ArrayList<>();
     private final Map<String, Object> summary = new LinkedHashMap<>();
     private JourneyExchange api;
     private String file, previous, current, suggestion, share, recipient;
@@ -133,6 +137,7 @@ class SecurityJourneyDrill {
             summary.put("versionIds", List.of(previous, current));
             summary.put("shareId", share);
             summary.put("auditChecked", api.events.size());
+            summary.put("backgroundAuditChecked", backgroundAudits.size());
             summary.put("auditTotal", count("SELECT COUNT(*) FROM audit_events"));
             Files.write(report, json.writeValueAsBytes(summary));
         } catch (Exception | AssertionError failure) {
@@ -217,8 +222,8 @@ class SecurityJourneyDrill {
         model.put("choice", LEVEL);
         model.put("confirmationMode", "AUTOMATED_CLIENT_SELECTION");
         check(count("SELECT COUNT(*) FROM file_entries") == 0);
-        done(4, "文件所有者（自动化）", "建议请求已完成", "在测试客户端明确选定 CONFIDENTIAL", "仅改变待提交选项",
-                "自动化模拟确认机密，无独立 HTTP 请求，未计作本人手工操作");
+        done(4, "文件所有者（自动化）", "建议请求已完成", "在测试客户端明确选定 INTERNAL", "仅改变待提交选项",
+                "自动化模拟确认内部文件，无独立 HTTP 请求，未计作本人手工操作");
 
         var created = api.upload("FILE_UPLOAD", "/files", submitted, Map.of("securityLevel", LEVEL,
                 "requestApplicantId", recipient, "classificationRequestId", suggestion));
@@ -232,15 +237,58 @@ class SecurityJourneyDrill {
                 && Objects.equals(model.get("status"), upload.get("classificationStatus")));
         model.put("serverSecurityLevel", LEVEL);
         api.last().put("business", LEVEL);
+        // 必须等首版的真实异步任务完成后才换版。否则允许取消的旧任务可能来不及执行，
+        // 导致这次验收实际覆盖的版本数和应有审计条数随机器速度变化。
+        var first = indexForUpload(previous, upload);
         var changed = api.upload("FILE_VERSION_UPLOADED", base() + "/versions", SECOND, Map.of("expectedCurrentVersionId", previous));
         current = uuid(changed.get("id").asString());
         check(!current.equals(previous) && changed.get("number").asInt() == 2 && changed.get("current").asBoolean());
         var update = api.event("SUCCESS", null, file, null);
         check(current.equals(update.get("versionId")) && previous.equals(update.get("sourceVersionId")));
+        var second = indexForUpload(current, update);
+        check(!first.generation().equals(second.generation()));
+        // 这两个字段只供恢复阶段在临时目录内核对，最终报告不带内部索引批次。
+        summary.put("currentGeneration", second.generation());
+        summary.put("indexUpdatedAt", second.updatedAt().toString());
         verifyStorage();
         check(count("SELECT COUNT(*) FROM file_acl") == 0);
         done(5, "文件所有者", "已确认密级和指定申请人", "正式上传并为同一文件提交字节不同的第二版", "两版均为密文且认证解密一致",
-                "同一条目保留两个独立版本，机密已入库，指定申请人无初始授权");
+                "同一条目保留两个独立版本，分别建成本机索引并留痕，仅当前版本仍可检索，指定申请人无初始授权");
+        steps.getLast().put("backgroundAudits", List.copyOf(backgroundAudits));
+    }
+
+    private record IndexState(String generation, String reason, Instant updatedAt) {}
+
+    /**
+     * 等生产调度器从真实密文加载本机索引，不通过测试代码直接写入 READY。
+     * 恢复后数据库里已有 READY，需要等同一批次的发布时间严格晚于快照，避免把旧状态误当作重建成功。
+     * 仅允许当前版本有一条本地索引记录。演练未申请云端处理，因此不能发出向量任务。
+     */
+    private IndexState awaitLocalIndex(String version, Instant after) throws InterruptedException {
+        long start = System.nanoTime();
+        while (System.nanoTime() - start < Duration.ofSeconds(20).toNanos()) {
+            var ready = db.sql("""
+                    SELECT s.generation, s.eligibility, s.updated_at
+                    FROM file_search_state s JOIN file_entries f ON s.file_id=f.id AND s.version_id=f.current_version_id
+                    WHERE s.file_id=? AND s.version_id=? AND s.security_level=? AND s.state='READY'
+                      AND s.part_count>0 AND s.embedding='NONE' AND s.vector_blob IS NULL
+                    """).params(file, version, LEVEL).query((r, i) -> new IndexState(uuid(r.getString(1)), r.getString(2),
+                    r.getObject(3, LocalDateTime.class).toInstant(ZoneOffset.UTC))).optional();
+            if (ready.isPresent() && ready.get().updatedAt().isAfter(after)) {
+                check(count("SELECT COUNT(*) FROM file_search_state") == 1 && count("SELECT COUNT(*) FROM file_ai_reviews") == 0);
+                return ready.get();
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("未在限定时间内完成当前版本的本机索引");
+    }
+
+    /** 每个确定版本都应只产生一笔系统审计，时间从对应上传业务事件开始计算。 */
+    private IndexState indexForUpload(String version, Map<String, Object> upload) throws InterruptedException {
+        var state = awaitLocalIndex(version, Instant.EPOCH);
+        backgroundAudits.add(api.indexEvent(file, version, state.reason(), Instant.parse((String) upload.get("occurredAt"))));
+        check(count("SELECT COUNT(*) FROM audit_events WHERE action='FILE_INDEX_LOCAL'") == backgroundAudits.size());
+        return state;
     }
 
     /** 在临时私有目录核对原件、元数据及 AES-GCM 认证解密，不将存储键、密钥、摘要或原文写入证据。 */
@@ -382,10 +430,12 @@ class SecurityJourneyDrill {
 
     private Grant approve(String request, List<String> actions, Instant until) throws Exception {
         var reply = api.post(ADMIN, "ACCESS_REQUEST_APPROVED", "/access-requests/" + request + "/decisions",
-                Map.of("decision", "APPROVE", "expiresAt", until.toString()), 200, null);
+                Map.of("decision", "APPROVE", "expectedGrantPermissions", actions, "expiresAt", until.toString()), 200, null);
         check("APPROVED".equals(reply.path("status").asString()) && "ACTIVE".equals(reply.path("grantStatus").asString())
                 && request.equals(reply.path("id").asString()) && until.equals(Instant.parse(reply.path("expiresAt").asString()))
                 && api.account(ADMIN).equals(reply.path("decidedBy").path("id").asString()));
+        check(reply.path("grantedPermissions").size() == actions.size()
+                && actions.stream().allMatch(action -> reply.path("grantedPermissions").toString().contains("\"" + action + "\"")));
         var grant = new Grant(request, uuid(reply.get("aclId").asString()), actions, until);
         checkGrant(api.event("SUCCESS", null, file, recipient), grant, null);
         check(count("""
@@ -441,6 +491,7 @@ class SecurityJourneyDrill {
     private void sharing() throws Exception {
         String phrase = UUID.randomUUID().toString();
         var created = api.post(EMPLOYEE, "SHARE_CREATED", "/shares", Map.of(
+                "expectedCurrentVersionId", current, "operationId", UUID.randomUUID().toString(),
                 "fileId", file, "audience", "INVITED", "inviteeIds", List.of(recipient),
                 "permission", "DOWNLOAD", "password", phrase, "maxAccessCount", 1, "watermark", true,
                 "expiresAt", Instant.now().plusSeconds(1800).toString()), 201, null);
@@ -455,7 +506,7 @@ class SecurityJourneyDrill {
             api.plain(action, "/public/shares/synthetic-placeholder" + suffix);
             api.content(ANONYMOUS, action, received() + suffix, null, 401, "UNAUTHENTICATED", null);
         }
-        done(19, "文件所有者", "文件为机密且所有者有分享权", "向指定员工创建含口令、水印和一次领取上限的下载邀请",
+        done(19, "文件所有者", "文件为内部级且所有者有分享权", "向指定员工创建含口令、水印和一次领取上限的下载邀请",
                 "分享创建时不授 ACL，匿名和明文请求仍被拒绝", "201，单一邀请已创建，匿名 401，明文 400，直接授权仍为零");
 
         var plan = api.get(COLLABORATOR, "SHARE_INSPECT", received());
@@ -526,38 +577,71 @@ class SecurityJourneyDrill {
                 && Objects.equals(http == 200 && preview ? 1 : null, event.get("previewPage")));
     }
 
+    // 独立列出契约约定的标题、顺序及数据。不能调用生产编码器生成“预期”值，否则错位会同时发生在两端。
+    private static final String CSV_HEADER = "事件编号,发生时间（上海）,类别,动作,结果,风险,原因码,操作人编号,关联账号编号,目标编号,"
+            + "请求追踪号,申请编号,授权编号,查看申请编号,查看授权编号,原件版本,来源版本,预览页码,分享编号,校验编号,告警编号,"
+            + "权限代码,授权截止（上海）,策略角色,策略版本,分级请求编号,导出行数";
+    private static final List<String> CSV_FIELDS = List.of("id", "occurredAt", "category", "action", "outcome",
+            "risk", "reasonCode", "actorId", "subjectId", "targetId", "requestId", "accessRequestId", "aclId",
+            "viewAccessRequestId", "viewAclId", "versionId", "sourceVersionId", "previewPage", "shareId", "checkId",
+            "alertId", "permissions", "expiresAt", "policyRoleId", "policyVersion", "classificationRequestId", "exportRows");
+    private static final DateTimeFormatter CSV_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSS")
+            .withZone(ZoneId.of("Asia/Shanghai"));
+
+    /** 只使用已经逐项验证过的事件字段。无来源的字段必须留空，尤其不能将文件所有者填为系统任务的操作人。 */
+    private static void verifyCsvRow(String[] columns, Map<String, Object> event) {
+        check(event != null && columns.length == CSV_FIELDS.size());
+        for (int i = 0; i < columns.length; i++) {
+            String key = CSV_FIELDS.get(i);
+            Object value = event.get(key);
+            String expected = Objects.toString(value, "");
+            if (value != null && key.endsWith("At")) expected = CSV_TIME.format(Instant.parse(expected));
+            if (value instanceof List<?> permissions) {
+                expected = permissions.stream().map(Object::toString).collect(Collectors.joining("|"));
+            }
+            check(expected.equals(columns[i]));
+        }
+    }
+
     /**
-     * CSV 只在内存比对行号、列数和筛选范围。先确认无导出权限的审批员被拒，再以审计员查询完整事件。
-     * 预期事件集合来自前面每次独立验证过的 HTTP 请求，不用实际查询条数反推预期分母。
+     * CSV 只在内存比对每行的 27 列和筛选范围。先核对无导出权的审批员被拒，再以审计员查询完整事件。
+     * 两类预期记录分别来自前面验证过的 HTTP 请求与两个确切版本的后台任务，不按实际导出条数反推分母。
      */
     private void traceability() throws Exception {
-        var relevant = api.events.stream().filter(e -> file.equals(e.get("targetId"))).toList();
+        check(backgroundAudits.size() == 2);
+        var relevant = new ArrayList<>(api.events.stream().filter(e -> file.equals(e.get("targetId"))).toList());
+        relevant.addAll(backgroundAudits);
+        var byId = relevant.stream().collect(Collectors.toMap(e -> (String) e.get("id"), e -> e));
         String export = "/audit-events/export?q=" + file;
         api.send(ADMIN, "AUDIT_EXPORT", export, "GET", null, null, 403, "FORBIDDEN");
         api.event("DENIED", "FORBIDDEN", null, null);
         var response = api.send(AUDITOR, "AUDIT_EXPORT", export, "GET", null, null, 200, null);
         String csv = new String(response.body(), StandardCharsets.UTF_8);
         check(response.headers().firstValue("X-Export-Count").orElseThrow().equals(String.valueOf(relevant.size()))
-                && csv.startsWith("\uFEFF") && csv.endsWith("\r\n") && !csv.contains(PURPOSE)
+                && csv.startsWith("\uFEFF" + CSV_HEADER + "\r\n") && csv.endsWith("\r\n") && !csv.contains(PURPOSE)
                 && !csv.contains(link) && !csv.contains(ticket) && !csv.contains("sample.txt") && !csv.contains("@"));
         var ids = new HashSet<String>();
         for (String line : csv.lines().skip(1).toList()) {
             var columns = line.split(",", -1);
             check(columns.length == 27 && file.equals(columns[9]) && ids.add(uuid(columns[0])));
+            verifyCsvRow(columns, byId.get(columns[0]));
         }
         check(ids.equals(relevant.stream().map(e -> (String) e.get("id")).collect(Collectors.toSet())));
         var exported = api.event("SUCCESS", null, null, null);
         check(Objects.equals(relevant.size(), exported.get("exportRows")));
         summary.put("exportedFileEvents", relevant.size());
-        check(count("SELECT COUNT(*) FROM audit_events") == api.events.size());
-        verifyQuery(null, api.events);
+        var all = new ArrayList<>(api.events);
+        all.addAll(backgroundAudits);
+        check(count("SELECT COUNT(*) FROM audit_events") == all.size());
+        verifyQuery(null, all);
         done(24, "审批员、审计员", "业务链路已完成", "核对受控导出并查询完整审计", "无导出权时拒绝，有权结果与实际事件一致",
-                "审批员导出 403，审计员导出 " + relevant.size() + " 条文件事件，完整查询 " + api.events.size() + " 条");
+                "审批员导出 403，审计员导出 " + relevant.size() + " 条文件事件，完整查询含 " + api.events.size()
+                        + " 条请求审计和 " + backgroundAudits.size() + " 条后台索引审计");
 
         // 关键词按主授权、同时依赖的查看权、申请、版本和建议引用映射。逐组验证所有命中项，防止漏记。
         for (String key : List.of(file, previous, current, view.request, view.acl, download.request, download.acl,
                 renewal.request, renewal.acl, share, suggestion)) {
-            var expected = api.events.stream().filter(row -> row.containsValue(key)).toList();
+            var expected = all.stream().filter(row -> row.containsValue(key)).toList();
             check(!expected.isEmpty());
             verifyQuery(key, expected);
         }
@@ -572,6 +656,9 @@ class SecurityJourneyDrill {
         for (var event : expected) {
             var item = indexed.get(event.get("id"));
             check(item != null && item.get("detail").asString().isEmpty() && !item.toString().contains(PURPOSE));
+            if ("FILE_INDEX_LOCAL".equals(event.get("action"))) {
+                check(item.get("actorId").isNull() && item.get("sourceIp").isNull());
+            }
             for (var field : event.entrySet()) {
                 JsonNode value = item.get(field.getKey());
                 check(value != null);
@@ -624,6 +711,10 @@ class SecurityJourneyDrill {
         var origin = json.readTree(Files.readAllBytes(Path.of(env.getRequiredProperty("MIYU_JOURNEY_SOURCE"))));
         check(file.equals(origin.get("fileId").asString()) && share.equals(origin.get("shareId").asString())
                 && origin.get("versionIds").equals(json.valueToTree(versions)));
+        var loaded = awaitLocalIndex(current, Instant.parse(origin.get("indexUpdatedAt").asString()));
+        check(loaded.generation().equals(origin.get("currentGeneration").asString()));
+        summary.put("indexUpdatedAt", loaded.updatedAt().toString());
+        summary.put("currentGeneration", loaded.generation());
         var all = new ArrayList<Map<String, Object>>();
         for (var step : origin.get("steps")) {
             for (var call : step.get("calls")) {
@@ -632,8 +723,17 @@ class SecurityJourneyDrill {
                             new tools.jackson.core.type.TypeReference<Map<String, Object>>() {}));
                 }
             }
+            if (step.has("backgroundAudits")) {
+                check(step.get("number").asInt() == 5 && step.get("backgroundAudits").size() == 2);
+                for (var event : step.get("backgroundAudits")) {
+                    all.add(json.convertValue(event, new tools.jackson.core.type.TypeReference<Map<String, Object>>() {}));
+                }
+            }
         }
-        check(all.size() == oldCount);
+        // 必须保留两笔原有记录及原追踪号。重新从当前密文加载内存索引不能新增建索引审计。
+        int actual = count("SELECT COUNT(*) FROM audit_events WHERE action='FILE_INDEX_LOCAL'");
+        check(actual == versions.size() && all.size() == oldCount);
+        summary.put("indexEventCount", actual);
         all.addAll(api.events);
         verifyQuery(null, all);
         check(count("SELECT COUNT(*) FROM audit_events") == all.size() && active() == 0);
@@ -641,7 +741,7 @@ class SecurityJourneyDrill {
                 "用原账号重新登录，复核两版内容、五个角色、授权历史、分享状态及审计追加",
                 "两版内容一致，直接权限和邀请均不复活，历史事件不丢失",
                 "所有者三入口 200，申请人三次 403 ACL_REVOKED，分享已撤，保留 " + oldCount + " 条历史事件，新增 "
-                        + api.events.size() + " 条");
+                        + api.events.size() + " 条请求审计，当前版本的本机索引已重载，未重复记账");
     }
 
     private int count(String sql, Object... params) {

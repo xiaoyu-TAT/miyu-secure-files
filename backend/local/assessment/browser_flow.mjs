@@ -78,7 +78,8 @@ async function upload(owner) {
   await button(panel, '采用建议').click()
   const level = panel.getByLabel(/^文件密级/)
   assert.equal(await level.inputValue(), 'PUBLIC')
-  await level.selectOption('CONFIDENTIAL')
+  // 选择比公开建议更严的内部级，以同一份合成文件核对直发与恢复；机密文件另走审批专场。
+  await level.selectOption('INTERNAL')
   const submit = button(panel, '上传')
   assert(await submit.isDisabled())
   await panel.getByRole('checkbox', {name:'我已确认最终密级'}).check()
@@ -89,7 +90,7 @@ async function upload(owner) {
   const receipt = await act(owner, '/api/v1/files', 'POST', 201, submit)
   const file = await receipt.json()
   assert.equal(file.name, name)
-  assert.equal(file.securityLevel, 'CONFIDENTIAL')
+  assert.equal(file.securityLevel, 'INTERNAL')
   assert(receipt.request().postDataBuffer().includes(Buffer.from(data.requestId)))
   await title(owner, name).waitFor()
   await owner.locator('.designated').getByText(/^商科任课教师 · M/).waitFor()
@@ -100,7 +101,8 @@ async function upload(owner) {
   assert(id && id === file.id && id === new URL(address).pathname.split('/').at(-1))
   await owner.locator('.protection summary').click()
   proof.upload = {fixture:'PUBLIC_NOTICE', adopted:'PUBLIC', confirmed:file.securityLevel, linked:true, status:receipt.status()}
-  return {id, name, address, source}
+  assert(file.currentVersionId)
+  return {id, name, address, source, versionId: file.currentVersionId}
 }
 
 /** 两次只申请单个动作。按批准响应确认两份独立授权，撤销时再次核对。 */
@@ -116,6 +118,8 @@ async function approve(reader, approver, file, action) {
   const creation = await act(reader, '/files/' + file.id + '/access-requests', 'POST', 201, button(reader,'提交申请'))
   const request = await creation.json()
   assert.deepEqual(request.permissions, [action])
+  assert.deepEqual(request.proposedPermissions, [action])
+  assert.deepEqual(request.grantedPermissions, [])
   assert.equal(request.status, 'PENDING')
   assert.equal(request.fileId, file.id)
   await reader.locator('#progress-title').waitFor()
@@ -132,6 +136,9 @@ async function approve(reader, approver, file, action) {
   assert.equal(grant.id, request.id)
   assert(grant.aclId && grant.fileId === file.id)
   assert.deepEqual(grant.permissions, [action])
+  assert.deepEqual(decision.request().postDataJSON().expectedGrantPermissions, [action])
+  assert.deepEqual(grant.grantedPermissions, [action])
+  assert.deepEqual(grant.proposedPermissions, [])
   await approver.locator('.success-notice').waitFor()
   proof.approvals.push({permissions:grant.permissions, requested:creation.status(), approved:decision.status()})
   await reader.reload()
@@ -166,9 +173,13 @@ async function sharing(owner, reader, file, view, downloadGrant, bytes) {
   const form = owner.getByRole('region',{name:'创建指定收件人分享'})
   await button(form,'设置限时邀请').click()
   await form.getByRole('checkbox',{name:/^商科任课教师 · M/}).check()
-  await form.getByLabel('分享动作').selectOption('DOWNLOAD')
+  await form.getByLabel('分享权限').selectOption('DOWNLOAD')
   await form.getByLabel('最多领取次数').fill('1')
-  await button(form,'创建分享').click()
+  // 只在内存核对请求中的版本和操作编号，不把一次性链接或请求体带入验收记录。
+  const issued = await act(owner, '/api/v1/shares', 'POST', 201, button(form,'创建分享'))
+  const submitted = issued.request().postDataJSON()
+  assert(submitted.expectedCurrentVersionId === file.versionId && submitted.fileId === file.id)
+  assert(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(submitted.operationId))
   const field = form.getByLabel('一次性显示的分享链接')
   await field.waitFor()
   const invite = new URL(await field.inputValue())
@@ -243,8 +254,15 @@ async function audit(auditor, file, grants) {
     result:row.querySelector('.outcome')?.dataset.value
   })))
   assert.equal(visible.length,total)
-  assert(items.every((i,n) => visible[n].time === i.occurredAt && visible[n].actor.includes(i.actorName) &&
-    visible[n].result === i.outcome && (n === 0 || Date.parse(i.occurredAt) <= Date.parse(items[n-1].occurredAt))))
+  for (const [n, item] of items.entries()) {
+    // 文件可异步建立正文索引，不能要求系统任务展示员工姓名。其余动作仍须与操作者逐笔相符。
+    const actor = item.action === 'FILE_INDEX_LOCAL' ? '系统自动处理' : item.actorName
+    if (item.action === 'FILE_INDEX_LOCAL') assert(!item.actorName && !item.actorId)
+    assert(actor && visible[n].actor.includes(actor))
+    assert.equal(visible[n].time, item.occurredAt)
+    assert.equal(visible[n].result, item.outcome)
+    if (n > 0) assert(Date.parse(item.occurredAt) <= Date.parse(items[n-1].occurredAt))
+  }
   stage = 'audit_order'
   const sequence = [
     ['FILE_UPLOAD','教务资料员'], ['ACCESS_REQUEST_SUBMITTED','商科任课教师'],
@@ -329,7 +347,7 @@ try {
   await pane.press('Escape')
   assert(await button(reader,'查看正文').evaluate(el => document.activeElement === el))
   const info = reader.getByRole('region',{name:'文件信息',exact:true})
-  await info.getByText(/ · 机密 · /).waitFor()
+  await info.getByText(/ · 内部 · /).waitFor()
   await capture(info, 'view-only')
   const downloadGrant = await approve(reader, approver, file, 'DOWNLOAD')
   assert(view.aclId !== downloadGrant.aclId && view.id !== downloadGrant.id)

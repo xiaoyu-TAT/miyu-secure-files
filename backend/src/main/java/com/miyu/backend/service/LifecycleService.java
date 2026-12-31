@@ -14,8 +14,11 @@ import java.util.UUID;
 public interface LifecycleService {
     List<VersionView> versions(RequestContext call, UUID file);
     FilePayload download(RequestContext call, UUID file, UUID version);
+    /** 保留内部兼容入口。新内容需要提高密级时，未确认的旧调用也会收到冲突。 */
     VersionView upload(RequestContext call, UUID file, UUID expected, String name, byte[] body, String note);
+    VersionView upload(RequestContext call, UUID file, UUID expected, String name, byte[] body, String note, String confirmed, String expectedLevel);
     VersionView restoreVersion(RequestContext call, UUID file, UUID source, UUID expected, String note);
+    VersionView restoreVersion(RequestContext call, UUID file, UUID source, UUID expected, String note, String confirmed, String expectedLevel);
     void trash(RequestContext call, UUID id, Instant expected);
     Page<TrashEntry> trash(RequestContext call, String q, int page, int size);
     FileView restore(RequestContext call, UUID id, boolean move, UUID parent, String name, Instant expected);

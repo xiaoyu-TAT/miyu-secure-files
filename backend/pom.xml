@@ -56,6 +56,17 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- 在 Java 进程内完成中文倒排与向量检索。索引按当前可读版本过滤，不另起搜索服务。 -->
+        <dependency>
+            <groupId>org.apache.lucene</groupId>
+            <artifactId>lucene-core</artifactId>
+            <version>10.3.1</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.lucene</groupId>
+            <artifactId>lucene-analysis-common</artifactId>
+            <version>10.3.1</version>
+        </dependency>
         <dependency>
             <groupId>org.apache.pdfbox</groupId>
             <!-- PDF 预览按页渲染图片，原件仍由受控下载入口交付。 -->
@@ -67,6 +78,23 @@
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-compress</artifactId>
             <version>1.28.0</version>
+        </dependency>
+        <!-- MinIO 客户端只传输应用端密文，不生成面向收件人的对象链接。 -->
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>9.0.4</version>
+        </dependency>
+        <!-- MinIO 9 的跨平台依赖只带元数据。显式使用对应的 JVM 实现以运行对象存储客户端。 -->
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp-jvm</artifactId>
+            <version>5.5.1</version>
+        </dependency>
+        <!-- 在 HTTPS 模式集中建立请求身份，文件授权和工作台范围继续由业务服务逐笔判定。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.security</groupId>

@@ -1,9 +1,11 @@
 package com.miyu.backend.service.impl;
 
+import com.miyu.backend.repository.RolePolicyRepository.AiReview;
 import com.miyu.backend.repository.RolePolicyRepository.Contribution;
 import com.miyu.backend.service.RolePolicyService.Impact;
 import com.miyu.backend.service.RolePolicyService.Role;
 import com.miyu.backend.service.RolePolicyService.Update;
+import com.miyu.backend.service.ShareService.RoleClosure;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -19,13 +21,14 @@ import java.util.UUID;
  * 先剔除其他角色已提供的能力，再逐账号计算本次增减。只对外返回统计和核对值。
  * 核对值用于关联管理员刚看过的集合。它不授予任何能力，确认时仍须重新检查资格和业务状态。
  */
-record RoleImpact(Impact summary, Set<UUID> ending) {
+record RoleImpact(Impact summary, RoleClosure ending, List<AiReview> ai) {
     private record Coverage(Set<String> permissions, Set<String> menus) {
         Coverage() { this(new HashSet<>(), new HashSet<>()); }
     }
 
     /** 有序集合避免表单顺序或数据库的返回顺序影响结果。同人数但对象换人仍需重新预览。 */
-    static RoleImpact compute(UUID actor, Role previous, Update next, List<Contribution> other, Set<UUID> ending) {
+    static RoleImpact compute(UUID actor, Role previous, Update next, List<Contribution> other,
+                              RoleClosure ending, List<AiReview> ai) {
         var members = new TreeMap<String,Coverage>();
         for (var item : other) {
             var coverage = members.computeIfAbsent(item.account(), id -> new Coverage());
@@ -50,9 +53,23 @@ record RoleImpact(Impact summary, Set<UUID> ending) {
             minus.forEach(key -> lost.merge(key,1,Integer::sum));
             add(fingerprint, entry.getKey(), plus, minus, show, hide);
         }
-        for (var id : new TreeSet<>(ending)) add(fingerprint, id);
-        return new RoleImpact(new Impact(members.size(),changed,menus,gained,lost,ending.size(),
-                HexFormat.of().formatHex(fingerprint.digest())), ending);
+        // 发放后的分享和待审单属于不同集合。逐笔写入类型及编号，避免等量替换或先批后撤沿用旧预览。
+        for (var id : new TreeSet<>(ending.shares())) add(fingerprint, "SHARE", id);
+        for (var id : new TreeSet<>(ending.reviews())) add(fingerprint, "REVIEW", id);
+        // 同一张云端申请在获批后仍用原编号。按仓库返回的编号顺序绑定状态、申请人及文件，
+        // 即使申请总数、各状态计数都没变化，也不能用旧确认关闭后来替换的许可。
+        int requests = 0, approvals = 0;
+        for (var review : ai) {
+            switch (review.status()) {
+                case "PENDING" -> requests++;
+                case "APPROVED" -> approvals++;
+                default -> throw new IllegalStateException("云端处理单已不属于待审或生效范围");
+            }
+            add(fingerprint, "AI", review.status(), review.id(), review.applicant(), review.file());
+        }
+        return new RoleImpact(new Impact(members.size(),changed,menus,gained,lost,
+                ending.shares().size(),ending.reviews().size(),requests,approvals,
+                HexFormat.of().formatHex(fingerprint.digest())), ending, List.copyOf(ai));
     }
 
     private static Set<String> difference(List<String> left, List<String> right, Set<String> covered) {

@@ -22,5 +22,12 @@ miyu:
     max-file-bytes: ${MIYU_MAX_FILE_BYTES:20000000}
     account-quota-bytes: ${MIYU_ACCOUNT_QUOTA_BYTES:200000000}
   storage:
+    # 每个版本都有独立来源。更换新写入位置不会迁移已有密文，也不能作为读取失败后的重试来源。
+    provider: ${MIYU_STORAGE_PROVIDER:local}
+    minio:
+      endpoint: ${MIYU_MINIO_ENDPOINT:}
+      bucket: ${MIYU_MINIO_BUCKET:}
+      access-key: ${MIYU_MINIO_ACCESS_KEY:}
+      secret-key: ${MIYU_MINIO_SECRET_KEY:}
     # 原文件目录独立于数据库、前端和静态资源，文件服务接入时使用存储键定位内容。
     directory: ${MIYU_FILE_STORAGE_DIRECTORY:${miyu.default-file-storage-directory:backend/.local/files}}

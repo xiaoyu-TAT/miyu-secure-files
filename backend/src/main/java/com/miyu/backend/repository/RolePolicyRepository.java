@@ -65,16 +65,86 @@ public class RolePolicyRepository {
                 """).param(code).query((r,i) -> new Contribution(r.getString(1),r.getString(2),r.getString(3))).list();
     }
 
-    /** 终止条件与分享服务一致。领满后仍可能持有凭证，故按未撤销、未到期的记录计算。 */
+    /**
+     * 分享、待审分享和云端处理单使用相同的多角色合并规则。只统计撤掉当前角色后确实失去文件功能的账号，
+     * 只关闭菜单不会改变功能。停用账号对应的记录与实际关单逻辑一致。
+     */
+    private static final String LOSING_FILES = """
+            JOIN accounts a ON a.id=ar.account_id
+            WHERE ar.role_id=? AND (a.status<>'ACTIVE' OR NOT EXISTS (
+                SELECT 1 FROM account_roles other JOIN role_permissions rp ON rp.role_id=other.role_id
+                WHERE other.account_id=a.id AND other.role_id<>ar.role_id AND rp.permission_code='MANAGE_FILES'))
+            """;
+
+    /** 领满后仍可能持有凭证，故按未撤销、未到期的记录计算。 */
     public Set<UUID> endingShares(String code, LocalDateTime now) {
         return Set.copyOf(db.sql("""
                 SELECT s.id FROM file_shares s JOIN account_roles ar ON ar.account_id=s.creator_id
-                JOIN accounts a ON a.id=ar.account_id
-                WHERE ar.role_id=? AND s.revoked_at IS NULL AND s.expires_at>?
-                  AND (a.status<>'ACTIVE' OR NOT EXISTS (
-                    SELECT 1 FROM account_roles other JOIN role_permissions rp ON rp.role_id=other.role_id
-                    WHERE other.account_id=a.id AND other.role_id<>ar.role_id AND rp.permission_code='MANAGE_FILES'))
-                """).params(code, now).query((r,i) -> UUID.fromString(r.getString(1))).list());
+                """ + LOSING_FILES + " AND s.revoked_at IS NULL AND s.expires_at>?")
+                .params(code, now).query((r,i) -> UUID.fromString(r.getString(1))).list());
+    }
+
+    /** 只计算本次要关闭的分享申请。已自然过期的单据按到期处理，不混进管理员确认的集合。 */
+    public Set<UUID> endingShareReviews(String code, LocalDateTime now) {
+        return Set.copyOf(db.sql("""
+                SELECT s.id FROM file_reviews s JOIN account_roles ar ON ar.account_id=s.applicant_id
+                """ + LOSING_FILES + " AND s.kind='SHARE' AND s.status='PENDING' AND s.expires_at>?")
+                .params(code, now).query((r,i) -> UUID.fromString(r.getString(1))).list());
+    }
+
+    /** 只在事务内部使用。申请编号只属于一种状态，批准之后仍是原申请编号。 */
+    public record AiReview(UUID id, UUID file, UUID applicant, String status) {}
+
+    /** 由账号的全部角色决定是否终止。已过期但尚未由调度器收尾的单据不计入撤岗影响。 */
+    public List<AiReview> endingAi(String code, LocalDateTime now) {
+        return db.sql("""
+                SELECT s.id,s.file_id,s.applicant_id,s.status
+                FROM file_ai_reviews s JOIN account_roles ar ON ar.account_id=s.applicant_id
+                """ + LOSING_FILES + " AND s.status IN ('PENDING','APPROVED') AND s.expires_at>? ORDER BY s.id")
+                .params(code,now).query((r,i) -> new AiReview(UUID.fromString(r.getString(1)),
+                        UUID.fromString(r.getString(2)),UUID.fromString(r.getString(3)),r.getString(4))).list();
+    }
+
+    /**
+     * 已锁定角色的所有成员，新申请和新分享必须等账号解锁。不同角色仍可能涉及同一批文件，
+     * 例如甲持有云端许可，乙为这些文件创建了分享。三类来源先合并去重，再按文件编号逐行锁定，
+     * 避免先按人员或来源分批上锁而产生相反的持锁顺序。锁后重新读取实际影响，不能用候选列表代替。
+     * 待审分享包括刚过期的单据，因为分享服务还会在同一事务内收尾并记录自然到期。
+     */
+    public void lockAffectedFiles(String code, LocalDateTime now) {
+        var ids = db.sql("""
+                SELECT s.file_id FROM file_shares s JOIN account_roles ar ON ar.account_id=s.creator_id
+                """ + LOSING_FILES + """
+                  AND s.revoked_at IS NULL AND s.expires_at>?
+                UNION
+                SELECT s.file_id FROM file_reviews s JOIN account_roles ar ON ar.account_id=s.applicant_id
+                """ + LOSING_FILES + """
+                  AND s.kind='SHARE' AND s.status='PENDING'
+                UNION
+                SELECT s.file_id FROM file_ai_reviews s JOIN account_roles ar ON ar.account_id=s.applicant_id
+                """ + LOSING_FILES + """
+                  AND s.status IN ('PENDING','APPROVED') AND s.expires_at>?
+                ORDER BY file_id
+                """).params(code,now,code,code,now).query(String.class).list();
+        for (String id : ids) {
+            db.sql("SELECT id FROM file_entries WHERE id=? FOR UPDATE").param(id).query(String.class).single();
+        }
+    }
+
+    /** 云端许可终止后只为仍在保留期内且未隔离的活动版本重新建立本机索引。 */
+    public record LocalIndex(UUID version, String level, boolean eligible) {}
+
+    /** 如果执行到该单时已经自然过期，实际关单集合发生变化，交给角色服务撤销整笔保存。 */
+    public Optional<LocalIndex> closedAiIndex(UUID review, LocalDateTime now) {
+        return db.sql("""
+                SELECT f.current_version_id,f.security_level,
+                       f.kind='FILE' AND f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>?)
+                       AND v.integrity_status<>'FAILED' AS eligible
+                FROM file_ai_reviews r JOIN file_entries f ON f.id=r.file_id
+                JOIN file_versions v ON v.id=f.current_version_id AND v.file_id=f.id
+                WHERE r.id=? AND r.status='CLOSED'
+                """).params(now,review.toString()).query((r,i) -> new LocalIndex(UUID.fromString(r.getString(1)),
+                        r.getString(2),r.getBoolean(3))).optional();
     }
 
     /** 返回加锁后的名称和版本，空结果交给业务层处理为不存在。 */

@@ -6,6 +6,7 @@ import com.miyu.backend.ai.classification.LocalTextClassification.Fixture;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.vo.FileInfo;
+import com.miyu.backend.search.SearchWorker;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -53,6 +54,7 @@ class ClassificationPolicyTests {
     @Autowired FileService files;
     @Autowired ClassificationService classification;
     @Autowired ShareService shares;
+    @Autowired SearchWorker search;
     @Autowired JdbcClient db;
 
     private final UUID department = UUID.randomUUID();
@@ -169,6 +171,19 @@ class ClassificationPolicyTests {
         when(clock.instant()).thenReturn(START.plusSeconds(120).minusNanos(1_000));
         var file = files.upload(call(owner), "手工上调.txt", sample.read(), "CONFIDENTIAL", null, reference);
         confirmed(file, "CONFIDENTIAL", reference, MODEL == null ? "UNAVAILABLE" : "AVAILABLE");
+        // 只取本例的合成文件，显式模拟后台任务重复拿到同一文件。无需等待真实调度器，
+        // 也不能跳过索引外键的清理。人工上调密级后只生成一份本机索引，不产生外发资格。
+        search.local(file.id());
+        search.local(file.id());
+        assertThat(db.sql("""
+                SELECT COUNT(*) FROM file_search_state WHERE file_id=? AND version_id=?
+                    AND security_level='CONFIDENTIAL' AND state='READY' AND eligibility='LOCAL_LEVEL'
+                    AND embedding='NONE' AND vector_blob IS NULL
+                """).params(file.id().toString(), file.versionId().toString()).query(Integer.class).single()).isOne();
+        assertThat(db.sql("""
+                SELECT COUNT(*) FROM audit_events WHERE target_id=? AND version_id=?
+                    AND action='FILE_INDEX_LOCAL' AND outcome='SUCCESS'
+                """).params(file.id().toString(), file.versionId().toString()).query(Integer.class).single()).isOne();
         rejected(() -> files.upload(call(owner), "二次关联.txt", sample.read(), "INTERNAL", null, reference), 422, problem);
         assertThat(files.usedBytes(call(owner))).isEqualTo(sample.read().length);
     }
@@ -194,7 +209,7 @@ class ClassificationPolicyTests {
         var file = files.upload(call(owner), "合成保管说明.txt", Fixture.RESTRICTED_POLICY.read(), "RESTRICTED", null, mock.requestId());
         confirmed(file, "RESTRICTED", mock.requestId(), "AVAILABLE");
         for (String permission : List.of("PREVIEW", "DOWNLOAD")) {
-            var input = new ShareService.Input(file.id(), "INVITED", List.of(peer), permission, START.plusSeconds(90), 1, true, null);
+            var input = new ShareService.Input(file.id(), "INVITED", List.of(peer), permission, START.plusSeconds(90), 1, true, null, file.versionId(), UUID.randomUUID());
             rejected(() -> shares.create(call(owner), input), 422, "POLICY_BLOCKED");
         }
         assertThat(db.sql("SELECT COUNT(*) FROM file_shares WHERE file_id=?").param(file.id().toString())

@@ -1,6 +1,7 @@
 package com.miyu.backend.controller;
 
 import com.miyu.backend.config.LocalWebConfiguration;
+import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.service.ShareService;
 
 import java.util.UUID;
@@ -51,8 +52,19 @@ class ShareController {
     /** 按状态查询本人发出的分享，页码从 1 开始。列表不含访问地址或口令。 */
     @GetMapping("/shares")
     ShareService.Page list(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size,
-                            @RequestParam(required = false) String status, HttpServletRequest request) {
-        return shares.list(LocalWebConfiguration.call(request), status, page, size);
+                            @RequestParam(required = false) String status,
+                            @RequestParam(required = false) String operationId, HttpServletRequest request) {
+        // 显式传空值或残缺编号不能退化成查询整页，以免把别的邀请误认为本次创建。
+        UUID operation = null;
+        if (operationId != null) {
+            try {
+                operation = UUID.fromString(operationId);
+            } catch (IllegalArgumentException invalid) {
+                throw new FileWorkflowException(400, "INVALID_INPUT");
+            }
+            if (!operation.toString().equalsIgnoreCase(operationId)) throw new FileWorkflowException(400, "INVALID_INPUT");
+        }
+        return shares.list(LocalWebConfiguration.call(request), status, page, size, operation);
     }
 
     /** 用分享业务编号回读本人创建的分享，包括受邀账号及各自的撤回时间。 */

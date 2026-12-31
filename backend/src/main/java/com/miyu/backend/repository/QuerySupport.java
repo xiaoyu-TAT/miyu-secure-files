@@ -30,6 +30,23 @@ final class QuerySupport {
         return new Page<>(items, page, size, total);
     }
 
+    /**
+     * 历史申请和分享只证明曾经参与。所有者更名后，受托人须仍有查看资格才可得知新名称。
+     * 只批量核对本页范围，不改变原本有权核对的编号、状态或总数，也不逐条查询。
+     */
+    static java.util.Set<UUID> visibleFiles(JdbcClient db, UUID actor, List<UUID> files, LocalDateTime now) {
+        if (files.isEmpty()) return java.util.Set.of();
+        return java.util.Set.copyOf(db.sql("""
+                SELECT f.id FROM file_entries f WHERE f.id IN (:ids)
+                  AND (f.owner_id=:actor OR (f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:now)
+                     AND EXISTS (SELECT 1 FROM file_acl p WHERE p.file_id=f.id AND p.subject_id=:actor
+                         AND p.revoked_at IS NULL AND p.expires_at>:now
+                         AND JSON_CONTAINS(p.permissions, JSON_QUOTE('VIEW')))))
+                """).param("ids",files.stream().map(UUID::toString).distinct().toList())
+                .param("actor",actor.toString()).param("now",now)
+                .query((row,n) -> UUID.fromString(row.getString("id"))).list());
+    }
+
     /** 读取可空的 UUID 列。左关联记录不存在时保留 null，不构造无意义的编号。 */
     static UUID id(ResultSet r, String name) throws SQLException {
         String value = r.getString(name);

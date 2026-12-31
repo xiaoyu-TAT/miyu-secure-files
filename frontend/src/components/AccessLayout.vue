@@ -13,7 +13,7 @@ const privacy = ref<HTMLDialogElement>()
 // name 是章节入口，title 和 detail 是当前说明。下标同时控制插画方向。
 const chapters = [
   { name: '指定分享', title: '让文件抵达对的人', detail: '指定收件人，设置预览或下载权限，分享随时可撤销。' },
-  { name: '访问审批', title: '按需申请，按时收回', detail: '员工申请所需权限，审批人决定授权范围和有效期。' },
+  { name: '访问审批', title: '按需申请，按时收回', detail: '员工申请查看或下载。审批人核对新增权限，决定是否批准和授权期限。' },
   { name: '审计追溯', title: '每次访问，有迹可循', detail: '审计员可从一次下载或拒绝记录，追溯到相关文件和授权。' },
 ]
 const current = ref(0)
@@ -59,8 +59,8 @@ function step(direction: number) {
           <h3>保存与清理</h3>
           <p>上传或将历史版本恢复为新版时，系统会在本机检测文件内容。检测不通过或服务不可用时不会保存新版本。</p>
           <p>在此页面登录的会话最长 8 小时。仅在通过接口明确启用持续登录时，会话才可延长至 7 天。退出后会话失效。文件和审计记录仍保留，按各自的留存要求处理。</p>
-          <h3>联网问答</h3>
-          <p>校园公开问答会向 DeepSeek 提交清洗后的搜索词，摘要可能包含公开网页片段。清洗可能遗漏个人信息，请只询问公开事项。</p>
+          <h3>校园问答的联网选项</h3>
+          <p>如果组织启用了校园问答的联网功能，提交问题时可能会把清洗后的搜索词发给 DeepSeek，生成摘要时还可能发送公开网页片段。清洗可能遗漏个人信息，请只询问公开事项。</p>
           <h3>查阅、更正或删除</h3>
           <p>请通过组织内部渠道联系管理员，说明涉及的记录和处理诉求。管理员核验身份后按留存要求处理。请勿提供密码、验证码或分享链接。</p>
         </dialog>
@@ -132,7 +132,7 @@ function step(direction: number) {
   margin-top: 26px; color: var(--quiet); font-size: .8rem; line-height: 20px;
 }
 .privacy-link {
-  padding: 4px 2px; background: none; border: 0; color: var(--entry-text); font: inherit;
+  min-height: 44px; padding: 4px 2px; background: none; border: 0; color: var(--entry-text); font: inherit;
   cursor: pointer; text-underline-offset: 4px;
 }
 .privacy-link:hover, .privacy-link:focus-visible { text-decoration: underline; }
@@ -145,7 +145,7 @@ function step(direction: number) {
 .privacy header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .privacy header button {
   display: grid; place-items: center; border: 0; border-radius: 50%; background: #ffffff10; color: inherit;
-  cursor: pointer; width: 36px; height: 36px;
+  cursor: pointer; width: 44px; height: 44px;
 }
 .privacy h2 { font-size: 1.2rem; }
 .privacy h3 { margin: 18px 0 4px; font-size: .95rem; }

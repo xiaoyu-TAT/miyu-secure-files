@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-31",
+  "browser": "Firefox",
+  "responseMode": "controlled-synthetic",
+  "roles": [
+    "ADMIN",
+    "AUDITOR",
+    "COLLABORATOR",
+    "EMPLOYEE",
+    "SUPER_ADMIN"
+  ],
+  "filesInEmployeeFixture": 52,
+  "units": "CSS px",
+  "firstRow": "EMPLOYEE / main .file-list li / Math.round(getBoundingClientRect().y)",
+  "optionLabel": "SUPER_ADMIN / label.policy-option / Math.floor(getBoundingClientRect().height)",
+  "observations": [
+    {
+      "width": 1440,
+      "height": 900,
+      "beforeFirstRow": 557,
+      "afterFirstRow": 547,
+      "changeInTop": -10,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 40
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "beforeFirstRow": 557,
+      "afterFirstRow": 387,
+      "changeInTop": -170,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 40
+    },
+    {
+      "width": 1024,
+      "height": 900,
+      "beforeFirstRow": 395,
+      "afterFirstRow": 387,
+      "changeInTop": -8,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 40
+    },
+    {
+      "width": 768,
+      "height": 900,
+      "beforeFirstRow": 463,
+      "afterFirstRow": 452,
+      "changeInTop": -11,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 40
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "beforeFirstRow": 492,
+      "afterFirstRow": 509,
+      "changeInTop": 17,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 44
+    },
+    {
+      "width": 320,
+      "height": 844,
+      "beforeFirstRow": 574,
+      "afterFirstRow": 509,
+      "changeInTop": -65,
+      "rolesWithHorizontalOverflow": 0,
+      "minimumOptionLabelHeight": 44
+    }
+  ]
+}

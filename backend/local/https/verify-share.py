@@ -14,9 +14,10 @@ from verify import Client, LOCAL, ORIGIN, approve, archive_fixture, check, expec
 
 
 # 按指定接收人、期限和动作创建一份临时邀请，供后续领取和撤销用例复用。
-def share_fixture(owner, file_id, recipients, *, permission='PREVIEW', seconds=3600, password=None, limit=None):
+def share_fixture(owner, row, recipients, *, permission='PREVIEW', seconds=3600, password=None, limit=None):
     expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
-    fields = {'fileId': file_id, 'audience': 'INVITED', 'inviteeIds': recipients, 'permission': permission,
+    fields = {'fileId': row['id'], 'expectedCurrentVersionId': row['currentVersionId'],
+              'operationId': str(uuid.uuid4()), 'audience': 'INVITED', 'inviteeIds': recipients, 'permission': permission,
               'expiresAt': expiry.isoformat(), 'watermark': True}
     if password:
         fields['password'] = password
@@ -51,10 +52,10 @@ def run():
     other_id = expect(other.send('/me'), 200)['id']
     label = 'share-' + uuid.uuid4().hex[:12]
     body = '密屿受邀分享合成文档'.encode()
-    row = expect(owner.upload(label + '.txt', body, invitee_id), 201)
+    row = expect(owner.upload(label + '.txt', body, invitee_id, security_level='INTERNAL'), 201)
     direct_path = '/files/' + row['id']
     fixture_password = '合成验收' * 8
-    before, preview = share_fixture(owner, row['id'], [invitee_id, other_id], password=fixture_password, limit=2)
+    before, preview = share_fixture(owner, row, [invitee_id, other_id], password=fixture_password, limit=2)
     manage_preview = '/shares/' + before['id']
     expect(Client().send(preview), 401, 'UNAUTHENTICATED')
     expect(auditor.send(preview), 403, 'SHARE_AUDIENCE_DENIED')
@@ -77,7 +78,7 @@ def run():
 
     # 两条分享及一条直接授权互相独立。直接授权走正式申请和管理员批准。
     direct = approve(other, expect(request(invitee, direct_path, ['VIEW', 'DOWNLOAD']), 201))
-    downloadable, download_path = share_fixture(owner, row['id'], [invitee_id], permission='DOWNLOAD',
+    downloadable, download_path = share_fixture(owner, row, [invitee_id], permission='DOWNLOAD',
                                                 limit=1, password=fixture_password)
     # 唯一一次领取仍可用于多次读取。错误口令、预览和下载均不应改变领取计数。
     expect(redeem(invitee, download_path, 'ordinary-wrong'), 403, 'SHARE_PASSWORD_INVALID')
@@ -106,7 +107,7 @@ def run():
     expect(owner.send(manage_download, 'DELETE'), 204)
     expect(content(invitee, download_path, allowed, 'download'), 410, 'SHARE_UNAVAILABLE')
 
-    expiring, expiry_path = share_fixture(owner, row['id'], [invitee_id], seconds=3)
+    expiring, expiry_path = share_fixture(owner, row, [invitee_id], seconds=3)
     brief = expect(redeem(invitee, expiry_path), 201)['accessTicket']
     expect(content(invitee, expiry_path, brief, 'preview', True), 200)
     expiry = datetime.datetime.fromisoformat(expiring['expiresAt']).timestamp()
@@ -115,23 +116,26 @@ def run():
           '旧凭证未按分享截止时间失效')
 
     # 两个已受邀账号同时兑换一次额度，交易内只能签发一张凭证。
-    one, one_path = share_fixture(owner, row['id'], [invitee_id, other_id], limit=1)
+    one, one_path = share_fixture(owner, row, [invitee_id, other_id], limit=1)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         racing = list(executor.map(lambda client: redeem(client, one_path), (invitee, other)))
     check(sorted(result[0] for result in racing) == [201, 410], '并发兑换突破次数限制')
     check(expect(owner.send('/shares/' + one['id']), 200)['usedAccessCount'] == 1, '并发兑换计数不正确')
 
-    share_input = {'fileId': row['id'], 'audience': 'INVITED', 'inviteeIds': [invitee_id], 'permission': 'PREVIEW',
+    share_input = {'fileId': row['id'], 'expectedCurrentVersionId': row['currentVersionId'],
+                   'operationId': str(uuid.uuid4()), 'audience': 'INVITED', 'inviteeIds': [invitee_id], 'permission': 'PREVIEW',
                    'expiresAt': (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).isoformat()}
     for audience in ('ORGANIZATION', 'LINK'):
         expect(owner.send('/shares', 'POST', {**share_input, 'audience': audience}), 422, 'POLICY_BLOCKED')
     restricted = expect(owner.upload(label + '-restricted.txt', body, security_level='RESTRICTED'), 201)
-    expect(owner.send('/shares', 'POST', {**share_input, 'fileId': restricted['id']}), 422, 'POLICY_BLOCKED')
+    expect(owner.send('/shares', 'POST', {**share_input, 'fileId': restricted['id'],
+        'expectedCurrentVersionId': restricted['currentVersionId'], 'operationId': str(uuid.uuid4())}), 422, 'POLICY_BLOCKED')
     for extension in ('docx', 'zip'):
         archive = archive_fixture(extension)
-        attachment = expect(owner.upload(label + '.' + extension, archive), 201)
-        expect(owner.send('/shares', 'POST', {**share_input, 'fileId': attachment['id']}), 415, 'PREVIEW_UNSUPPORTED')
-        _, attachment_path = share_fixture(owner, attachment['id'], [invitee_id], permission='DOWNLOAD')
+        attachment = expect(owner.upload(label + '.' + extension, archive, security_level='INTERNAL'), 201)
+        expect(owner.send('/shares', 'POST', {**share_input, 'fileId': attachment['id'],
+        'expectedCurrentVersionId': attachment['currentVersionId'], 'operationId': str(uuid.uuid4())}), 415, 'PREVIEW_UNSUPPORTED')
+        _, attachment_path = share_fixture(owner, attachment, [invitee_id], permission='DOWNLOAD')
         ticket = expect(redeem(invitee, attachment_path), 201)['accessTicket']
         expect(content(invitee, attachment_path, ticket, 'preview'), 415, 'PREVIEW_UNSUPPORTED')
         check(expect(content(invitee, attachment_path, ticket, 'download', True), 200) == archive, '附件下载字节不一致')

@@ -1,37 +1,54 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import brandIcon from '../assets/brand.svg'
 import { currentLink, workspaceLinks } from './workspaceNavigation'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 import WorkspaceReminders from './WorkspaceReminders.vue'
-import { api, ApiError, changePassword, errorMessage, login, logout, refreshSession, resetAuthorization } from '../api/workflow'
+import { api, ApiError, changePassword, confirmSessionAccount, errorMessage, login, logout, refreshSession, resetAuthorization } from '../api/workflow'
 import type { KnowledgeScope, Profile } from '../api/workflow'
 import LoginPanel from './LoginPanel.vue'
-import RoleSettings from './RoleSettings.vue'
-import TrashWorkspace from './TrashWorkspace.vue'
+import ReceivedInvitations from './ReceivedInvitations.vue'
+import MyFileReviews from './MyFileReviews.vue'
 import EmployeeFiles from './EmployeeFiles.vue'
 import FileDetails from './FileDetails.vue'
-import ReviewRequests from './ReviewRequests.vue'
-import AuditLog from './AuditLog.vue'
-import FileAlerts from './FileAlerts.vue'
-import AuditOverview from './AuditOverview.vue'
+import FileReviews from './FileReviews.vue'
 import ShareInbox from './ShareInbox.vue'
 import ShareManager from './ShareManager.vue'
-import KnowledgeWorkspace from './KnowledgeWorkspace.vue'
-import HutbKnowledgeSource from './HutbKnowledgeSource.vue'
+
+/** 审批、知识库、归档和管理页按需加载。前端按需获取代码，访问权限仍由各业务接口检查。 */
+const RoleSettings = defineAsyncComponent(() => import('./RoleSettings.vue'))
+const AuditLog = defineAsyncComponent(() => import('./AuditLog.vue'))
+const FileAlerts = defineAsyncComponent(() => import('./FileAlerts.vue'))
+const AuditOverview = defineAsyncComponent(() => import('./AuditOverview.vue'))
+const KnowledgeWorkspace = defineAsyncComponent(() => import('./KnowledgeWorkspace.vue'))
+const HutbKnowledgeSource = defineAsyncComponent(() => import('./HutbKnowledgeSource.vue'))
+const AiReviews = defineAsyncComponent(() => import('./AiReviews.vue'))
+const DestructionReviews = defineAsyncComponent(() => import('./DestructionReviews.vue'))
+const ArchiveList = defineAsyncComponent(() => import('./ArchiveList.vue'))
+const TrashWorkspace = defineAsyncComponent(() => import('./TrashWorkspace.vue'))
+const ReviewRequests = defineAsyncComponent(() => import('./ReviewRequests.vue'))
 
 /** 先恢复会话，再读取当前角色的菜单。根路径和隐藏的工作台路由只落到该账号可见的入口。 */
 const route = useRoute()
 const router = useRouter()
 const profile = ref<Profile>()
 const reminders = ref<InstanceType<typeof WorkspaceReminders>>()
+// 页面的交接列表按本人资格独立查询。这里仅用数量变化触发重查，不能把徽标数量当成领取或读取许可。
+const noticeCount = ref<number>()
+watch(() => profile.value?.id, () => { noticeCount.value = undefined })
 const filesPage = ref<InstanceType<typeof EmployeeFiles>>()
+const sharesPage = ref<InstanceType<typeof ShareManager>>()
+const receivedPage = ref<InstanceType<typeof ReceivedInvitations>>()
+const progressPage = ref<InstanceType<typeof MyFileReviews>>()
+const cloudReviews = ref<InstanceType<typeof AiReviews>>()
+const destructionPage = ref<InstanceType<typeof DestructionReviews>>()
+const reviewFiles = ref<InstanceType<typeof FileReviews>>()
 const reviewPage = ref<InstanceType<typeof ReviewRequests>>()
 const detailPage = ref<InstanceType<typeof FileDetails>>()
 const hasReminders = computed(() => {
   const user = profile.value
-  return user && ((user.permissions.includes('MANAGE_FILES') && user.menus.includes('FILES'))
+  return user && ((user.permissions.includes('MANAGE_FILES') && (user.menus.includes('FILES') || user.menus.includes('SHARES')))
     || (user.permissions.includes('APPROVE_ACCESS') && user.menus.includes('APPROVALS')))
 })
 const knowledge = ref<KnowledgeScope>()
@@ -138,6 +155,8 @@ function loadAccess() {
     const current = await api<Profile>('/me')
     if (ticket !== generation) return
     if (!Array.isArray(current.menus) || !Array.isArray(current.roleNames)) throw new Error('工作台与服务端版本不一致，请更新本机服务。')
+    // 本页表单与提醒都归属这次确认的账号。共享 Cookie 刷新后须再次比对，不能借其他标签页的身份继续操作。
+    confirmSessionAccount(current.id)
     let available: KnowledgeScope | undefined
     scopeError.value = ''
     // 菜单和功能权限同时满足才加载知识库清单。普通目录故障只影响知识库，会话失效则通知整页。
@@ -220,6 +239,12 @@ function followReminder(target: string) {
     await refreshPage()
     if (!user || profile.value?.id !== user || route.fullPath !== next.fullPath) return
     detailPage.value?.refreshReminder()
+    sharesPage.value?.refreshReminder()
+    receivedPage.value?.refreshReminder()
+    progressPage.value?.refreshReminder()
+    reviewFiles.value?.refreshReminder()
+    cloudReviews.value?.refreshReminder()
+    destructionPage.value?.refreshReminder()
     reviewPage.value?.refreshReminder()
     filesPage.value?.refreshReminder()
   })
@@ -273,7 +298,11 @@ async function updatePassword(previous: string, next: string) {
     clearSession()
     passwordUpdated.value = true
     message.value = '密码已更新，请重新登录。'
-  } catch (error) { message.value = errorMessage(error) }
+  } catch (error) {
+    // 强制改密前不能读取 /me，没有可核对的账号时不自动重发。原密码错误仍留在改密步骤。
+    if (error instanceof ApiError && error.status === 401 && error.code === 'UNAUTHENTICATED') sessionExpired()
+    else message.value = errorMessage(error)
+  }
   finally { busy.value = false }
 }
 
@@ -303,7 +332,7 @@ function focusContent() { document.getElementById('main-content')?.focus() }
           <p lang="en">Miyu</p>
         </div>
         <WorkspaceReminders v-if="hasReminders" :key="profile.id" ref="reminders" :profile="profile"
-          @session-expired="sessionExpired" @follow="followReminder" />
+          @session-expired="sessionExpired" @follow="followReminder" @notices="noticeCount = $event" />
         <button ref="menuButton" type="button" class="secondary-button menu-toggle" aria-controls="workspace-menu account-menu" :aria-expanded="menuExpanded"
           @click="menuExpanded ? closeMenu() : menuExpanded = true"><WorkspaceGlyph name="menu" />菜单</button>
       </div>
@@ -348,18 +377,26 @@ function focusContent() { document.getElementById('main-content')?.focus() }
         <!-- 旧引用携带独立的版本限制，不可移除参数后按普通文件读取当前版本。 -->
         <p v-if="route.name === 'file' && 'version' in route.query" class="notice" role="alert">此引用链接已失效，请联系文件所有者获取新的文件入口。</p>
         <FileDetails ref="detailPage" v-else-if="route.name === 'file' && profile.permissions.includes('MANAGE_FILES')" :key="profile.id + fileId" :id="fileId" :account-id="profile.id"
-          :can-upload="profile.permissions.includes('UPLOAD_FILES')" :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @session-expired="sessionExpired" />
-        <ShareInbox v-else-if="route.name === 'shared-file'" :key="shareLink" :link-token="shareLink" @session-expired="sessionExpired" />
+          :can-upload="profile.permissions.includes('UPLOAD_FILES')" :show-files="profile.menus.includes('FILES')" :show-shares="profile.menus.includes('SHARES')" :can-request-access="profile.permissions.includes('REQUEST_ACCESS')" @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
+        <ShareInbox v-else-if="route.name === 'shared-file'" :key="profile.id + shareLink" :link-token="shareLink" @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
         <HutbKnowledgeSource v-else-if="route.name === 'hutb-source' && profile.permissions.includes('USE_KNOWLEDGE')" :key="profile.id + sourceDocument + sourceVersion"
           :document-id="sourceDocument" :version-id="sourceVersion" @session-expired="sessionExpired" />
         <template v-else-if="visible">
           <RoleSettings v-if="route.name === 'role-settings'" @session-expired="sessionExpired" />
-          <ShareManager v-else-if="route.name === 'shares'" @session-expired="sessionExpired" />
+          <ShareManager ref="sharesPage" v-else-if="route.name === 'shares'" :key="profile.id + route.fullPath" :account-id="profile.id"
+            @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
           <KnowledgeWorkspace v-else-if="route.name === 'knowledge' && knowledge" :scope="knowledge" @session-expired="sessionExpired" />
           <section v-else-if="route.name === 'knowledge' && !scopeError" class="panel workflow-panel">
             <h1>湖南工商大学知识库</h1>
             <p>此菜单已启用，当前账号暂无可用的知识库范围。请联系平台管理员核对开放状态和成员资格。</p>
           </section>
+          <DestructionReviews v-else-if="route.name === 'admin' && route.query.tab === 'destruction'" ref="destructionPage"
+            :account-id="profile.id" :key="profile.id" @changed="reminders?.refresh()" @session-expired="sessionExpired" />
+          <AiReviews v-else-if="(route.name === 'admin' || route.name === 'employee') && route.query.tab === 'ai-reviews'" ref="cloudReviews"
+            :account-id="profile.id" :key="profile.id + route.fullPath" :mine="route.name === 'employee'"
+            @changed="reminders?.refresh()" @session-expired="sessionExpired" />
+          <FileReviews v-else-if="route.name === 'admin' && route.query.tab === 'file-reviews'" ref="reviewFiles"
+            :account-id="profile.id" :key="profile.id" @decided="reminders?.refresh()" @session-expired="sessionExpired" />
           <ReviewRequests ref="reviewPage" @decided="reminders?.refresh()" v-else-if="route.name === 'admin'" :account-id="profile.id" @session-expired="sessionExpired" />
           <FileAlerts v-else-if="route.name === 'audit-overview' && route.query.view === 'alerts'" :profile="profile"
             @session-expired="sessionExpired" />
@@ -368,8 +405,16 @@ function focusContent() { document.getElementById('main-content')?.focus() }
           <AuditLog v-else-if="route.name === 'auditor' || route.name === 'audit-denied'" :key="route.path"
             :can-export="profile.permissions.includes('VIEW_AUDIT') && profile.permissions.includes('EXPORT_AUDIT')"
             :can-open-events="profile.menus.includes('AUDIT_EVENTS') && profile.permissions.includes('VIEW_AUDIT')" :denied-only="route.name === 'audit-denied'" @session-expired="sessionExpired" />
+          <!-- 岗位可办理文件，但隐藏了“我的分享”菜单时，仍能由文件入口核对本人审批进度。 -->
+          <ReceivedInvitations ref="receivedPage" v-else-if="route.name === 'employee' && route.query.tab === 'received'" :key="profile.id"
+            @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
+          <MyFileReviews ref="progressPage" v-else-if="route.name === 'employee' && route.query.tab === 'reviews'" :key="profile.id + route.fullPath"
+            :recent="route.query.results === 'recent'" :account-id="profile.id" :show-shares="profile.menus.includes('SHARES')"
+            @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
+          <ArchiveList :account-id="profile.id" v-else-if="route.name === 'employee' && route.query.tab === 'archive'" :key="profile.id" @expired="sessionExpired" />
           <TrashWorkspace v-else-if="route.name === 'employee' && route.query.tab === 'trash'" :key="profile.id" @session-expired="sessionExpired" />
-          <EmployeeFiles ref="filesPage" v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile" @session-expired="sessionExpired" />
+          <EmployeeFiles ref="filesPage" v-else-if="route.name === 'employee'" :key="profile.id" :profile="profile"
+            :notice-count="noticeCount" @notices-changed="reminders?.refresh()" @session-expired="sessionExpired" />
         </template>
         <p v-else-if="busyAccess" role="status">正在检查工作区权限…</p>
         <section v-else-if="!navigation.length" class="panel workflow-panel"><h1>暂无可用菜单</h1><p>请联系平台管理员配置工作区入口。</p></section>

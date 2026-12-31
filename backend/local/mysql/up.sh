@@ -3,6 +3,7 @@ set -euo pipefail
 
 # 根据脚本位置解析路径，凭据仅写进 Git 忽略的本机目录，不随终端日志输出。
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$script_dir/instance.sh"
 local_dir="${MIYU_LOCAL_STATE_DIRECTORY:-$script_dir/../../.local}"
 credentials="$local_dir/mysql.env"
 project="${MIYU_COMPOSE_PROJECT:-miyu-local}"
@@ -17,6 +18,15 @@ fi
 if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
     printf '启动失败：请确认 Docker 引擎和 Compose 可用。Windows 请在 Docker Desktop 启用当前发行版的 WSL 集成。\n' >&2
     exit 1
+fi
+
+# 企业演示只复用已有卷。Docker 连接失败或卷丢失时拒绝按新库执行初始化。
+if [[ "$project" == miyu-enterprise ]]; then
+    labels='{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.volume"}}'
+    if [[ "$(docker volume inspect --format "$labels" "${project}_mysql-data" 2>/dev/null)" != "miyu-enterprise:mysql-data" ]]; then
+        echo '企业演示卷不可用，请先核对 Docker 及原库备份。' >&2
+        exit 1
+    fi
 fi
 
 umask 077

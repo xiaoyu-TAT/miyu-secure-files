@@ -9,7 +9,7 @@ import type { Comparison } from './xlsxComparison'
  * 每次主动核对都重新下载两版。结果仅供此视图使用，切换选择和卸载时取消原请求。
  */
 const props = defineProps<{ fileId: string; versions: FileVersion[] }>()
-const emit = defineEmits<{ sessionExpired: []; reload: [message: string] }>()
+const emit = defineEmits<{ sessionExpired: []; reload: [message: string]; damaged: [cause: ApiError, id: string] }>()
 const beforeId = ref(props.versions[1].id)
 const afterId = ref(props.versions[0].id)
 const { data, busy, error, clear, read } = useWorkspaceRead<Comparison>(() => emit('sessionExpired'))
@@ -30,14 +30,20 @@ function compare() {
     if (before.sizeBytes > maxWorkbookBytes || after.sizeBytes > maxWorkbookBytes) {
       throw new Error('核对时每版文件不能超过 2 MiB。')
     }
+    let reading = before.id
     try {
       signal.throwIfAborted()
       const first = await downloadVersion(props.fileId, before.id, signal)
       signal.throwIfAborted()
+      reading = after.id
       const second = await downloadVersion(props.fileId, after.id, signal)
       signal.throwIfAborted()
       return await compareWorkbooks(first, second, signal)
     } catch (cause) {
+      // 交付时首次发现损坏，按本次正在读取的版本同步详情或历史列表，不把另一版一起隔离。
+      if (!signal.aborted && cause instanceof ApiError && cause.code === 'FILE_INTEGRITY_FAILED') {
+        emit('damaged', cause, reading)
+      }
       // 失权时刷新文件详情，避免页面继续提供已经失效的版本操作。
       if (!signal.aborted && cause instanceof ApiError && [403, 404].includes(cause.status)) {
         emit('reload', '版本或权限已变化，本次核对已停止。')
@@ -51,7 +57,7 @@ function compare() {
 <template>
   <section class="comparison" aria-labelledby="comparison-title">
     <h3 id="comparison-title">核对两版表格</h3>
-    <p>按首行的“业务编号”匹配记录。两版列名须相同，行列顺序可不同。仅比较存储值，忽略显示格式。</p>
+    <p>按“业务编号”逐行核对单元格的值，忽略显示格式。两版首行列名须相同，行列顺序可不同。</p>
     <form class="inline-form" @submit.prevent="compare">
       <label>基准版本
         <select v-model="beforeId">
@@ -69,7 +75,7 @@ function compare() {
       </button>
     </form>
     <p v-if="beforeId === afterId">请选择两个不同版本。</p>
-    <p v-else>每版限 2 MiB、单张工作表、2,000 行数据和 64 列。系统分别校验两版下载权限并记录下载，在本机核对，无需另存原件。</p>
+    <p v-else>核对时会分别检查两版的下载权限，记录下载，再在本机比对。每版限 2 MiB、单张工作表、2,000 行数据和 64 列。</p>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
     <template v-if="data">
       <p role="status" class="summary">
@@ -106,5 +112,11 @@ function compare() {
 .field bdi { color: var(--text); white-space: pre-wrap; }
 @media (max-width: 640px) {
   .field { grid-template-columns: minmax(0, 1fr); }
+  .inline-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inline-form label { min-width: 0; }
+  .inline-form button { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .inline-form { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

@@ -19,7 +19,7 @@ const history = [1, 2, 3].map(number => ({
   integrityStatus: 'VERIFIED', createdAt: '2026-12-01T08:00:00Z', uploadedBy: owner,
 }))
 const requests = [], errors = []
-let refused, delay, release
+let refused, delay, release, checking=false
 const browser = await firefox.launch()
 try {
   const page = await browser.newPage({ locale: 'zh-CN', reducedMotion: 'reduce' })
@@ -41,12 +41,19 @@ try {
     if (path === '/auth/refresh') return json({ accessToken: 'fixture', mustChangePassword: false })
     if (path === '/me') return json({ ...owner, roleCodes: ['EMPLOYEE'], roleNames: ['员工'], permissions: ['MANAGE_FILES'], menus: ['FILES'] })
     if (path === '/file-capabilities') return json({ approvalDefaultDays: 7 })
-    if (path === '/dashboard') return json({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+    if (path === '/dashboard') return json({ asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
     if (path === '/files/sheet' || path === '/files/next') return json({
       id: path.split('/').pop(), name: path === '/files/sheet' ? '合成对账单.xlsx' : '其他文件.txt',
-      owner, versionNumber: 3, currentVersionId: 'v3', permissions: ['VIEW', 'DOWNLOAD'], securityLevel: 'INTERNAL', sizeBytes: 200,
+      owner, versionNumber: 3, currentVersionId: 'v3', permissions: checking ? ['VIEW', 'DOWNLOAD', 'MANAGE_ACL'] : ['VIEW', 'DOWNLOAD'], securityLevel: 'INTERNAL', sizeBytes: 200,
     })
     if (path === '/files/sheet/versions') return json(history)
+    if (checking && path==='/files/sheet/acl') return json([])
+    if (checking && path==='/files/sheet/integrity-checks' && route.request().method()==='POST'
+      && url.searchParams.get('versionId')==='v2') {
+      history[1].integrityStatus='FAILED'
+      return json({id:'checked',fileId:'sheet',versionId:'v2',status:'FAILED',attempts:1,
+        finishedAt:'2026-12-13T01:00:00Z'},202)
+    }
     const version = /^\/files\/sheet\/versions\/(v[12])\/download$/.exec(path)?.[1]
     if (version) {
       requests.push(version)
@@ -160,6 +167,23 @@ try {
   await page.waitForLoadState('networkidle')
   assert.equal(await page.getByText('核对两版表格').count(), 0)
   assert.equal(await changes.count(), 0)
+  // 三版中一版在核对完成后被隔离。仍有两版可选，旧结果和失效的选择也必须清空。
+  checking = true
+  await page.goto(origin+'/files/sheet')
+  await selectPair()
+  requests.length=0
+  await start()
+  await changes.waitFor()
+  assert.deepEqual(requests.splice(0),['v1','v2'])
+  await button('复查版本 2').click()
+  // 结果段还会显示实测时间。必须等历史版本的复查结果，不能误命中整页提示。
+  await page.locator('#version-list .historical p[role="status"]').filter({ hasText: /^本次复查未通过/ }).waitFor()
+  await changes.waitFor({state:'detached'})
+  assert.equal(await base.inputValue(),'v1')
+  assert.equal(await target.inputValue(),'v3')
+  assert.equal(await button('下载版本 2').count(),0)
+  assert.equal(await target.locator('option[value="v2"]').count(),0)
+  assert.deepEqual(requests,[])
   assert.deepEqual(errors, [])
   console.log('Firefox 表格核对通过。已核对两次下载顺序、拒绝与清理、行列重排、差异明细、格式限制、分页和窄屏。')
 } finally {

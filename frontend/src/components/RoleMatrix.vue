@@ -33,6 +33,19 @@ const columns = computed(() => props.roles.map(role => ({
 })))
 const activeLabel = computed(() => dimension.value === 'permissions' ? '已授予' : '可见')
 const inactiveLabel = computed(() => dimension.value === 'permissions' ? '未授予' : '隐藏')
+
+/** 窄屏上浏览器可能只滚动到链接露出几像素。键盘切换时避开左侧固定列，点击时保持指针下的位置。 */
+function revealRole(event: FocusEvent) {
+  const link = event.currentTarget as HTMLElement
+  if (!link.matches(':focus-visible')) return
+  const panel = link.closest('.matrix-scroll')
+  const pinned = panel?.querySelector('thead th:first-child')
+  if (!panel || !pinned) return
+  const bounds = link.getBoundingClientRect()
+  if (bounds.left < pinned.getBoundingClientRect().right || bounds.right > panel.getBoundingClientRect().right) {
+    link.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }
+}
 </script>
 
 <template>
@@ -54,7 +67,7 @@ const inactiveLabel = computed(() => dimension.value === 'permissions' ? '未授
               <th scope="col">{{ dimension === 'permissions' ? '业务权限' : '可见菜单' }}</th>
               <th v-for="{ role, values } in columns" :key="role.code" scope="col">
                 <RouterLink aria-current="false" :to="{ name: 'role-settings', query: { role: role.code } }"
-                  :aria-label="(role.editable ? '编辑' : '查看固定角色') + role.name">{{ role.name }}</RouterLink>
+                  :aria-label="(role.editable ? '编辑' : '查看固定角色') + role.name" @focus="revealRole">{{ role.name }}</RouterLink>
                 <span class="matrix-count">{{ values.size }} / {{ options.length }}</span>
                 <span class="matrix-track" aria-hidden="true"><i :style="{ width: values.size / options.length * 100 + '%' }"></i></span>
               </th>
@@ -76,7 +89,7 @@ const inactiveLabel = computed(() => dimension.value === 'permissions' ? '未授
       <div class="matrix-note">
         <span><svg class="granted" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4L16 6" /></svg>{{ activeLabel }}</span>
         <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 10h8" /></svg>{{ inactiveLabel }}</span>
-        <p>{{ dimension === 'permissions' ? '文件访问还需满足对应文件的授权条件。' : '快捷入口随所属菜单显示，不重复计数。' }}</p>
+        <p>{{ dimension === 'permissions' ? '访问文件还需获得对应文件的授权。' : '隐藏菜单不会撤销业务权限。快捷入口随所属菜单显示，不重复计数。' }}</p>
       </div>
     </template>
   </section>
@@ -133,7 +146,7 @@ svg { display: block; margin-inline: auto; width: 19px; height: 19px; color: var
   .matrix-toolbar, .matrix-note { padding: 12px; }
   .matrix-switch button { min-height: 44px; }
   .matrix-note p { margin-left: 0; }
-  thead a { padding-block: 10px; }
+  thead a { min-height: 44px; padding-block: 10px; }
   .matrix-count { margin-block-start: 0; }
   th:first-child { min-width: 7rem; max-width: 7rem; }
   thead th { min-width: 6.5rem; }

@@ -1,0 +1,178 @@
+# 仅导入密屿专用的临时应用。没有模型、知识库、工具、任意地址或文件输入。
+# Dify 会暂存工作流输入及节点日志。question/evidence 均由 Java 先行脱敏并缩限。
+app:
+  name: 密屿 · 选择可引用片段
+  mode: workflow
+  icon_type: emoji
+  icon: '📑'
+  icon_background: '#D1FADF'
+  description: 核对已批准的输入，向固定出口申请一次来源选择，返回候选编号。
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: '0.5.0'
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload: {enabled: false}
+    retriever_resource: {enabled: false}
+    sensitive_word_avoidance: {enabled: false}
+    speech_to_text: {enabled: false}
+    suggested_questions: []
+    suggested_questions_after_answer: {enabled: false}
+    text_to_speech: {enabled: false}
+  graph:
+    viewport: {x: 0, y: 0, zoom: 0.75}
+    edges:
+      - id: '1001-source-1002-target'
+        data: {sourceType: start, targetType: if-else, isInIteration: false}
+        source: '1001'
+        sourceHandle: source
+        target: '1002'
+        targetHandle: target
+        type: custom
+      - id: '1002-true-1003-target'
+        data: {sourceType: if-else, targetType: http-request, isInIteration: false}
+        source: '1002'
+        sourceHandle: 'true'
+        target: '1003'
+        targetHandle: target
+        type: custom
+      - id: '1002-false-1006-target'
+        data: {sourceType: if-else, targetType: end, isInIteration: false}
+        source: '1002'
+        sourceHandle: 'false'
+        target: '1006'
+        targetHandle: target
+        type: custom
+      - id: '1003-source-1004-target'
+        data: {sourceType: http-request, targetType: if-else, isInIteration: false}
+        source: '1003'
+        sourceHandle: source
+        target: '1004'
+        targetHandle: target
+        type: custom
+      - id: '1004-true-1005-target'
+        data: {sourceType: if-else, targetType: end, isInIteration: false}
+        source: '1004'
+        sourceHandle: 'true'
+        target: '1005'
+        targetHandle: target
+        type: custom
+      - id: '1004-false-1007-target'
+        data: {sourceType: if-else, targetType: end, isInIteration: false}
+        source: '1004'
+        sourceHandle: 'false'
+        target: '1007'
+        targetHandle: target
+        type: custom
+    nodes:
+      - id: '1001'
+        type: custom
+        position: {x: 20, y: 40}
+        positionAbsolute: {x: 20, y: 40}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 142
+        data:
+          title: 接收已批准的材料
+          type: start
+          variables:
+            - {variable: question, label: 脱敏问题, type: paragraph, required: true, max_length: 512, options: []}
+            - {variable: evidence, label: 脱敏片段与编号, type: paragraph, required: true, max_length: 8192, options: []}
+            - {variable: permit, label: 一次性许可, type: text-input, required: true, max_length: 43, options: []}
+      - id: '1002'
+        type: custom
+        position: {x: 330, y: 40}
+        positionAbsolute: {x: 330, y: 40}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 235
+        data:
+          title: 输入是否齐全
+          type: if-else
+          cases:
+            - case_id: 'true'
+              id: 'true'
+              logical_operator: and
+              conditions:
+                - {id: q, variable_selector: ['1001', question], varType: string, comparison_operator: 'not empty', value: ''}
+                - {id: e, variable_selector: ['1001', evidence], varType: string, comparison_operator: 'not empty', value: ''}
+                - {id: r, variable_selector: ['1001', evidence], varType: string, comparison_operator: 'is not', value: '[]'}
+                - {id: p, variable_selector: ['1001', permit], varType: string, comparison_operator: 'not empty', value: ''}
+      - id: '1003'
+        type: custom
+        position: {x: 640, y: 40}
+        positionAbsolute: {x: 640, y: 40}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 128
+        data:
+          title: 请求核对本次许可
+          type: http-request
+          authorization: {type: no-auth, config: null}
+          method: post
+          url: http://host.docker.internal:18847/choose
+          headers: 'Content-Type:text/plain'
+          params: ''
+          body:
+            type: raw-text
+            data:
+              - {key: '', type: text, value: '{{#1001.permit#}}'}
+          timeout: {connect: 2, read: 15, write: 2}
+          # 请求消费一次性许可。网络错误可能出现在消费后，不能自动重试。
+          retry_config: {retry_enabled: false, max_retries: 0, retry_interval: 1000}
+          ssl_verify: true
+      - id: '1004'
+        type: custom
+        position: {x: 950, y: 40}
+        positionAbsolute: {x: 950, y: 40}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 160
+        data:
+          title: 仅接收成功回复
+          type: if-else
+          cases:
+            - case_id: 'true'
+              id: 'true'
+              logical_operator: and
+              conditions:
+                - {id: ok, variable_selector: ['1003', status_code], varType: number, comparison_operator: '=', value: '200'}
+                - {id: reply, variable_selector: ['1003', body], varType: string, comparison_operator: 'not empty', value: ''}
+      - id: '1005'
+        type: custom
+        position: {x: 1260, y: 40}
+        positionAbsolute: {x: 1260, y: 40}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 88
+        data:
+          title: 返回候选编号供系统复核
+          type: end
+          outputs:
+            - {variable: selection, value_selector: ['1003', body], value_type: string}
+      - id: '1006'
+        type: custom
+        position: {x: 640, y: 360}
+        positionAbsolute: {x: 640, y: 360}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 54
+        data: {title: 材料不全，结束, type: end, outputs: []}
+      - id: '1007'
+        type: custom
+        position: {x: 1260, y: 360}
+        positionAbsolute: {x: 1260, y: 360}
+        sourcePosition: right
+        targetPosition: left
+        width: 244
+        height: 54
+        data: {title: 许可失效或回复无效，结束, type: end, outputs: []}

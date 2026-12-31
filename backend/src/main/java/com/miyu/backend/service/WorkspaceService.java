@@ -2,6 +2,9 @@ package com.miyu.backend.service;
 
 import com.miyu.backend.pojo.dto.RequestContext;
 import com.miyu.backend.pojo.vo.Dashboard;
+import com.miyu.backend.pojo.vo.Page;
+import com.miyu.backend.pojo.vo.RequestNotice;
+import com.miyu.backend.pojo.vo.InvitationNotice;
 import com.miyu.backend.pojo.vo.FileView;
 import com.miyu.backend.pojo.vo.FolderSegment;
 import java.time.Instant;
@@ -15,6 +18,12 @@ public interface WorkspaceService {
 
     /** 每次按会话及当前权限重算，SUMMARY 只查数量，DETAIL 再投影可见项。 */
     Dashboard dashboard(RequestContext call, String view);
+
+    /** 收件人可以直接在工作台领取的邀请，不同于需另行申请授权的交接待办。 */
+    Page<InvitationNotice> invitations(RequestContext call, int page, int size);
+
+    /** 新交接不是已发起的申请。单独分页，避免混入审批记录或已授权的文件列表。 */
+    Page<RequestNotice> requestNotices(RequestContext call, int page, int size);
 
     /** FILES 为当前可查看文件，MINE 为本人申请，REVIEW 为有权审批的队列。 */
     Summary summary(RequestContext call, String scope);

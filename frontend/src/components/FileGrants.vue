@@ -46,8 +46,8 @@ const subjectOf = (item: Acl): User => ({ id: item.subjectId, name: item.subject
 function effect(item: Acl) {
   const remaining = new Set(active.value.filter(row => row.id !== item.id && row.subjectId === item.subjectId)
     .flatMap(row => row.permissions))
-  if (remaining.has('DOWNLOAD') && !remaining.has('VIEW')) return '仍有独立下载授权，缺少查看权时无法下载。'
-  return remaining.size ? '其他有效授权仍允许' + permissionText([...remaining]) + '。' : '当前清单中没有其他有效的直接授权。'
+  if (remaining.has('DOWNLOAD') && !remaining.has('VIEW')) return '对方仍有下载授权，但缺少查看权限时不能直接下载。'
+  return remaining.size ? '其他授权仍允许' + permissionText([...remaining]) + '。' : '清单中没有其他有效的直接授权。'
 }
 function refresh() {
   confirming.value = ''
@@ -102,20 +102,28 @@ async function save(item?: Acl) {
     if (item) {
       await revoke(props.id, item.id)
       inspected.value = subjectOf(item)
-      feedback.value = '已撤销' + name(item) + '的这项授权。其他授权和收件人邀请单独生效。'
+      feedback.value = '已撤销' + name(item) + '的这项授权。其他授权和独立邀请仍按各自的期限和权限生效。'
       if (item.subjectId === props.accountId) emit('accessChanged')
     } else if (subject) {
       const created = await submitJson<Acl>(endpoint, {
         subjectType: 'USER', subjectId: subject.id, permissions: download.value ? ['VIEW', 'DOWNLOAD'] : ['VIEW'],
         expiresAt, confirmDownloadUntil: restores.value,
       })
+      // 只有这名成员的实际授权可用于成功提示。异常响应沿用待核对分支并刷新列表，不重复提交。
+      if (!created?.id || created.subjectId !== subject.id || !Array.isArray(created.permissions)
+        || !created.permissions.length || !Number.isFinite(Date.parse(created.expiresAt))) throw new Error('授权结果待核对。')
       feedback.value = '已授予 ' + name(created) + ' ' + permissionText(created.permissions) + '，有效至 ' + displayTime(created.expiresAt) + '。'
     }
     reset()
     await refresh()
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 401) return expire()
-    notice.value = cause instanceof ApiError && cause.status < 500 ? errorMessage(cause) : '未能确认结果，请先核对最新授权清单。'
+    // 回执丢失时不能沿用撤权前的访问汇总，也不能把网络错误当作写入失败。
+    // refresh 会先清空授权清单，使成员汇总在本轮清单返回后重新挂载并按身份复查。
+    const uncertain = !(cause instanceof ApiError) || cause.status >= 500 || cause.status === 408 || cause.code === 'HTTP_ERROR'
+    if (item && uncertain) inspected.value = subjectOf(item)
+    notice.value = uncertain ? (item ? '撤销结果待核对。请查看最新授权和成员访问详情。' : '授权结果待核对。请先查看最新授权清单。')
+      : errorMessage(cause)
     await refresh()
     if (cause instanceof ApiError && [403, 404].includes(cause.status) && cause.code !== 'DELEGATION_LIMIT') emit('accessChanged')
   } finally { busy.value = false }
@@ -131,8 +139,8 @@ async function save(item?: Acl) {
         <button v-if="file" class="secondary-button" :disabled="busy" @click="chooseMember(false)">新增限时授权</button>
       </div>
     </div>
-    <p v-if="file && !adding" class="muted">直接授权后，成员可在“授权给我的”中打开文件。撤销授权不影响独立邀请。</p>
-    <p v-if="!file">此入口可核对直接授权和你发出的邀请，不读取文件正文。</p>
+    <p v-if="file && !adding" class="muted">你给同事限时授权后，对方无需再申请，可从“授权给我的”打开文件。撤销直接授权不影响独立邀请。</p>
+    <p v-if="!file">可核对直接授权和你发出的邀请。管理授权不代表能查看文件内容。</p>
     <p v-if="error" class="notice" role="alert">{{ error }} <button class="secondary-button" @click="refresh">刷新授权列表</button></p>
     <p v-if="loading" role="status">正在核对授权…</p>
     <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
@@ -162,11 +170,14 @@ async function save(item?: Acl) {
           </select></label>
           <GrantTerm v-model:term="term" v-model:custom="custom" :days="7" :disabled="busy" />
         </div>
-        <p v-if="!file.previewAvailable">此格式无法在线预览。仅查看可读文件详情，下载需要另行授权。</p>
+        <p v-if="!file.previewAvailable">此格式不能在线预览。仅查看只能打开文件详情，阅读原件还需要下载权限。</p>
         <p v-if="!extra.length" role="status">已具备所选权限，无需重复授权。</p>
-        <p v-else>为《{{ file.name }}》新增{{ permissionText(extra) }}权。已有权限的期限不变，完全满足的待审申请会自动关闭。</p>
+        <template v-else>
+          <p>本次将开通《{{ file.name }}》的{{ permissionText(extra) }}权限。已有权限的期限不变。</p>
+          <p>若已满足对方申请的全部权限，待审申请将自动关闭。</p>
+        </template>
         <label v-if="restores" class="restore"><input v-model="checked" type="checkbox" required :disabled="busy" />
-          已了解补授查看后，原下载权会恢复，两个授权同时有效时可下载。原下载截止 {{ displayTime(restores) }}。</label>
+          我已了解，开通查看权限也会恢复下载。两项权限同时有效时可下载，原下载权限截止到 {{ displayTime(restores) }}（上海时间）。</label>
         <button class="primary-button" :disabled="busy || !rows || !extra.length || (!!restores && !checked)">确认授权</button>
       </form>
       <button class="secondary-button" :disabled="busy" @click="reset">{{ checking ? '取消核对' : '取消授权操作' }}</button>
@@ -175,13 +186,13 @@ async function save(item?: Acl) {
       <li v-for="row in rows" :key="row.id">
         <div class="grant-summary"><strong>{{ name(row) }}</strong>
           <span>{{ permissionText(row.permissions) }} · {{ grantStateText(row.status) }}</span>
-          <small>{{ row.accessRequestId ? '申请批准' : '手工授权' }}<template v-if="row.grantedBy"> · 经办人 {{ memberLabel(row.grantedBy) }}</template></small>
+          <small>{{ row.accessRequestId ? '主管批准' : '直接授予' }}<template v-if="row.grantedBy"> · 经办人 {{ memberLabel(row.grantedBy) }}</template></small>
           <small v-if="row.expiresAt"><template v-if="row.createdAt">{{ displayTime(row.createdAt) }} </template>至 {{ displayTime(row.expiresAt) }}
             <template v-if="row.revokedAt"> · {{ displayTime(row.revokedAt) }} 撤销</template></small>
-          <small v-if="row.accessRequestId">申请编号 {{ row.accessRequestId }}</small>
+          <details v-if="row.accessRequestId"><summary>技术详情</summary><small>申请编号 <code>{{ row.accessRequestId }}</code></small></details>
         </div>
         <div v-if="confirming === row.id" class="workflow-actions confirm">
-          <p>撤销 {{ name(row) }} 的这项{{ permissionText(row.permissions) }}授权？{{ effect(row) }}收件人邀请需单独管理。</p>
+          <p>撤销 {{ name(row) }} 的这项{{ permissionText(row.permissions) }}授权？{{ effect(row) }}如需撤销邀请，请单独处理。</p>
           <button class="secondary-button" :disabled="busy" @click="confirming = ''">取消</button>
           <button class="secondary-button" :disabled="busy" @click="save(row)">确认撤销授权</button>
         </div>
@@ -196,11 +207,20 @@ async function save(item?: Acl) {
 </template>
 
 <style scoped>
-.grant-editor, .grant-summary { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
+.panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.grant-editor, .grant-summary { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; overflow-wrap: anywhere; }
+.grant-summary summary { color: var(--link); padding-block: 6px; font-size: .83rem; }
+.grant-summary code { user-select: all; }
 .grant-editor { gap: 14px; padding-block: 14px; border-block: 1px solid var(--border); }
 .grant-editor button { justify-self: start; }
 .member-options { max-height: 12rem; overflow-y: auto; }
 .confirm { max-width: 30rem; }
 .restore { display: flex; align-items: center; gap: 8px; }
 .restore input { flex: none; width: 18px; min-height: 18px; }
+@media (max-width: 520px) {
+  .workflow-actions { min-width: 0; width: 100%; }
+  .workflow-actions button { flex: 1 1 auto; min-width: 0; min-height: 44px; overflow-wrap: anywhere; }
+  .grant-editor :deep(.grant-term), .grant-editor :deep(.grant-term label), .grant-editor .workflow-actions > label { width: 100%; }
+  .grant-summary summary { min-height: 44px; padding-block: 11px; }
+}
 </style>

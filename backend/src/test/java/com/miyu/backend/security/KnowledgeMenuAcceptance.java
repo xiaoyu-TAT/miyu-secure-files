@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import jakarta.servlet.Filter;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -38,7 +39,9 @@ class KnowledgeMenuAcceptance {
     /** 切换已保存的角色菜单，再从目录和问答两处验证具体文档的访问资格。 */
     @Test
     void menusTrackSavedRoleAndCatalogsRequireDocumentRights() throws Exception {
-        http = MockMvcBuilders.webAppContextSetup(context).build();
+        // 手工构造 MockMvc 不会自动注册容器过滤器。与真实入口共用认证链，缺少该 Bean 时验收失败。
+        http = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
         // 使用项目的测试验证码夹具，仍通过正常 MVC 身份校验建立五个独立会话。
         doReturn("N3Q7").when(captchas).newAnswer();
         var tokens = new java.util.HashMap<String, String>();

@@ -16,6 +16,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import jakarta.servlet.Filter;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -45,7 +46,9 @@ class ScanExamples {
     private static final byte[] NEXT = "合成第二份".getBytes(StandardCharsets.UTF_8);
 
     @BeforeEach void prepare() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        // 手工构造 MockMvc 不会自动注册容器过滤器。与真实入口共用认证链，缺少该 Bean 时验收失败。
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
         who = "Bearer " + sessions.login("jw", null, System.getenv("MIYU_DEMO_OWNER"),
                 false, UUID.randomUUID(), "127.0.0.1").body().accessToken();
     }

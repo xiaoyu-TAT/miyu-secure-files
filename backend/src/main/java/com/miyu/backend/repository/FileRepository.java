@@ -54,6 +54,8 @@ public class FileRepository {
                 GROUP BY file_id) access ON access.file_id = f.id
             """;
     // 指定申请人编号只回传给所有者，其他读者不需要知道谁还能发起首次申请。
+    // 列表和详情先取各动作最晚的授权，再按保留期截短查看。下载还须依赖查看，行映射会一并截短。
+    // 无查看权时比较结果为 NULL，保留原空值，不能让保留期本身成为一份新增授权。
     private static final String FILE_COLUMNS = """
             SELECT f.id, CASE WHEN f.owner_id=:actor THEN f.parent_id END AS parent_id,
                 f.name, f.kind, v.version_number, v.last_checked_at, m.favorite, m.accessed_at,
@@ -63,7 +65,9 @@ public class FileRepository {
                 f.owner_id, o.display_name AS owner_name, f.security_level, v.cipher_nonce IS NOT NULL AS encrypted,
                 f.current_version_id, f.created_at, f.updated_at, LOWER(HEX(v.sha256)) AS sha256, v.integrity_status,
                 CASE WHEN f.owner_id = :actor THEN f.request_applicant_id ELSE NULL END AS request_applicant_id,
-                f.owner_id = :actor AS owned, access.view_until, access.download_until, access.may_manage, access.may_share
+                f.owner_id = :actor AS owned,
+                CASE WHEN f.retention_until < access.view_until THEN f.retention_until ELSE access.view_until END AS view_until,
+                access.download_until, access.may_manage, access.may_share
             """;
 
     // 仅查询单份文件的详情才关联申请人。按目录相同规则检查启用状态、文件和申请权限，
@@ -102,34 +106,50 @@ public class FileRepository {
                 """).params(file.toString(), text(parent), owner.id().toString(), owner.department().toString(), text(applicantId),
                         name, securityLevel, now, now).update();
         db.sql("""
-                INSERT INTO file_versions (id, file_id, uploaded_by, version_number, storage_key, media_type,
+                INSERT INTO file_versions (id, file_id, uploaded_by, version_number, storage_key, storage_backend, media_type,
                     size_bytes, sha256, cipher_nonce, integrity_status, created_at)
-                VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 'VERIFIED', ?)
+                VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 'VERIFIED', ?)
                 """).params(version.toString(), file.toString(), owner.id().toString(), stored.key().toString(),
-                        mediaType, stored.size(), stored.digest(), stored.nonce(), now).update();
-        db.sql("UPDATE file_entries SET current_version_id = ? WHERE id = ?")
-                .params(version.toString(), file.toString()).update();
+                        stored.backend().name(), mediaType, stored.size(), stored.digest(), stored.nonce(), now).update();
+        // 首版和交接同时生效。仅本次上传明确选人的文件产生待办，普通入库、旧文件、空目录都不推送。
+        db.sql("UPDATE file_entries SET current_version_id = ?, request_notice_pending = ? WHERE id = ?")
+                .params(version.toString(), applicantId != null, file.toString()).update();
     }
 
-    /** 用文件编号和版本编号查询正文存储信息，供已在外层锁定文件的预览或下载流程使用。 */
+    /** 已锁定文件后按两个编号取版本。来源跟随该版本，不能用服务重启后的写入配置推断。 */
     public ContentVersion contentVersion(UUID file, UUID version) {
         return db.sql("""
-                SELECT storage_key, cipher_nonce, sha256, media_type, size_bytes, integrity_status
+                SELECT storage_key, storage_backend, cipher_nonce, sha256, media_type, size_bytes, integrity_status
                 FROM file_versions WHERE id = ? AND file_id = ?
                 """).params(version.toString(), file.toString()).query((row, index) ->
                         new ContentVersion(new PrivateFileStorage.Stored(id(row, "storage_key"), row.getBytes("cipher_nonce"),
-                                row.getBytes("sha256"), row.getLong("size_bytes")), row.getString("media_type"),
+                                row.getBytes("sha256"), row.getLong("size_bytes"),
+                                PrivateFileStorage.Backend.valueOf(row.getString("storage_backend"))), row.getString("media_type"),
                                 row.getString("integrity_status"))).single();
     }
 
     /** 只锁定仍为有效状态的普通文件。未命中时返回空结果，具体错误和拒绝审计由调用方处理。 */
     public Optional<FileRow> findLockedFile(UUID file) {
         return db.sql("""
-                SELECT id, current_version_id, name, owner_id, security_level, request_applicant_id FROM file_entries
+                SELECT id, current_version_id, name, owner_id, security_level, request_applicant_id, request_notice_pending, retention_until
+                FROM file_entries
                 WHERE id = ? AND state = 'ACTIVE' AND kind = 'FILE' FOR UPDATE
-                """).param(file.toString()).query((row, index) -> new FileRow(new FileInfo(id(row, "id"),
+                """).param(file.toString()).query((row, index) -> {
+                    // 在真正获得行锁后读取时钟，排队等待期间跨过保留截止也应立即拒绝。
+                    var deadline=row.getObject("retention_until",LocalDateTime.class);
+                    if (deadline!=null && !deadline.isAfter(time.now())) return null;
+                    return new FileRow(new FileInfo(id(row, "id"),
                         id(row, "current_version_id"), row.getString("name"), id(row, "owner_id"),
-                        row.getString("security_level")), id(row, "request_applicant_id"))).optional();
+                        row.getString("security_level")), id(row, "request_applicant_id"),
+                        row.getBoolean("request_notice_pending"));
+                }).optional();
+    }
+
+    /** 排队任务到期时区分回收和归档，避免留下误导性的任务原因。 */
+    public String inactiveReason(UUID file, LocalDateTime now) {
+        var archived=db.sql("SELECT EXISTS(SELECT 1 FROM file_entries WHERE id=? AND (state='ARCHIVED' OR retention_until<=?))")
+                .params(text(file),now).query(Boolean.class).single();
+        return archived ? "FILE_ARCHIVED" : "FILE_TRASHED";
     }
 
     /** 仅向所有者或有有效查看权的账号返回文件详情。不可见和不存在均返回 404。 */
@@ -140,7 +160,7 @@ public class FileRepository {
     /** 锁内核对权限并构造响应时复用同一时刻，避免跨过截止时间造成两次查询结果相反。 */
     public FileView file(UUID actor, UUID file, LocalDateTime observedAt) {
         return db.sql(FILE_COLUMNS + ",candidate.display_name AS applicant_name, candidate.member_number AS applicant_number "
-                        + FILE_FROM + DESIGNATED + " WHERE f.id = :file AND f.state = 'ACTIVE' "
+                        + FILE_FROM + DESIGNATED + " WHERE f.id = :file AND f.state = 'ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:observedAt) "
                         + "AND (f.owner_id = :actor OR access.view_until IS NOT NULL)")
                 .param("observedAt", observedAt).param("actor", actor.toString()).param("file", file.toString()).query(FileRepository::fileRow)
                 .optional().orElseThrow(() -> new FileWorkflowException(404, "NOT_FOUND"));
@@ -171,7 +191,7 @@ public class FileRepository {
             default -> throw new FileWorkflowException(400, "INVALID_INPUT");
         };
         String where = """
-                WHERE f.state = 'ACTIVE' AND (f.owner_id = :actor OR access.view_until IS NOT NULL)
+                WHERE f.state = 'ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:observedAt) AND (f.owner_id = :actor OR access.view_until IS NOT NULL)
                   AND (:search = '' OR LOCATE(:search, f.name) > 0 OR LOCATE(:search, o.display_name) > 0)
                   AND (:parent IS NULL OR f.parent_id = :parent) AND (:department IS NULL OR f.department_id = :department)
                   AND (:kind IS NULL OR f.kind = :kind) AND (:media IS NULL OR v.media_type = :media)

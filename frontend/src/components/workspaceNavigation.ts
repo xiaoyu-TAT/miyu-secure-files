@@ -29,9 +29,16 @@ const catalog = [
   entry('FILES', '文件协作', '/employee', '我上传的', 'owned', { scope: 'MINE' }),
   entry('FILES', '文件协作', '/employee', '授权给我的', 'received', { scope: 'SHARED' }),
   entry('FILES', '文件协作', '/employee', '我的申请', 'requests', { tab: 'requests' }),
+  entry('FILES', '文件协作', '/employee', '收到的邀请', 'received', { tab: 'received' }),
+  entry('FILES', '文件协作', '/employee', '分享与密级申请', 'changes', { tab: 'reviews' }),
+  entry('FILES', '文件协作', '/employee', '云端处理申请', 'changes', { tab: 'ai-reviews' }),
+  entry('FILES', '文件协作', '/employee', '已归档', 'archive', { tab: 'archive' }),
   entry('FILES', '文件协作', '/employee', '回收站', 'trash', { tab: 'trash' }),
   entry('SHARES', '文件协作', '/shares', '我的分享'),
   entry('APPROVALS', '访问审批', '/admin', '审批工作台'),
+  entry('APPROVALS', '访问审批', '/admin', '分享与密级审批', 'changes', { tab: 'file-reviews' }),
+  entry('APPROVALS', '访问审批', '/admin', '云端处理审批', 'changes', { tab: 'ai-reviews' }),
+  entry('APPROVALS', '访问审批', '/admin', '销毁审批', 'archive', { tab: 'destruction' }),
   entry('APPROVALS', '访问审批', '/admin', '待审申请', 'clock', { status: 'PENDING' }),
   entry('APPROVALS', '访问审批', '/admin', '已批准', 'approved', { status: 'APPROVED' }),
   entry('APPROVALS', '访问审批', '/admin', '已驳回', 'rejected', { status: 'REJECTED' }),
@@ -57,13 +64,14 @@ export function workspaceLinks(profile: Profile | undefined) {
     if (roles.includes('COLLABORATOR') && profile.permissions.includes('REQUEST_ACCESS') && item.query?.tab === 'requests') return 3
     return 4
   }
-  return catalog.filter(item => profile.menus.includes(item.code)).sort((left, right) => priority(left) - priority(right))
+  return catalog.filter(item => profile.menus.includes(item.code)
+    && ((!['received', 'reviews'].includes(item.query?.tab ?? '')) || !profile.menus.includes('SHARES'))).sort((left, right) => priority(left) - priority(right))
 }
 
 /** RouterLink 默认只比较路径参数。这里按业务视图确定唯一选中项，允许明细附带日期或申请编号。 */
 export function currentLink(links: WorkspaceLink[], path: string, query: LocationQuery) {
   const candidates = links.filter(item => item.path === path)
-  if (path === '/employee' && (query.tab === 'requests' || query.tab === 'trash')) return candidates.find(item => item.query?.tab === query.tab)
+  if (path === '/employee' && (query.tab === 'requests' || query.tab === 'trash' || query.tab === 'archive')) return candidates.find(item => item.query?.tab === query.tab)
   const view = candidates.find(item => item.query && Object.entries(item.query).every(([key, value]) => query[key] === value))
   return view ?? candidates.find(item => !item.query)
 }

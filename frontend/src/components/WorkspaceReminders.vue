@@ -10,14 +10,27 @@ import { useWorkspaceRead } from './workspaceRead'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 
 const props = defineProps<{ profile: Profile }>()
-const emit = defineEmits<{ sessionExpired: [], follow: [target: string] }>()
+const emit = defineEmits<{ sessionExpired: [], follow: [target: string], notices: [count: number] }>()
 const kinds = {
   VIEW_ENDING: '查看权限到期', DOWNLOAD_ENDING: '下载权限到期', BOTH_ENDING: '查看和下载权限到期',
   APPROVED: '申请已批准', REJECTED: '申请已驳回', GRANTED: '已获限时授权',
 }
 type Notice = { kind: keyof typeof kinds, fileId: string, name: string, requestId: string | null, at: string }
-type Dashboard = { asOf: string, pendingReviews: number, expiringFiles: number, recentUpdates: number,
-  expiring: Notice[], updates: Notice[] }
+/** 未提交交接只在提醒中计数，由申请页按需读取，不能混入授权或审批历史。 */
+interface Dashboard {
+  asOf: string
+  pendingReviews: number
+  pendingAiReviews: number
+  pendingDestructions: number
+  pendingFileReviews: number   // 待我审批的机密分享、降密申请
+  receivedShares: number       // 本人当前仍可领取，不包含已过期或他人邀请
+  reviewUpdates: number        // 近七天本人的分享及降密申请结果
+  availableRequests: number
+  expiringFiles: number
+  recentUpdates: number
+  expiring: Notice[]
+  updates: Notice[]
+}
 // 到期范围只有三天，结果最多七天。省略年份以免窄屏单独折出分钟，年份保留在完整可读时间里。
 const shortTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai',
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -25,11 +38,29 @@ const compact = (value: string) => shortTime.format(new Date(value))
 const dialog = ref<HTMLDialogElement>()
 const expanded = ref(false)
 const personal = computed(() => props.profile.menus.includes('FILES') && props.profile.permissions.includes('MANAGE_FILES'))
+const shareMenu = computed(() => props.profile.menus.includes('SHARES'))
+const canReceive = computed(() => props.profile.permissions.includes('MANAGE_FILES') && (shareMenu.value || personal.value))
+// 隐藏分享菜单的岗位仍可从文件协作区办理。收到的邀请本身不能替代一次领取动作。
+const received = computed(() => canReceive.value ? data.value?.receivedShares ?? 0 : 0)
+const results = computed(() => canReceive.value ? data.value?.reviewUpdates ?? 0 : 0)
+const sharePage = (tab: 'reviews' | 'received') => (shareMenu.value ? '/shares' : '/employee') + '?tab=' + tab
 const reviewer = computed(() => props.profile.menus.includes('APPROVALS') && props.profile.permissions.includes('APPROVE_ACCESS'))
 const { data, busy, error, read, clear } = useWorkspaceRead<Dashboard>(() => emit('sessionExpired'))
-const badge = computed(() => data.value ? data.value.pendingReviews + data.value.expiringFiles : 0)
+// 徽标只计仍需办理的事项和即将到期的文件。旧版响应没有新计数时不推断有任何可申请文件。
+const available = computed(() => personal.value && props.profile.permissions.includes('REQUEST_ACCESS')
+  ? data.value?.availableRequests ?? 0 : 0)
+watch(data, snapshot => {
+  if (snapshot) emit('notices', available.value)
+})
+const pendingAi = computed(() => reviewer.value ? data.value?.pendingAiReviews ?? 0 : 0)
+const pendingDestruction = computed(() => reviewer.value ? data.value?.pendingDestructions ?? 0 : 0)
+const pendingFiles = computed(() => reviewer.value ? data.value?.pendingFileReviews ?? 0 : 0)
+const badge = computed(() => data.value ? (reviewer.value ? data.value.pendingReviews : 0)
+  + (personal.value ? data.value.expiringFiles : 0) + available.value + pendingFiles.value + pendingAi.value + pendingDestruction.value + received.value : 0)
 const label = computed(() => data.value
-  ? [reviewer.value && '待我审批 ' + data.value.pendingReviews + ' 份', personal.value && '即将到期 ' + data.value.expiringFiles + ' 份',
+  ? [received.value > 0 && '收到的邀请 ' + received.value + ' 份', pendingFiles.value > 0 && '分享与密级待审 ' + pendingFiles.value + ' 份',
+    pendingAi.value > 0 && '云端处理待审 ' + pendingAi.value + ' 份', pendingDestruction.value > 0 && '销毁待审 ' + pendingDestruction.value + ' 份',
+    results.value > 0 && '分享与密级结果 ' + results.value + ' 份', available.value > 0 && '可申请的文件 ' + available.value + ' 份', reviewer.value && '待我审批 ' + data.value.pendingReviews + ' 份', personal.value && '即将到期 ' + data.value.expiringFiles + ' 份',
     personal.value && '近期更新 ' + data.value.recentUpdates + ' 份'].filter(Boolean).join('，') : '协作提醒')
 const sections = computed(() => data.value ? [
   { title: '72 小时内到期', count: data.value.expiringFiles, items: data.value.expiring, icon: 'clock' },
@@ -84,7 +115,7 @@ defineExpose({ refresh })
 <template>
   <button type="button" class="reminder-toggle" aria-label="协作提醒" :title="label" aria-haspopup="dialog"
     aria-controls="workspace-reminders" aria-describedby="reminder-counts" :aria-expanded="expanded" @click="open">
-    <WorkspaceGlyph name="bell" :class="{ recent: data?.recentUpdates }" />
+    <WorkspaceGlyph name="bell" :class="{ recent: data?.recentUpdates || results }" />
     <span v-if="badge" class="badge" aria-hidden="true">{{ badge > 99 ? '99+' : badge }}</span>
     <span id="reminder-counts" class="spoken">{{ label }}</span>
   </button>
@@ -102,8 +133,27 @@ defineExpose({ refresh })
       <button v-if="reviewer" type="button" class="review-row" @click="follow('/admin?status=PENDING')">
         <WorkspaceGlyph name="APPROVALS" />待我审批<strong>{{ data.pendingReviews }} 份</strong><WorkspaceGlyph name="chevron-right" />
       </button>
+      <button v-if="pendingFiles" type="button" class="review-row" @click="follow('/admin?tab=file-reviews')">
+        <WorkspaceGlyph name="APPROVALS" />分享与密级待审<strong>{{ pendingFiles }} 份</strong><WorkspaceGlyph name="chevron-right" />
+      </button>
+      <button v-if="pendingAi" type="button" class="review-row" @click="follow('/admin?tab=ai-reviews')">
+        <WorkspaceGlyph name="APPROVALS" />云端处理待审<strong>{{ pendingAi }} 份</strong><WorkspaceGlyph name="chevron-right" />
+      </button>
+      <button v-if="pendingDestruction" type="button" class="review-row" @click="follow('/admin?tab=destruction')">
+        <WorkspaceGlyph name="archive" />销毁待审<strong>{{ pendingDestruction }} 份</strong><WorkspaceGlyph name="chevron-right" />
+      </button>
+      <button v-if="received" type="button" class="review-row" @click="follow(sharePage('received'))">
+        <WorkspaceGlyph name="received" />收到的邀请<strong>{{ received }} 份</strong><WorkspaceGlyph name="chevron-right" />
+      </button>
+      <button v-if="results" type="button" class="review-row" @click="follow(sharePage('reviews') + '&amp;results=recent')">
+        <WorkspaceGlyph name="changes" />分享与密级结果<strong>{{ results }} 份</strong><WorkspaceGlyph name="chevron-right" />
+      </button>
+      <p v-if="canReceive && !personal && !received && !results" class="empty">暂无可领取的邀请或近期审批结果。</p>
       <template v-if="personal">
-        <p v-if="!data.recentUpdates && !data.expiringFiles" class="empty">暂无即将到期的授权或近期申请结果。</p>
+        <button v-if="available" type="button" class="review-row" @click="follow('/employee?tab=requests')">
+          <WorkspaceGlyph name="received" />可申请的文件<strong>{{ available }} 份</strong><WorkspaceGlyph name="chevron-right" />
+        </button>
+        <p v-if="!available && !received && !results && !data.recentUpdates && !data.expiringFiles" class="empty">暂无即将到期的授权或近期申请结果。</p>
         <template v-for="group in sections" :key="group.icon">
           <section v-if="group.count" :aria-label="group.title">
             <h3><WorkspaceGlyph :name="group.icon" />{{ group.title }}<small>{{ group.count }} 份</small></h3>
@@ -147,7 +197,8 @@ defineExpose({ refresh })
 .reminders time { white-space: nowrap; }
 .reminders .observed { margin: 0 0 14px; }
 .reminders .empty { padding: 20px 0; text-align: center; }
-.reminders .review-row { width: 100%; padding: 0 12px; background: var(--accent-bg); color: var(--accent); }
+.review-row strong { white-space: nowrap; }
+.reminders .review-row { margin-bottom: 6px; min-height: 44px; width: 100%; padding: 0 12px; background: var(--accent-bg); color: var(--accent); }
 .reminders .notice-link {
   width: 100%; padding: 10px 6px; justify-content: space-between; border-radius: 4px; color: var(--text);
   border-bottom: 1px solid var(--border); text-align: left; font-size: .92rem;

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import LevelAdvice from './LevelAdvice.vue'
+import { below, requiredAdvice, unsupported, useLevelCheck } from '../api/levelAdvice'
+import type { LevelResult } from '../api/levelAdvice'
 import { api, ApiError, errorMessage, securityLevelNames, uploadFile, uploadLookupTerm, uploadUnconfirmed } from '../api/workflow'
 import type { Capabilities, FileView, Page, SecurityLevel, User } from '../api/workflow'
 import { byteCount, displayTime, memberLabel } from './workflowLabels'
@@ -24,12 +27,13 @@ const emit = defineEmits<{
   clear: []
   sessionExpired: []
 }>()
-const labels = { ready: '待上传', sending: '上传中', saved: '已入库', failed: '上传失败', unknown: '待核对' }
+const labels = { ready: '待上传', sending: '上传中', saved: '已上传', failed: '上传失败', unknown: '待核对' }
 interface Row {
   key: number
   file: File
   name: string
   level: SecurityLevel | ''
+  advice?: LevelResult  // 只属于本行原件。合成场景的编号不会传给多选队列。
   status: keyof typeof labels
   message?: string
   id?: string
@@ -44,12 +48,16 @@ const checking = ref<number>()
 const stop = ref(false)
 const discard = ref(false)
 const notice = ref('')
-const locked = computed(() => busy.value || checking.value != null || discard.value)
+const { checkingFile, checkLevel, cancelCheck } = useLevelCheck(() => emit('sessionExpired'))
+const analyzing = ref(false)
+const locked = computed(() => busy.value || checking.value != null || discard.value || analyzing.value)
 const saved = computed(() => rows.value.filter(row => row.status === 'saved').length)
 const unknown = computed(() => rows.value.filter(row => row.status === 'unknown').length)
 const failed = computed(() => rows.value.filter(row => row.status === 'failed').length)
 const waiting = computed(() => rows.value.filter(row => row.status === 'ready'))
-const available = computed(() => waiting.value.filter(row => !issue(row)))
+const available = computed(() => waiting.value.filter(row => !issue(row) && !row.advice?.blocked))
+const unchecked = computed(() => available.value.filter(row => !row.advice && !unsupported(row.file)))
+const suggested = computed(() => available.value.filter(row => below(row.level, row.advice?.level)))
 const size = computed(() => available.value.reduce((sum, row) => sum + row.file.size, 0))
 const target = computed(() => props.designate ? props.applicant : undefined)
 const allowed = computed(() => !locked.value && props.visible && props.samePlace && !!props.limits &&
@@ -60,6 +68,7 @@ onBeforeUnmount(() => { active = false; pending?.abort() })
 watch([() => props.designate, () => target.value?.id, () => target.value?.memberCode], resetConfirmation)
 watch([() => props.visible, () => props.samePlace], ([visible, same]) => {
   if (!visible || !same) {
+    cancelCheck()
     stop.value = true
     resetConfirmation()
   }
@@ -84,12 +93,52 @@ function resetConfirmation() {
   notice.value = ''
 }
 
+/** 限定为本次仍可编辑、仍在原目录的原件。按顺序检查，取消、失权或检测故障后不再发送下一件。 */
+async function analyze(only?: Row) {
+  if (locked.value || !props.visible || !props.samePlace || !props.limits) return
+  const selected = only ? [only] : unchecked.value
+  resetConfirmation()
+  analyzing.value = true
+  try {
+    for (const row of selected) {
+      if (!active || !props.visible || !props.samePlace || issue(row) || !['ready','failed'].includes(row.status)) break
+      const result = await checkLevel(row.file)
+      if (!active || !result || !props.visible || !props.samePlace) break
+      row.advice = result
+      if (result.blocked) break
+    }
+  } finally {
+    if (active) analyzing.value = false
+  }
+}
+
+function adopt(row: Row, level: SecurityLevel) {
+  if (locked.value || !props.samePlace || row.advice?.level !== level || !below(row.level, level)) return
+  row.level = level
+  resetConfirmation()
+}
+
+/** 一次填入只补空项和偏低项。已单独确认的更严选项不会因清单操作而下降。 */
+function adoptAll() {
+  for (const row of suggested.value) if (row.advice?.level) adopt(row, row.advice.level)
+}
+
+function needsReview(row: Row) {
+  return !row.level || row.advice?.blocked || below(row.level, row.advice?.level)
+}
+
 /** 只批量填入待上传项，保留已提交、待核对和失败项各自的原密级。 */
 function setLevels(event: Event) {
   const field = event.target as HTMLSelectElement
   if (!locked.value && Object.hasOwn(securityLevelNames, field.value)) {
-    for (const row of available.value) row.level = field.value as SecurityLevel
     resetConfirmation()
+    const level = field.value as SecurityLevel
+    let kept = 0
+    for (const row of available.value) {
+      if (below(level, row.level || undefined) || below(level, row.advice?.level)) kept++
+      else row.level = level
+    }
+    if (kept) notice.value = kept + ' 份文件已有更高密级或建议，未统一改动。请逐件核对。'
   }
   field.value = ''
 }
@@ -105,7 +154,7 @@ async function submit(retry?: Row) {
   if (!allowed.value) return
   if (retry && (retry.status !== 'failed' || issue(retry))) return
   const selected = retry ? [retry] : available.value
-  if (!selected.length || selected.some(row => !row.level)) return
+  if (!selected.length || selected.some(needsReview)) return
   const recipient = target.value
   stop.value = false
   busy.value = true
@@ -135,13 +184,18 @@ async function submit(retry?: Row) {
         }
         if (uploadUnconfirmed(error)) {
           row.status = 'unknown'
-          row.message = '未收到可靠回执。请先核对原目录，本项不会重复上传。'
+          row.message = '暂时无法确认是否已上传。请先核对原目录，系统不会重复上传。'
           stop.value = true
         } else {
           row.status = 'failed'
           row.message = errorMessage(error)
           // 检测服务、认证、权限或容量等全局条件不满足时，先停下。文件类型与同名冲突只影响当前项。
           if (error instanceof ApiError) {
+            if (error.status === 422 && error.code === 'CLASSIFICATION_REVIEW_REQUIRED') {
+              // 仅本行退回，保留其他行的独立回执。不能改用较严密级自动重传。
+              row.advice = requiredAdvice(error)
+              row.message = row.advice ? '' : '所选密级过低，文件未保存。请重新检查后选择更高密级。'
+            }
             row.conflict = error.code === 'NAME_CONFLICT' ? row.name : undefined
             if ([403, 404, 429].includes(error.status) || ['QUOTA_EXCEEDED', 'POLICY_BLOCKED', 'FILE_SCAN_UNAVAILABLE'].includes(error.code)) stop.value = true
           }
@@ -178,7 +232,7 @@ async function inspect(row: Row) {
     row.candidate = list.items.find(file => file.name === row.name && file.parentId === props.parentId)
     row.message = row.candidate ? '原目录有同名文件，请打开核对内容。'
       : list.total > list.items.length ? '匹配项较多，请在原目录核对完整文件名。'
-      : '尚未找到同名文件，入库可能仍在进行。请稍后再次核对。'
+      : '还没有找到同名文件，上传可能仍在进行。请稍后再次核对。'
   } catch (error) {
     if (!active) return
     if (error instanceof ApiError && error.status === 401) emit('sessionExpired')
@@ -195,12 +249,19 @@ async function inspect(row: Row) {
   <section class="upload-queue" aria-labelledby="queue-title">
     <div class="queue-head">
       <h3 id="queue-title">上传清单</h3>
-      <p role="status" aria-live="polite">{{ rows.length }} 份 · 已入库 {{ saved }} 份
+      <p role="status" aria-live="polite">{{ rows.length }} 份 · 已上传 {{ saved }} 份
         <template v-if="failed"> · 失败 {{ failed }} 份</template><template v-if="unknown"> · 待核对 {{ unknown }} 份</template>
       </p>
     </div>
     <p v-if="!samePlace" class="notice" role="alert">已切换目录。请回原目录继续，或清空本次选择。</p>
     <p v-if="notice" class="muted" role="status">{{ notice }}</p>
+    <div v-if="!busy && samePlace && (unchecked.length || suggested.length || analyzing)" class="queue-actions">
+      <button v-if="unchecked.length" type="button" class="primary-button"
+        :disabled="locked || !limits" @click="analyze()">检查 {{ unchecked.length }} 份 TXT</button>
+      <button v-if="suggested.length" type="button" class="secondary-button"
+        :disabled="locked" @click="adoptAll">选用 {{ suggested.length }} 项建议</button>
+      <small v-if="unchecked.length">检查会逐份发送到本机服务器，确认上传后才保存。也可手动选级。</small>
+    </div>
     <div v-if="waiting.length && !busy" class="queue-head">
       <label>统一填入密级
         <select :disabled="locked || !available.length" @change="setLevels">
@@ -211,14 +272,15 @@ async function inspect(row: Row) {
       <small>本次可上传 {{ available.length }} 份 · {{ byteCount(size) }}<template v-if="waiting.length > available.length"> · 将跳过 {{ waiting.length - available.length }} 份</template></small>
     </div>
     <p v-if="!busy && limits?.remainingBytes != null && size > limits.remainingBytes" role="alert" class="notice">
-      待上传文件总大小超过剩余容量。可先移除部分文件，已入库的文件不会回滚。
+      待上传文件总大小超过剩余容量。可先移除部分文件，已上传的文件会保留。
     </p>
     <ul class="queue-list">
       <li v-for="row in rows" :key="row.key" :data-state="row.status">
         <div class="queue-file">
           <strong>{{ row.conflict && row.status === 'failed' ? row.file.name : row.name }}</strong>
-          <small>{{ byteCount(row.file.size) }} · {{ issue(row) ? '暂不可上传' : labels[row.status] }}
+          <small>{{ byteCount(row.file.size) }} · {{ issue(row) || row.advice?.blocked ? '暂不可上传' : labels[row.status] }}
             <template v-if="row.recipient"> · 申请人 {{ row.recipient }}</template>
+            <template v-if="row.id && row.recipient && row.status === 'saved'"> · 交接号 {{ row.id.slice(-8) }}</template>
           </small>
           <label v-if="row.conflict && row.status === 'failed'">更改文件名
             <input v-model="row.name" type="text" maxlength="255" :disabled="locked" @input="resetConfirmation" />
@@ -226,16 +288,20 @@ async function inspect(row: Row) {
           <p v-if="issue(row)" class="row-message">{{ issue(row) }}</p>
           <p v-else-if="row.conflict && row.status === 'failed' && row.name !== row.conflict" class="muted">原名称“{{ row.conflict }}”已被占用。确认后可用新名称重试。</p>
           <p v-else-if="row.message" class="row-message">{{ row.message }}</p>
+          <LevelAdvice v-if="!issue(row) && samePlace && (row.status === 'ready' || row.status === 'failed')"
+            compact :file="row.file" :result="row.advice" :selected="row.level"
+            :disabled="locked || !limits" :busy="checkingFile === row.file"
+            @analyze="analyze(row)" @cancel="cancelCheck" @adopt="adopt(row, $event)" />
           <small v-if="row.candidate">同名文件 · {{ byteCount(row.candidate.sizeBytes) }} · {{ displayTime(row.candidate.updatedAt) }} 更新</small>
         </div>
         <div class="queue-actions">
           <template v-if="row.status === 'ready' || row.status === 'failed'">
             <select v-model="row.level" :aria-label="'密级，' + row.name" :disabled="locked || !!issue(row)" @change="resetConfirmation">
               <option value="">选择密级</option>
-              <option v-for="(label, code) in securityLevelNames" :key="code" :value="code">{{ label }}</option>
+              <option v-for="(label, code) in securityLevelNames" :key="code" :value="code" :disabled="below(code, row.advice?.level)">{{ label }}</option>
             </select>
             <button v-if="row.status === 'failed'" type="button" class="secondary-button" :aria-label="'重试，' + row.name"
-              :disabled="!allowed || !row.level || !!issue(row) || row.name === row.conflict" @click="submit(row)">重试</button>
+              :disabled="!allowed || needsReview(row) || !!issue(row) || row.name === row.conflict" @click="submit(row)">重试</button>
             <button type="button" class="secondary-button" :aria-label="'移除，' + row.name" :disabled="locked" @click="remove(row)">移除</button>
           </template>
           <template v-else>
@@ -254,7 +320,7 @@ async function inspect(row: Row) {
       </button>
     </template>
     <template v-else-if="discard">
-      <p>清空本次选择和回执？已入库文件会保留，待核对的文件可能已入库。</p>
+      <p>清空本次选择和上传结果？已上传的文件会保留，待核对的文件可能也已上传。</p>
       <div class="queue-actions">
         <button type="button" class="secondary-button" @click="discard = false">取消</button>
         <button type="button" class="secondary-button" @click="emit('clear')">确认清空选择</button>
@@ -266,14 +332,14 @@ async function inspect(row: Row) {
         <input type="checkbox" v-model="confirmed" :disabled="locked || !samePlace || (designate && !target)" />
         我已核对待上传文件的密级及申请人{{ target ? '（' + memberLabel(target) + '）' : '（未指定）' }}
       </label>
-      <p v-if="failed" class="muted">失败项请在对应行单独重试，已入库和待核对项不会再次提交。</p>
+      <p v-if="failed" class="muted">失败项请在对应行单独重试，已上传和待核对的文件不会再次提交。</p>
       <div class="queue-actions">
         <button v-if="available.length" type="button" class="primary-button"
-          :disabled="!allowed || available.some(row => !row.level)" @click="submit()">上传 {{ available.length }} 份文件</button>
+          :disabled="!allowed || available.some(needsReview)" @click="submit()">上传 {{ available.length }} 份文件</button>
         <button type="button" class="secondary-button" :disabled="locked"
           @click="saved === rows.length ? emit('clear') : discard = true">{{ saved === rows.length ? '继续选择文件' : '清空选择' }}</button>
       </div>
-      <small class="muted">关闭上传会暂停后续文件。刷新或离开工作台将清空本地选择，已入库文件保留。</small>
+      <small class="muted">关闭上传会暂停后续文件。刷新或离开工作台将清空本地选择，已上传的文件会保留。</small>
     </template>
   </section>
 </template>

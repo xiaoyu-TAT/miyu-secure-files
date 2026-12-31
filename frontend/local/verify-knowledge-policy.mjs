@@ -35,7 +35,7 @@ export async function verifyKnowledgePolicy(context, origin) {
       const path = new URL(route.request().url()).pathname.slice('/api/v1'.length)
       const send = (data, status = 200) => route.fulfill({ status, json: data })
       if (path === '/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
-      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') {
         const role = managerPage ? platform : employee
         return send({ id: managerPage ? 'gl' : currentMember, name: managerPage ? platform.name : currentMember,
@@ -46,7 +46,7 @@ export async function verifyKnowledgePolicy(context, origin) {
         const input = route.request().postDataJSON()
         const onlyMenu = input.permissions.join() === employee.permissions.join()
         return send({ accounts: 2, changedAccounts: onlyMenu ? 0 : 1, menuChanges: 1,
-          gained: {}, lost: {}, endingShares: 0, impactKey: 'a'.repeat(64) })
+          gained: {}, lost: {}, endingShares: 0, endingShareReviews: 0, endingAiRequests: 0, endingAiApprovals: 0, impactKey: 'a'.repeat(64) })
       }
       if (managerPage && path === '/role-policies/COLLABORATOR' && route.request().method() === 'PUT') {
         const update = route.request().postDataJSON()
@@ -109,6 +109,8 @@ export async function verifyKnowledgePolicy(context, origin) {
     await use.check()
     await save.click()
     await manager.getByText(/变更影响 · 商科任课教师/).waitFor()
+    await manager.getByText(/云端处理 · 将关闭 0 份待审申请，停止 0 份已生效的许可/).waitFor()
+    assert.equal(await manager.getByText(/如需云端处理，请重新申请/).count(), 0)
     await manager.getByRole('button', { name: '确认保存' }).click()
     await saved.waitFor()
     assert.deepEqual(new Set(writes[0].permissions), new Set(['MANAGE_KNOWLEDGE', 'USE_KNOWLEDGE']))

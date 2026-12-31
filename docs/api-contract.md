@@ -1,22 +1,28 @@
 # 密屿 · 接口文档
 
-版本 0.2.27。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 93 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
+版本 0.4.0。业务规则以 [密屿业务规格](./business-analysis.md) 为准。接口前缀为 `/api/v1`，本机工作台地址为 `https://localhost:8443`。导入 [openapi.yaml](./openapi.yaml) 可查看 117 项操作的请求、响应、字段与错误结构，含规划操作。应用已接通文件授权、指定收件人分享、本机分级建议和湖南工商大学知识库。
 
 ## 页面与接口
 
-下表列出本机 HTTPS 工作台已接入的 67 项契约操作（2026-12-21）。另有 26 项标记为 `planned`，其中包括暂停开发的四个问答轮次操作。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。工作台仅提供「湖南工商大学知识库」，按当前账号的阅读和管理权限展示相应操作。
+下表列出本机 HTTPS 工作台已接入的 91 项契约操作（2026-12-31）。另有 26 项标记为 `planned`，其中包括暂停开发的四个问答轮次操作。首列是浏览器页面，后文 API 路径均相对于 `/api/v1`。可按 `operationId` 检索 OpenAPI，再到[控制器目录](../backend/src/main/java/com/miyu/backend/controller/)核对方法。企业文件按当前文件权限检索，与「湖南工商大学知识库」分开处理。
 
 | 工作台入口 | 请求与行为 | 已接入的 operationId |
 | --- | --- | --- |
+| 搜文件内容、核对来源及处理状态 | 遵守读取权限，云端需要另外批准 | `queryEnterpriseFiles`、`resolveEnterpriseSource`、`getIndexStatus`、`rebuildIndex` |
+| 云端处理 | 申请、查询、审核与停止 | `requestAiProcessing`、`listAiReviews`、`decideAiReview`、`withdrawAiReview` |
+| 本人归档与销毁审批 | 核对版本、取回或申请销毁，个别清除失败可以重试 | `downloadArchive`、`requestDestruction`、`listDestructionReviews`、`decideDestruction`、`retryDestruction` |
 | 登录、个人资料与改密 | 取验证码、登录、读取身份、续期、退出、修改密码 | `createLoginCaptcha`、`login`、`getProfile`、`refreshSession`、`logout`、`changePassword` |
-| 协作提醒 | 查询待审、近期授权变化和将到期的文件 | `getDashboard` |
+| 协作提醒 | 查询本人可申请的交接、待审、近期授权变化和将到期的文件 | `getDashboard`、`listRequestNotices` |
 | 文件工作台 `/employee` | 获取上传限制、选择人员、上传至本人目录、检索与汇总可查看的文件 | `getFileCapabilities`、`listDirectoryUsers`、`uploadFile`、`listFiles`、`getWorkspaceSummary` |
 | 个人空间与快捷入口 | 创建目录、查询路径、重命名与移动、收藏 | `createFolder`、`folderPath`、`updateFile`、`setFavorite` |
 | 版本与回收站 | 添加、下载与恢复版本，核对两版 XLSX，回收、查询与恢复文件 | `listVersions`、`uploadVersion`、`downloadVersion`、`restoreVersion`、`trashFile`、`listTrash`、`restoreTrash` |
 | 文件校验与告警 | 提交与跟踪校验，查询及处置告警 | `startIntegrityCheck`、`getIntegrityCheck`、`listAlerts`、`getAlert`、`updateAlert` |
-| 上传时的分级建议 | 载入内置样例、取得建议 | `loadLocalClassificationFixture`、`suggestFileClassification` |
+| 上传时的分级建议 | 载入内置样例、对实际上传内容作本机判断 | `loadLocalClassificationFixture`、`suggestFileClassification`、`assessFileLevel` |
 | 文件详情 `/files/{fileId}` | 读取详情、预览或下载当前版本，按人复核授权与本人发出的邀请，新增及撤销个人授权 | `getFile`、`previewFile`、`downloadFile`、`listAcl`、`getFileAccessSummary`、`createAcl`、`deleteAcl` |
 | 我的申请 `/employee?tab=requests`、审批工作台 `/admin` | 从文件入口申请或撤回，查本人记录或审批队列，批准或驳回 | `requestAccess`、`withdrawAccessRequest`、`listAccessRequests`、`getAccessRequest`、`decideAccessRequest` |
+| 文件审批 | 申请分享或降低密级，查看本人记录或待审批队列，决定或撤回 | `requestShareReview`、`requestLevelReview`、`listFileReviews`、`decideFileReview`、`withdrawFileReview` |
+| 保留与归档 | 读取及设置本人文件的保留期限、查本人归档 | `getFileRetention`、`setFileRetention`、`listArchives` |
+| 收到的邀请 | 只取本人仍可领取的分享，依照原领取流程使用 | `listReceivedInvitations` |
 | 我的分享 `/shares` | 创建、查询、撤销整条分享或单人邀请 | `createShare`、`listShares`、`getShare`、`revokeShare`、`revokeShareInvitation` |
 | 分享接收页 `/s` | 登录后检查邀请、领取凭证并使用分享 | `inspectShareLink`、`redeemShareLink`、`previewSharedFile`、`downloadSharedFile` |
 | 角色与权限 `/settings/roles` | 对照并维护已有角色的功能权限与菜单 | `listWorkspaceRolePolicies`、`previewWorkspaceRolePolicy`、`saveWorkspaceRolePolicy` |
@@ -25,15 +31,34 @@
 | 库内问答来源 | 查看来源版本、查询公开网页、整理摘要 | `getHutbKnowledgeSource`、`searchCampusWebPages`、`summarizeCampusWebPages` |
 | 库内资料与成员管理 | 查看状态、同步资料、管理发布版本及阅读成员 | `listHutbManagement`、`syncHutbCorpus`、`publishHutbSourceVersion`、`changeHutbReadMembership` |
 
+### 企业文件流程（0.3.0）
+
+本节适用于新建与换版操作，覆盖下文早期演示规则。用户身份只从登录会话取得。网关以同源 HTTPS 暴露下列路径，Nginx 和 Spring Security 均不提供绕过服务端文件复核的下载路径。
+
+- `POST /file-level-advice` 接收 multipart 的 `file`，按实际类型、大小、配额和本机扫描结果判断，不保存原文。支持的 UTF-8 文本最多 64 KiB。返回建议、依据类别、模型标识和可为空的相似度得分。未能分析时返回 `UNAVAILABLE` 和原因，允许人工确认。写入独立复核，首传过低返回 422 `CLASSIFICATION_REVIEW_REQUIRED`。换版和历史恢复遇到升密须重新提交 `confirmedSecurityLevel`，未确认返回 409 `LEVEL_CONFIRMATION_REQUIRED` 和 `details.suggestedSecurityLevel`。提交新密级时同时带上表单打开时的原密级 `expectedSecurityLevel`，缺少原密级返回 400 `INVALID_INPUT`。即使版本号未变，原密级不再匹配也返回 409 `VERSION_CHANGED`，刷新后须重新确认。密级升高会同步撤销旧协作。存储写入失败返回 503 `FILE_STORAGE_UNAVAILABLE`。
+- 公开、内部分享仍用 `POST /shares`，误将机密文件直发返回 422 `SHARE_REVIEW_REQUIRED`。机密文件用 `POST /share-reviews` 提交 `{share: ShareInput,reason}`。高度机密禁止分享。申请降级用 `POST /files/{fileId}/classification-reviews`，仅所有者可对已保存版本提交，并须传回原版本和原密级 `expectedSecurityLevel`，任一变化都返回 409 `VERSION_CHANGED`。两种申请成功均为 201，含独立审批编号，不签发任何凭证。相同申请人的操作号不得重复创建。
+- `GET /file-reviews?scope=MINE|RECENT|PENDING|DECIDED&page=1&size=5` 按当前会话范围查询。只有 `MINE` 可传本人 `operationId` 核对发起记录。受文件功能限制的 `RECENT` 与提醒共用近七天本人结果条件，按处理时间倒序。主管的 `PENDING` 只列可审单据。仅 `DECIDED` 必须附 `reviewId`，按当前审批权限和本人决定者编号精确核对原单，未处理、他人处理与不存在均返回空页。非待审查询会在无当前查看权时隐藏文件名。字段混用返回 400。负责人以 `POST /file-reviews/{reviewId}/decisions` 作出决定，传 `decision`、`expectedCurrentVersionId` 和可选 `comment`，驳回必填理由。不得自审或审批发给自己的分享。待审单内容不可改，批准前复核版本、密级、期限及持续资格，批复只生效一次。发起人可 `DELETE /file-reviews/{reviewId}` 撤回待审单。过期和已失效内容不得再批准。主管仅为审批查看目的和范围，不能通过审批编号读取正文。
+- `GET /workspace/invitations` 仅向本人列出可领取的新邀请。用 `inbox.` 加分享编号作为已登录领取路径的 `linkToken`，与原始链接独立。站内编号不授予访问权。先核对收件人，再按原 `/public/shares/{linkToken}` 流程查条件、领取、预览、下载。口令单独传递，收件列表无文件名或口令。机密分享不交付原始链接。提醒增加待我审批的文件单、七天内本人批复和收到的有效邀请计数，不显示他人待办。
+- `GET /files/{fileId}/retention` 读本人保留设置。更新以 `PUT` 明确传所见版本、修订号和 `retentionUntil`，传空值取消未来计划。到期归档后仅保留本人只读目录 `GET /workspace/archives`。分享和文件各有期限。收件人站内邀请及领取前检查的 `expiresAt` 是原分享截止与文件保留截止的较早者。调整保留期不改写分享或审批单原截止，不延长已签发凭证。审批、邀请、归档列表默认每页 5 条，上限 100。
+- 审计详情的 `fileReviewId` 可为空，检索条件 `q` 输入已存在的完整文件审批编号时，优先仅匹配该编号，不混入恰好同名的文件或人员。CSV 列表保持不变，申请用途和审批意见只在有权办理的申请中显示。
+- `DOWNLOAD_VOLUME` 告警的账号、命中窗口秒数及次数来自三类成功下载。预览、失败、拒绝不计入。处置沿用告警修订号，不影响文件隔离或文件授权。
+
 ### 协作提醒
 
-`GET /dashboard?view=SUMMARY|DETAIL` 按当前会话和同一业务时刻 `asOf` 查询。默认 `SUMMARY`，两组数组为空，只返回待我审批 `pendingReviews`、72 小时内到期的文件数 `expiringFiles` 和最近七天有更新的文件数 `recentUpdates`。`DETAIL` 另按最早失效、最近更新各返回至多五个文件，`at` 分别表示实际失效时刻和结果发生时刻。`requestId` 仅审批结果非空。计数采用完整范围，按文件去重。前端不得将链接视作访问凭证。
+`GET /dashboard?view=SUMMARY|DETAIL` 新增外发与销毁待审数 `pendingAiReviews`、`pendingDestructions`，排除本人和不可办理的单。按当前会话和同一业务时刻 `asOf` 查询。默认 `SUMMARY`，两组数组为空，提供本人收到的有效邀请数 `receivedShares`、本人七天内的文件申请结果数 `reviewUpdates`、待我处理的分享和降级申请数 `pendingFileReviews`、本人可申请的交接数 `availableRequests`、待我审批 `pendingReviews`、72 小时内到期的文件数 `expiringFiles` 和最近七天有更新的文件数 `recentUpdates`。`DETAIL` 另按最早失效、最近更新各返回至多五个文件，`at` 分别表示实际失效时刻和结果发生时刻。`requestId` 仅审批结果非空。计数采用完整范围，按文件去重。前端不得将链接视作访问凭证。
 
-`MANAGE_FILES` 与 `FILES` 菜单共同决定个人提醒，`APPROVE_ACCESS` 与 `APPROVALS` 控制待我审批。隐藏一组时其数量置零、明细为空。两项功能均无返回 403，未登录 401，未知视图 400。无外部推送、已读标志或历史消息表。
+`MANAGE_FILES` 与 `FILES` 菜单共同决定交接、到期和访问申请提醒，站内收件和本人文件审批结果要求 `MANAGE_FILES` 以及 `FILES`、`SHARES` 中至少一个入口，`APPROVE_ACCESS` 与 `APPROVALS` 控制待我审批。隐藏一组时其数量置零、明细为空。两项功能均无返回 403，未登录 401，未知视图 400。无外部推送、已读标志或历史消息表。
+
+### 从交接直接申请
+
+- `GET /workspace/request-notices?page=1&size=5` 按上传时间倒序、同刻文件编号升序返回本人的 `{items,page,size,total}`。默认第 1 页、每页 5 条，范围 1–100，页码越界返回空页，非法参数 400。未登录 401，缺少 `MANAGE_FILES`、`REQUEST_ACCESS` 中任一项或不可见 `FILES` 菜单时返回 403。身份只从会话取，不提供指定账号或按文件探测的接口。提醒摘要和详情的 `availableRequests` 在本组不可见时均为 0。
+- 只取当前指定给本人且仍有待办的在用文件。每项仅含 `fileId`、`versionId`、`ownerName`、`ownerCode`（成员号）、`createdAt`、`previewAvailable`。不出现文件名、正文、密级、所有者账号 ID、其他人员或存储信息。交接号显示文件编号末八位，只供双方核对。计数和分页使用同一可见范围，未提交交接不计入申请历史或待审统计。历史文件不会创建新提醒。
+- 从交接调用 `POST /files/{fileId}/access-requests` 时，除 `permissions`、`reason` 外必须提交该项的 `noticeVersionId`。原有从文件页发起的申请省略该字段，仍须通过原资格与动作规则。显式传入空值、空字符串或非法 UUID 返回 400 `INVALID_INPUT`。在交接路径复核本人、菜单和文件资格后锁内比较版本，版本变更返回 409 `VERSION_CHANGED`，待办已失效返回 409 `STATE_CONFLICT`，不可发现的文件为 404。重叠待审保留 409 `REQUEST_PENDING` 与本人申请编号；任一所申动作已有直接权限时仍为 409 `ALREADY_AUTHORIZED`。重复待审时用 `details.accessRequestId` 核对原单，不以较新的记录代替。失效后刷新列表，不自动提交。首次成功使用原 201 回执并在同一事务内结束待办。
+- 其他成员得到授权不会清除本人的交接。指定成员另获直接查看权、成功提交、换版和回收均结束交接，恢复不重发。隐藏入口与清除待办不同。普通链接、已提交的申请记录和单独的指定分享保持各自规则。
 
 ### 规划中的操作
 
-其余 22 项在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
+以下 22 项及暂停实施的 4 项问答轮次操作（共 26 项）在 OpenAPI 中标记为 `x-implementation-status: planned`。这些操作仅保留设计，不计入可运行功能。
 
 | 设计范围 | 规划中的 operationId |
 | --- | --- |
@@ -68,7 +93,7 @@
 
 多选使用相同的 `POST /files`，每次只传一份原件，独立记录密级和可选申请人，不复用 `classificationRequestId`。单件 `409 NAME_CONFLICT` 可改名后重新提交，禁止自动覆盖。`408`、5xx、连接中断及无效回执视为结果待核对。队列与个人目录用 `GET /files?scope=PERSONAL&q=…` 在原位置核对，子目录带原 `parentId`。其他入口的单件核对进入本人上传范围 `MINE`。文件名最长 255 个 UTF-16 代码单元，检索词 `q` 最多 180 个。超长名称按完整字符截取查询前缀，保留原始全名与位置用于核对。同名文件只作为候选项。批量操作没有新的服务器端任务、状态存储或额外权限。
 
-文件列表与详情均返回当前账号的 `viewUntil` 和 `downloadUntil`。授权截止为 UTC 时间点，不含截止瞬间。先按文件和账号排除已撤销及已到期记录，对两项动作各取最长有效期。`viewUntil` 为当前查看截止，`downloadUntil` 取查看与下载两值中较早者，缺一项即为空。目录、所有者的固有权限和没有对应授权时返回 `null`。以 `permissions` 判断可用操作，不能从空截止推断无限期。该快照不包含邀请、其他账号的授权记录或口令。客户端按上海时间展示。
+文件列表与详情均返回当前账号的 `viewUntil` 和 `downloadUntil`。授权截止为 UTC 时间点，不含截止瞬间。先按文件和账号排除已撤销及已到期记录，对两项动作各取最长有效期。`viewUntil` 为当前查看截止，`downloadUntil` 取查看与下载两值中较早者，缺一项即为空。以上非空截止及 72 小时提醒均与文件保留截止取早。目录、所有者的固有权限和没有对应授权时返回 `null`。以 `permissions` 判断可用操作，不能从空截止推断无限期。该快照不包含邀请、其他账号的授权记录或口令。客户端按上海时间展示。
 
 `GET /files/{fileId}` 在所有者视角保留 `requestApplicantId`，仅在对应成员仍启用且有文件与申请功能时额外给出 `requestApplicant`（`id`、`name`、`memberCode`）。该摘要只为核对交付对象，不含邮箱。列表不填充摘要，非所有者的两个字段均为 `null`。打开申请入口时仍按会话复核资格。
 
@@ -149,6 +174,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ```json
 {
   "fileId": "00000000-0000-4000-8000-000000003101",
+  "expectedCurrentVersionId": "00000000-0000-4000-8000-000000003102",
+  "operationId": "00000000-0000-4000-8000-000000003103",
   "audience": "INVITED",
   "inviteeIds": ["00000000-0000-4000-8000-000000002002"],
   "permission": "PREVIEW",
@@ -157,6 +184,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
   "watermark": true
 }
 ```
+
+`expectedCurrentVersionId` 和 `operationId` 均为必填 UUID，缺项或格式错误返回 400 INVALID_INPUT。前者取自已核对的文件详情，授权通过后版本冲突返回 409 VERSION_CHANGED，刷新并重新确认。后者由客户端为每次明确创建生成。同一创建者重复操作返回 409 SHARE_ALREADY_CREATED，details.shareId 提供内部编号，不重发链接。结果不明时通过 `GET /shares?operationId={uuid}` 只读核对本人的分享，未查到仍须核对，不能据此自动重建。仅可由用户明确选择沿用原编号重新填写并确认。当前标签页按账号、文件暂存待核对的操作编号，禁止持久化链接、口令、表单或响应。会话刷新后，须通过 `/me` 核对当前账号与原账号一致才能重试原业务请求。核对超时或身份切换均不重发，切换后重新登录。撤销分享以 204 确认完成，其他响应需核对。
 
 本机仅启用 `INVITED`。收件人需为具备文件功能的其他在职账号，名单不能为空或包含重复项。高度机密文件不可分享。有效期须晚于当前时间且在 7 天内。`maxAccessCount` 可取 1–10,000，省略表示次数不限。所有分享接口都要求企业登录，包括路径带 `/public/shares` 的接收端点。创建返回 201 和 `url`，完整链接只显示一次。浏览器入口采用 `/s#<linkToken>`，登录后检查状态，再提交 `POST /public/shares/{linkToken}/sessions`。配置口令时校验 `password`，身份或口令失败不扣次数。成功兑换计一次，返回的凭证最长 5 分钟，并绑定当前企业登录会话。
 
@@ -209,7 +238,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 | 授权到期 | 服务端当前时间达到 `expiresAt` 时该 ACL 无效。若仍可披露且缺少其他有效授权，返回 403 `ACL_EXPIRED` | 历史审批仍为已批准，授权已到期。具资格者可重新申请 | 新的拒绝事件使用 `DENIED`、`ACL_EXPIRED`，保留 ACL 和申请关联 |
 | 所有者或显式获授本文件 `MANAGE_ACL` 者撤销直接 ACL | `DELETE /files/{fileId}/acl/{aclId}` 返回 204。对同一条已撤销授权重复操作仍为 204，保留首次审计。重新读取时如缺少其他有效来源且目标可披露，返回 403 `ACL_REVOKED` | 授权详情及申请历史显示已撤销。独立分享邀请需另行管理，已下载副本无法远程收回 | `ACL_REVOKED` 成功，之后读取 `DENIED`、`ACL_REVOKED` |
 
-调试请求可用 `{"permissions":["VIEW","DOWNLOAD"],"reason":"查阅合成项目材料"}`。查看与下载一起申请时必须包含 `VIEW`。直接调用审批接口时，批准可发送 `decision=APPROVE` 和一个未来的 `expiresAt`，驳回用 `REJECT` 并填写 `reason`。批准申请和手工授权分别生成直接 ACL，开放查询和撤销。授权从服务端批准时刻起算。省略截止时间为 7 天，最长 30 天，显式空值或不合范围返回错误。超出期限或截止时间已过返回 422 `ACL_EXPIRY_INVALID`。30 秒仅作本地到期演示。
+调试请求可用 `{"permissions":["VIEW","DOWNLOAD"],"reason":"查阅合成项目材料"}`。查看与下载一起申请时必须包含 `VIEW`。直接调用审批接口时，批准须发送 `decision=APPROVE` 和确认的 `expectedGrantPermissions`，可附未来的 `expiresAt`，驳回用 `REJECT` 并填写 `reason`。批准申请和手工授权分别生成直接 ACL，开放查询和撤销。授权从服务端批准时刻起算。省略截止时间为 7 天，最长 30 天，显式空值或不合范围返回错误。超出期限或截止时间已过返回 422 `ACL_EXPIRY_INVALID`。30 秒仅作本地到期演示。
 
 `AccessRequest.status` 保存历史结论。`decidedBy`、`decidedAt`、`aclId`、`grantStatus` 和 `expiresAt` 用于呈现后续状态。`grantStatus` 对待审或驳回为空，对批准为 `ACTIVE / EXPIRED / REVOKED`，只描述本申请创建的授权。直接 ACL 用同一状态枚举。所有者或显式持有目标文件 `MANAGE_ACL` 者才可查看及维护该文件的直接 ACL，管理权不附带内容权限。其他有效来源仍参与判断，审批历史保留。
 
@@ -275,7 +304,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 - 目录和本人资料新增 memberCode，用于同名核对。使用成员号可查找人员。接口仍只提交账号 ID。
 - 具备申请资格的 403 在 details 中给出 requestOptions，每个元素是一种可提交的权限数组。排除有效授权与重叠待审动作。兼容 requestablePermissions 的单项并集。downloadRestoresUntil 表示补查看可能重新启用的下载授权截止时间。previewAvailable 仅指是否支持在线预览。不可发现的 404 不返回这些信息。
-- 申请记录增加 previewAvailable、downloadRestoresUntil、coveredPermissions，用于确认附件格式、已有下载截至时间和当前已被其他授权覆盖的动作。批准可传 expiresAt 及 confirmDownloadUntil。只有补查看会恢复下载时，须回传当前 downloadRestoresUntil，否则返回 409 DOWNLOAD_CONFIRMATION_REQUIRED 并重新确认。
+- 申请记录增加 previewAvailable、downloadRestoresUntil、coveredPermissions，用于确认附件格式、已有下载截至时间和当前已被其他授权覆盖的动作。待审单的 proposedPermissions 为拟新增动作，批准后 grantedPermissions 取自本次审批创建的 ACL，两者不适用时返回空数组。批准必传 expectedGrantPermissions，为已核对的 proposedPermissions，允许 VIEW 和 DOWNLOAD，非空且不可重复。缺失或结构错误返回 400 INVALID_INPUT。锁内重算动作不同返回 409 GRANT_SCOPE_CHANGED，须重新确认。驳回仅使用 decision 和 reason。批准可传 expiresAt 及 confirmDownloadUntil。只有补查看会恢复下载时，须回传当前 downloadRestoresUntil，否则返回 409 DOWNLOAD_CONFIRMATION_REQUIRED 并重新确认。
 - 审计新增 FILE_DETAIL、FILE_PREVIEW，保留 FILE_DOWNLOAD 和旧 FILE_VIEW 的原始含义。versionId、previewPage、viewAclId、viewAccessRequestId 分别表示读取的版本、实际预览页、同时采用的查看授权及其申请。aclId、accessRequestId 仍为该动作主要授权。按任一授权或申请编号可追溯。
 
 - 分享检查返回邀请 expiresAt 与剩余领取次数 remainingClaims，领取后返回本次凭证 validUntil、expiresIn 和扣除后的剩余次数。无限次用 null，剩余次数只代表返回时的状态，不替代再次领取的服务端判断。页面不自动领取。凭证到期时清空本次预览与凭证。已确认剩余零次或邀请本身到期时提示联系分享人，其余情况仅允许本人主动再次领取。
@@ -289,7 +318,7 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 文件保护与告警
 
 - `GET /file-capabilities` 包含 usedBytes 和 remainingBytes，均按本人保留的所有版本计算。`FileView` 增加 versionNumber、lastCheckedAt 和 latestCheckId（仅有管理权时）。sha256 是登记摘要，不能代表最近实测结果。
-- `POST /files/{fileId}/integrity-checks` 在文件锁内确定版本并返回 202。同版本的待处理任务复用。`GET /integrity-checks/{checkId}` 供现任文件管理者及审计人员复核。PENDING 可重试，VERIFIED 通过，FAILED 确认损坏，UNAVAILABLE 表示缺失、不可读或超时，SUPERSEDED 表示任务依据已变更。
+- `POST /files/{fileId}/integrity-checks` 在文件锁内确定版本并返回 202。可选查询参数 versionId 指定本文件的历史版本，省略或指定当前版按当前任务处理。空值、重复或非法编号 400，其他文件的版本 404。归档后仅仍具 MANAGE_FILES 的原所有者可显式提供确切的当前 versionId 发起归档复检，未指定版本、指定其他版本、非本人或已清理均返回 404 NOT_FOUND。仍有会话但失去文件管理岗位的原所有者返回 403 FORBIDDEN。已批准销毁且清理未完成返回 409 DESTRUCTION_APPROVED，不再读取原件。归档复检不恢复授权、索引或普通访问。复用相同目标与类型的待处理任务。回收时待执行任务结束为 SUPERSEDED，原因 FILE_TRASHED。升级时同时核对旧任务创建后同文件同版本成功回收记录，已恢复也不复活。当前任务遇换版结束，主动历史复检不改当前指针。expectedSha256 是登记值，actualSha256 来自本次经认证明文，旧任务或未取得可信明文时为 null。`GET /integrity-checks/{checkId}` 供现任文件管理者及审计人员复核。归档任务与当次归档、确切版本绑定，原所有者须仍有文件管理岗位且销毁未获批，状态失效时普通账号查询返回 404。审计岗位仍可核对任务元数据。销毁获批会在同一事务结束待执行及退避的归档复检。PENDING 可重试，VERIFIED 通过，FAILED 确认损坏，UNAVAILABLE 表示缺失、不可读或超时，SUPERSEDED 表示任务依据已变更。
 - `GET /security-alerts` 可按 status、risk、fileId 及分页查询，`GET /security-alerts/{alertId}` 查看单条。需要 VIEW_AUDIT。`PATCH /security-alerts/{alertId}` 须有 MANAGE_ROLES 与 VIEW_AUDIT，提交 status、resolution、revision，支持 IN_PROGRESS、RESOLVED、IGNORED。版本不符或已关闭返回 409。处置说明不能留空，最多 500 个字符。
 
 ### 个人空间、收藏与最近使用
@@ -306,9 +335,9 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 角色影响预览与确认
 
-1. 具备 `MANAGE_ROLES` 的会话向 `POST /role-policies/{code}/preview` 提交 `version`、`permissions`、`menus`，只读计算多角色合并后的净变化。返回 `accounts`（在用人数）、`changedAccounts`（功能有净变化的人数）、`menuChanges`（菜单变化人数）、`gained` 和 `lost`（各功能净增、减人数，零可省略）、`endingShares`（将终止的未到期分享数）、`impactKey`（本次变更的核对值）。只展示汇总，不写入审计。
+1. 具备 `MANAGE_ROLES` 的会话向 `POST /role-policies/{code}/preview` 提交 `version`、`permissions`、`menus`，只读计算多角色合并后的净变化。返回 `accounts`（在用人数）、`changedAccounts`（功能有净变化的人数）、`menuChanges`（菜单变化人数）、`gained` 和 `lost`（各功能净增、减人数，零可省略）、`endingShares`（将终止的未到期分享数）、`endingShareReviews`（将关闭的未过期待审分享申请数）、`endingAiRequests`（待审云端申请数）、`endingAiApprovals`（已批准的有效云端许可数）、`impactKey`（本次变更的核对值）。只展示汇总，不写入审计。
 2. `PUT /role-policies/{code}` 的实际变更必须一并提交 `impactKey`。相同配置仍可无副作用地返回当前结果。角色版本冲突为 `409 ROLE_POLICY_CHANGED`，未核对或影响已变化为 `409 ROLE_IMPACT_CHANGED`。后者应保留草稿重新预览。禁止变更固定平台角色，越权 403，输入不合法 400，目标不存在 404。
-3. 预览核对值绑定操作者、角色、提交版本和选项、实际受影响的账号、功能、菜单及分享集合，不能用于认证。保存时锁定角色和相关账号后重算，实际终止的分享与预览不符时整个事务回滚。
+3. 预览核对值绑定操作者、角色、提交版本和选项、实际受影响的账号、功能、菜单、正式分享、待审分享申请、待审与生效云端处理单的独立集合，不能用于认证。保存时锁定角色和相关账号后重算，实际终止的分享或关闭的待审申请与预览不符时整个事务回滚。同数但不同编号仍需重新确认。
 
 ### 知识库成员和目录筛选
 
@@ -323,3 +352,28 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 ### 工作台分布
 
 `GET /workspace/summary?scope=FILES` 的 `scope` 必传。`FILES` 按当前有权查看的在用文件分组，等同于 `GET /files?scope=ALL&kind=FILE`，多条授权只计一次。`MINE` 只统计本人的访问申请，`REVIEW` 统计审批范围内的访问申请。前两者需要 `MANAGE_FILES`，第三者需要 `APPROVE_ACCESS`。不接受任意账号作为查询条件。返回 `{scope,total,counts}`，包含本范围所有密级或五个申请状态的非负整数，空组为零。非法范围 400，无会话 401，功能不足 403。统计失败须允许重试。分享列表沿用原响应，按统一时间先筛选后分页，邀请按当前页批量读取。
+
+## 企业文件检索、模型处理与归档处置（0.4.0）
+
+**企业文件**　以下路径继承 `/api/v1` 与现行登录要求。授权边界见[业务规格](business-analysis.md) 第 11.23、第 11.24 与[第二版规划](hybrid-search-plan.md)。校园公开知识库不接受这些文件或请求。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `POST /enterprise-search/query` | 请求体传 `question`、`scope`（`READABLE` 全部可读、`MINE` 本人、`FOLDER` 本人目录、`FILE` 指定文件）、相应 `targetId`、可选 `level`、`format`、`cloud`。云端默认关闭，仅 JSON 布尔值 true 可主动选择。返回 `attempt`（`NONE` 未尝试、`QUESTION` 尝试提问向量化、`CONTEXT` 尝试处理问题及脱敏摘录，均不保证外部收到）、实际路径、原因、已复核的来源、位置及摘录，必要时附有依据的回答。不将问题放入 URL。已计入可搜索数量的批次中途失效时，即使本机降级后没有命中也返回 409 SEARCH_SCOPE_CHANGED，重新确认范围再查 |
+| `POST /enterprise-search/sources/resolve` | 传 `fileId`、`versionId`、`generation` 和 `number`，锁内重新核对当前资格与片段依据后才返回单一匹配。打开原件仍走原接口 |
+| `GET /files/{fileId}/index-status` | 返回当前版本的本机索引状态、云端处理状态、可执行动作和原因，不返回切片全文或凭据。重启重载的临时读失败最多在 5、30、120 秒后各重读一次，等待时显示 QUEUED，原待审申请的 cloudState 仍为 PENDING 且可撤回。不返回该版正文或启用云端回答。仍失败显示 FAILED，结束该批申请或许可并可重新处理。在旧许可到期与后台结束该批次之间，所有者可见 LOCAL_ONLY、REVIEW_ENDING 和 canRequest=false |
+| `POST /files/{fileId}/index-rebuilds` | 仅所有者按当前版本及最近一次处理状态申请本地重建 |
+| `POST /files/{fileId}/ai-reviews` | 仅所有者按版本、密级、处理批次和策略提交理由、截止时间及操作编号。申请涵盖向量化及辅助问答 |
+| `GET /ai-reviews` · `POST /ai-reviews/{id}/decisions` · `DELETE /ai-reviews/{id}` | `MINE` 本人记录（可选 `reviewId`）、`SUBMITTED` 凭 `operationId` 核对本人原提交、`PENDING` 主管待审、`DECIDED` 凭 `reviewId` 核对主管自己的单笔决定。提交与决定核对入口均须指定相应编号，不接受其他组合。无本人回执时返回空页。主管核对处理范围后批准或填写理由驳回。本人撤回待审申请或停止获批的处理，旧向量不能再用 |
+| `GET /workspace/archives/{fileId}/download` | 仅具文件权限的原所有者可按确切版本取回当前归档原件。已批准销毁、失权或完整性检查未通过不得交付 |
+| `POST /files/{fileId}/destruction-reviews` · `GET /destruction-reviews` | 所有者核对当前归档及全部版本范围后申请。读取本人记录（`scope=MINE`）可选 `fileId` 定位文件。主管待审（`PENDING`）带此条件返回 400。结果不明时本人用 `scope=SUBMITTED&operationId=…` 查申请，仍有资格的审批人用 `scope=DECIDED&reviewId=…` 查本人决定。不能查询他人的申请或决定历史。每份回执仅向申请人返回自己的 operationId，仅向决定人返回自己的 decidedBy，其他视角相应字段为 null |
+| `POST /destruction-reviews/{id}/decisions` · `POST /destruction-reviews/{id}/retries` | 其他有权负责人批准或驳回。批准决定和清理完成是两个时刻。部分失败仅重试尚未清理的对象。具体字段见[归档处置](enterprise-disposal.md) |
+
+已登录无相应岗位权限返回 403，不能披露的文件及其申请统一 404。版本、依据或状态变化需要重新确认时返回 409。无法外发或无可验证回答时返回已复核的本地结果，权限变化导致无法确认范围时不交付旧答案。审批、分享与原件权限不相互转换。
+
+### 检索与外发约定
+
+- 正文查询需要 `MANAGE_FILES`。问题去空格后 1 至 512 字，不接受空白、控制符或多余的目标编号。仅 `FILE` 和 `FOLDER` 需要 `targetId`，目录只看本人目录的直属文件。`level` 使用四档代码，`format` 使用 `txt/pdf/docx/xlsx/pptx`。`scopeCount` 是范围内可读版本数，`searchableCount` 是本次能查正文的版本数。结果至多 12 个片段。`route=LOCAL` 时仍可有命中，`answer` 为空。`HYBRID` 的 `citations` 从 1 起对应这次 `sources` 数组，`number` 则是原文件内部的段号。模型只选择已有段落。
+- `index-status` 的 `generation` 是当前处理批次。未生成批次时只可刷新。重建需要原样传回 `expectedCurrentVersionId`、`expectedGeneration`，成功 202。旧许可和旧引用失效。已损坏、已回收或不具阅读权限的文件不能检索。
+- 外发申请、决定都要提交 `expectedCurrentVersionId`、`expectedGeneration`、`expectedSecurityLevel` 和 `expectedPolicy`。申请另传 `operationId`、1 至 300 字的 `reason` 以及带时区的 `expiresAt`，不得超过 30 天或文件保留期。设置保留期限时同步结束超出该期限的待审外发申请和已批准许可，状态转为 CLOSED，审计原因 RETENTION_CHANGED，旧页面审批返回 409 AI_POLICY_CHANGED。延长保留期不会恢复旧许可。重启后本机索引还未就绪时也不允许批准旧页面上的请求，返回 409 AI_POLICY_CHANGED。此时仍可驳回或撤回。同一操作者和操作编号重试只返回原单，不能改换目标或用途。审批 `decision=APPROVE|REJECT`，拒绝须有 `reason`。申请和决定返回 200 及单笔，停止处理返回 204。列表 `scope=MINE|PENDING`，`page` 从 1 起，`size` 默认 5、上限 100。
+- `SOURCE_CHANGED` 表示来源或版本已经改变，`SEARCH_SCOPE_CHANGED` 表示检索过程中可读范围改变，`AI_POLICY_CHANGED` 表示处理条件已改变，均返回 409，需重新核对。任何失败路径都不自动重提问题或扩大外发范围。模型服务不可用时返回已验证的本机结果及具体原因。

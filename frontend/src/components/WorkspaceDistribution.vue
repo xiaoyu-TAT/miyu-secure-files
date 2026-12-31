@@ -13,14 +13,20 @@ import WorkspaceGlyph from './WorkspaceGlyph.vue'
 const props = defineProps<{
   mode: 'files' | 'requests';  // 文件按密级分组，本人申请按审批进度分组
   selected: string             // 当前列表正在使用的分类代码
+  initialExpanded?: boolean    // 从文件详情返回时，恢复本次会话的展开位置
 }>()
 const emit = defineEmits<{
   select: [key: string];  // 点击某一类别后将筛选代码交给列表页
   sessionExpired: []      // 登录失效时请上层退出当前工作台
+  toggle: [open: boolean] // 仅记住展开状态，统计仍按当前账号重新查询
 }>()
 const { data, busy, error, read } = useWorkspaceRead<number[]>(() => emit('sessionExpired'))
-// 窄屏初始只保留总量。展开由用户控制，桌面样式始终提供完整的分组按钮。
+// 窄屏、矮屏先保留总量和刷新。空间充足时完整展示图例，筛选沿用相同的分组。
 const expanded = ref(false)
+function toggle(open: boolean) {
+  expanded.value = open
+  emit('toggle', open)
+}
 const levels = Object.keys(securityLevelNames) as SecurityLevel[]
 const colors = ['blue', 'accent', 'amber', 'danger']
 const options = computed(() => props.mode === 'files'
@@ -51,26 +57,27 @@ function load() {
     return columns.map(option => result.counts[option.key])
   })
 }
-watch(() => props.mode, () => { expanded.value = false; void load() }, { immediate: true })
+watch(() => props.mode, () => { expanded.value = !!props.initialExpanded; void load() }, { immediate: true })
+defineExpose({ refresh: load })
 </script>
 
 <template>
-  <section class="distribution" :aria-label="heading" :class="{ expanded }">
+  <section class="distribution" :aria-label="heading" :class="{ expanded, submissions: mode === 'requests' }">
     <div class="distribution-heading">
       <h2>{{ heading }}</h2>
       <button v-if="data && total" type="button" class="compact-summary"
-        :aria-expanded="expanded" aria-controls="distribution-chart" @click="expanded = !expanded">
+        :aria-expanded="expanded" aria-controls="distribution-chart" @click="toggle(!expanded)">
         <WorkspaceGlyph name="chevron-right" />
         {{ mode === 'files' ? '密级分布' : '申请分布' }}
         <span>{{ number.format(total) }} 份</span>
       </button>
-      <span v-else class="compact-title">{{ mode === 'files' ? '密级分布' : '申请分布' }}</span>
+      <span v-else class="compact-title" :role="busy ? 'status' : undefined">{{ busy ? '正在读取统计…' : mode === 'files' ? '密级分布' : '申请分布' }}</span>
       <button class="refresh" :disabled="busy" :aria-label="'刷新' + heading" :title="'刷新' + heading" @click="load">
         <WorkspaceGlyph name="refresh" />
       </button>
     </div>
     <p v-if="busy" role="status">正在读取统计…</p>
-    <p v-else-if="error" role="alert">暂时无法汇总。<button class="retry" @click="expanded = true; load()">重试统计</button></p>
+    <p v-else-if="error" role="alert">暂时无法汇总。<button class="retry" @click="toggle(true); load()">重试统计</button></p>
     <div v-else-if="data && total" id="distribution-chart" class="breakdown">
       <div class="ring" role="img" :aria-label="(mode === 'files' ? '可访问文件' : '我的申请') + '共 ' + number.format(total) + ' 份'">
         <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -92,7 +99,7 @@ watch(() => props.mode, () => { expanded.value = false; void load() }, { immedia
         </button>
       </div>
     </div>
-    <p v-else class="empty-chart">{{ mode === 'files' ? '上传或获权后，这里会显示文件密级。' : '提交申请后，这里会显示各状态的数量。' }}</p>
+    <p v-else class="empty-chart">{{ mode === 'files' ? '还没有可访问的文件。' : '还没有已提交的申请。' }}</p>
   </section>
 </template>
 
@@ -129,8 +136,18 @@ watch(() => props.mode, () => { expanded.value = false; void load() }, { immedia
   .breakdown { gap: 12px; }
   .ring strong { font-size: 1.36rem; }
 }
-@media (max-width: 1030px) {
+/* 本人申请的分布独占一栏，使用并排图例把进度和操作留在首屏。 */
+@media (min-width: 1031px) and (min-height: 761px) {
+  .submissions .breakdown { grid-template-columns: 8rem minmax(0, 1fr); gap: 4%; }
+  .submissions .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .submissions .legend button { min-height: 42px; }
+}
+@media (max-width: 1030px), (max-height: 760px) {
   .distribution { gap: 0; }
+  /* 返回展开的列表时预留图例高度。统计响应即使晚于文件，也不会把已聚焦的行顶出视口。 */
+  .distribution.expanded:has([role="status"]) { min-height: 234px; }
+  .distribution.submissions.expanded:has([role="status"]) { min-height: 278px; }
+  .distribution p[role="status"] { display: none; }
   .distribution-heading h2, .distribution:not(.expanded) .breakdown { display: none; }
   .distribution .compact-summary, .compact-title { min-height: 44px; display: flex; gap: 8px; align-items: center;
     font-size: .91rem; flex: 1; font-weight: 570; }

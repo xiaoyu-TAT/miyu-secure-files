@@ -12,13 +12,18 @@ defineProps<{
 <template>
   <div class="notice file-notice" role="alert">
     <span>{{ problem.text }}</span>
-    <small v-if="problem.requestId">请求编号 <code>{{ problem.requestId }}</code></small>
+    <!-- 更换故障时重新收起，避免把上一次展开的追踪号当成当前错误的编号。 -->
+    <details v-if="problem.requestId" :key="problem.requestId">
+      <summary>技术详情</summary>
+      <small>请求编号 <code>{{ problem.requestId }}</code></small>
+    </details>
     <slot />
   </div>
 </template>
 
 <style scoped>
-.file-notice { display: grid; justify-items: start; gap: .4rem; overflow-wrap: anywhere; }
+.file-notice { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .4rem; overflow-wrap: anywhere; }
+.file-notice summary { color: var(--link); padding-block: 9px; }
 .file-notice small { color: var(--muted); }
 .file-notice code { user-select: all; }
 </style>

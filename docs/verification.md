@@ -16,15 +16,19 @@ npm --prefix frontend ci --no-audit --no-fund
 | 命令 | 验证范围 |
 |---|---|
 | `./verify.sh quick` | 契约、架构、验证器自测、有限区间穷举等轻量 Java 测试、Vue 严格类型和生产构建。无需数据库、分类器或浏览器 |
-| `./verify.sh backend` | 引擎检查、隔离 MySQL、真实 HTTPS、上传故障与传输、补充业务控制样例、合成隐私操作 |
-| `./verify.sh browser` | 构建、七组受控 Firefox 回归、真实工作台准备与重启检查 |
+| `./verify.sh backend` | 引擎检查、全新 MySQL 与 V19 存量升级、授权并发、真实 HTTPS、上传故障与传输、补充业务控制样例、合成隐私操作 |
+| `./verify.sh browser` | 构建、18 组受控 Firefox 回归、真实工作台准备与重启检查 |
 | `./verify.sh knowledge` | 构建、Firefox 校园目录、同一隔离库上的 MockMvc 成员和引用验证，不调用外部模型 |
 | `./verify.sh model` | 合成 TXT 本机模型开启回归、浏览器分级、同文件分次审批与分享交接。临时截图核验后清理 |
 | `./verify.sh recovery` | 停写恢复、持续写入恢复及同文件 26 步演练。后者要求本机模型 |
 | `./verify.sh observer` | 单独复制浏览器夹具、锁文件和 ZIP 包，在副本统计 MVC、真实工作台、校园目录操作。核对成员汇总的实际响应 |
+| `./verify.sh enterprise` | 分级留出集复核、企业交接、检索及重启、Dify 生命周期、Nginx、MinIO、网关与桶联合演练、两次企业入口冷启动和五个企业账号的岗位核对。真实引擎配合模型传输替身，禁止传入服务商凭据 |
 | `./verify.sh full` | 串行运行以上检查，去重共同前置步骤，并核对每个已接入接口的成功及拒绝样本。仅在内存足够时使用 `--jobs 2` 并行两项独立检查 |
 
 ### 本地专项所需条件
+
+- 企业专项和全量验证需要 [Nginx 和 OpenSSL 3](gateway.md)、[两个 MinIO 工具](minio.md)与 [Dify、PostgreSQL、Redis 的固定镜像](dify.md)。先停止自己的演示编排，保留回环端口 18981 和 18847 给隔离编排使用。冷启动检查在独立副本执行两次构建，需有完整的 npm、Maven 离线缓存。脚本创建新桶和独立 Dify 应用，外部模型只用本地传输替身。临时会话使用独立的数据库、缓存和密钥，测试后核对回收。不要把真实提供商凭据传给验证器。
+- 需要复查上传建议时按[真实语料补充规划](local-classification-plan.md)区分本机合成回归和未来的真实语料评测。要复算响应耗时，可单独运行[本机检索规模对照](enterprise-retrieval.md#单线程本机查找)。这些结果不混入接口通过率。
 
 - 按[本地运行指南](local-development.md#隔离验证)准备 Docker Desktop、Compose、项目 MySQL 镜像、完整 Maven 测试缓存与 [ClamAV](../backend/local/antivirus/README.md)。执行前核对引擎状态。验证入口不自动更新签名、不启动日常数据库。使用本机默认 Docker 上下文。
 - 按[浏览器准备步骤](local-development.md#浏览器验收)在同一终端导出绝对路径 `MIYU_PLAYWRIGHT_DIR`，安装 Playwright 和 Firefox。独立浏览器验证使用合成会话，证书信任和主机名由独立传输测试核验。验证码人工交互另计。
@@ -48,8 +52,19 @@ report="$(mktemp -t miyu-verification.XXXXXXXX)"
 
 - 后端检查从新建副本的 Surefire XML 逐项核对测试类、方法、参数序号、计数和失败记录。两种知识库失效和两种分享接续状态各自具名。修改必要场景时，同时复核 [必测表](../backend/local/security_check.py)和[独立合成报告](../backend/local/test_security_check.py)。不能用维持测试总数代替原有断言。
 - 区间参照逐微秒合并当时有效的动作。仅穷举四个相邻时刻、最多三条有序记录和两种分享方式，按记录数递增寻找反例。保持仓储查询的起点排序。参照结果限定在这个空间内。
-- [契约](../backend/local/assessment/check_contract.py)按当前已实现操作比对路径，成员访问汇总额外核对 OpenAPI、Java 和前端字段。[架构检查](../backend/local/assessment/check_architecture.py)识别项目当前声明形式与调用顺序。扩展映射、上传策略例外或新正文入口须先用反例验证规则，再核对实际允许、拒绝及审计分支。静态检查无法判定运行中哪个分支生效。
+- [契约](../backend/local/assessment/check_contract.py)按当前已实现操作比对路径，核对成员访问汇总、分享确认字段、审批请求和回执、复检目标及可空实测摘要。[架构检查](../backend/local/assessment/check_architecture.py)识别项目当前声明形式与调用顺序。扩展映射、上传策略例外或新正文入口须先用反例验证规则，再核对实际允许、拒绝及审计分支。静态检查无法判定运行中哪个分支生效。
 - 受控响应、真实服务、独立传输、浏览器观察的统计分开。观察到某个响应码不自动证明全部字段或所有用户路径正确。任何个人复核都应与独立第三方测评分开记录。
+
+## 分享、审批与版本变更的复验入口
+
+| 要回答的问题 | 可复核的证据 |
+|---|---|
+| 旧表单是否仍可能交付新内容或新增意外权限 | `backend` 中的 `ShareCreationTests`、`ContentSecurityTests` 和 `FileWorkflowTests`。同一操作并发提交最多生成一份，旧版本和旧动作冲突拒绝。复算覆盖已有授权到期、撤销和另授，核对实际新增动作及之后的历史回执 |
+| 前端有无未经确认的重提 | `browser` 中的 `mock-share-confirmation`、`mock-workspace-boundaries`、`mock-history-check`。受控响应覆盖版本变化、回执残缺、撤销未确认、会话换人、超时后迟到的刷新、待审范围改变和历史复检。`model` 的 `flow` 还使用真实浏览器与 HTTPS 核对上传版本、审批提交与回执 |
+| 快速回收和恢复能否复活旧任务 | [升级演练](../backend/local/upgrade_check.py)在独立库先迁移到 V19，构造未回收和已回收恢复的旧记录，再运行所有新增迁移。全新数据库另由 `backend` 建立。[校验回归](../backend/src/test/java/com/miyu/backend/security/IntegrityLifecycleTests.java)核对旧任务终止、权限范围、历史修复与实际 SHA-256 |
+| 忙碌时能否正确撤销，优化是否减少数据库工作 | 常规验收逐项核对 `RevocationRaceTests`，包含真实凭证、回滚和不同文件对照。另按[并发和规模实验](lifecycle-experiments.md)运行 `python3 -IB backend/local/lifecycle_measure.py`，复算同文件 100、1,000、10,000 条的换版与状态末页。规模实验单独运行，避免并行构建负载混入计时 |
+
+每次复验先核对目标后端摘要。旧版和新版应使用同一份规模实验夹具，分开保存结果。状态计数、网络传输、浏览器行为和数据库锁等待分别取证，不能互相替代。
 
 ## 变更范围与交接
 
@@ -75,7 +90,7 @@ git diff --check
 
 每个已接入操作都要有至少一次 2xx 和一次 4xx。5xx、未匹配的路径、受控前端响应和以前批次均不能补位。覆盖率只描述状态抽样，具体权限、错误和审计语义由业务用例断言。
 
-[首次验收存档](security-evidence/verification-2026-12-29.json)对应提交 `85b13d2`，可在该版本按当时手册复核。以下命令复核[本轮完整输出](security-evidence/operation-coverage-2026-12-29.json)，读取本次构建的输入并从三个来源重新统计。需要 Python 和 Ruby，不启动业务服务。
+[首次验收存档](security-evidence/verification-2026-12-29.json)对应提交 `85b13d2`，可在该版本按当时手册复核。[上一轮状态样本](security-evidence/operation-coverage-2026-12-29.json)也应配合当时的代码。以下命令复核[本轮完整输出](security-evidence/enterprise-2026-12-31.json)，读取本次构建的输入并从三个来源重新统计。需要 Python 和 Ruby，不启动业务服务。
 
 ```sh
 python3 -IB - <<'PY'
@@ -85,7 +100,7 @@ sys.path.insert(0, "backend/local")
 import verify
 from assessment.observe_controls import operations
 
-data = json.loads(Path("docs/security-evidence/operation-coverage-2026-12-29.json").read_text())
+data = json.loads(Path("docs/security-evidence/enterprise-2026-12-31.json").read_text())
 plan = list(verify.plan("full"))
 assert data["mode"] == "full" and data["status"] == "passed"
 assert data["backendSha256"] == verify.fingerprint(Path("backend"))

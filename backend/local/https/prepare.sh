@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 umask 077
+# 隔离验收已指定独立证书目录，单独运行准备脚本时沿用工作台选择。
+if [[ -z "${MIYU_HTTPS_DIRECTORY:-}" ]]; then source ./backend/local/mysql/instance.sh; fi
 directory="${MIYU_HTTPS_DIRECTORY:-$PWD/backend/.local/https}"
 mkdir -p "$directory" "${MIYU_MULTIPART_DIRECTORY:-$PWD/backend/.local/parts}"
 

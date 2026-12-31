@@ -126,7 +126,21 @@ def phase(build, state, port, settings, name, evidence):
     requests = check_requests(state, data["steps"])
     audited = [c["audit"] for s in data["steps"] for c in s["calls"] if "audit" in c]
     require(len(audited) == data["auditChecked"] == len({a["id"] for a in audited}), "auditCardinality")
+    # 后台任务没有 HTTP 请求，不向请求档虚构一行。源库应分别索引首版及换版，恢复库只重载内存。
+    background = [a for s in data["steps"] for a in s.get("backgroundAudits", [])]
+    expected_versions = data["versionIds"] if name == "source" else []
+    require(len(background) == data["backgroundAuditChecked"] == len(expected_versions)
+            and [a["versionId"] for a in background] == expected_versions
+            and all(a["action"] == "FILE_INDEX_LOCAL" and a["outcome"] == "SUCCESS"
+                    and a["targetId"] == data["fileId"] and a.get("actorId") is None
+                    and a["permissions"] == [] for a in background), "indexAudit")
+    if name == "source":
+        require(len(expected_versions) == 2 and data["auditTotal"] == len(audited) + len(background),
+                "sourceAuditTotal")
+        require(data["exportedFileEvents"] == len(background) + sum(a.get("targetId") == data["fileId"] for a in audited),
+                "exportCardinality")
     evidence["phases"][name] = dict(httpsRequests=requests, auditChecked=len(audited),
+                                     backgroundAuditChecked=len(background),
                                      auditTotal=data["auditTotal"], elapsedSeconds=round(time.monotonic() - started, 3))
     return data
 
@@ -164,6 +178,8 @@ def journey(root, evidence):
         shutil.copytree(model, root / "classification" / model.name)
     settings = dict(BASE, MIYU_HTTPS_DIRECTORY=str(certs), MIYU_MULTIPART_DIRECTORY=str(root / "parts"),
                     MIYU_LOCAL_CLASSIFIER="true", MIYU_CLASSIFICATION_DIRECTORY=str(root / "classification"),
+                    # 两轮均由真实调度器完成本地解析。不使用开发机的外发凭证或提供商。
+                    MIYU_SEARCH_DELAY_MS="500", MIYU_ENTERPRISE_AI="false", MIYU_ENTERPRISE_AI_HOME=str(root / "unused"),
                     MIYU_HUTB_KNOWLEDGE="false", MIYU_HUTB_CORPUS_ROOT=str(root / "unused"),
                     MIYU_KNOWLEDGE_DEEPSEEK_KEY_FILE=str(root / "unused"))
     run([BACKEND / "local/https/prepare.sh"], root, settings)
@@ -201,6 +217,11 @@ def journey(root, evidence):
                 "sameObject")
         require(second["auditTotal"] == first["auditTotal"] + second["auditChecked"]
                 and counts(mysql) == before[:-1] + [str(second["auditTotal"])], "restoredHistory")
+        reloaded = (first["currentGeneration"] == second["currentGeneration"]
+                    and datetime.datetime.fromisoformat(second["indexUpdatedAt"])
+                    > datetime.datetime.fromisoformat(first["indexUpdatedAt"]))
+        duplicates = second["indexEventCount"] - first["backgroundAuditChecked"]
+        require(reloaded and duplicates == 0, "indexReload")
         evidence.update({key: first[key] for key in ("fileId", "versionIds", "shareId", "classification",
                                                       "encryptedVersions", "exportedFileEvents", "expiresAt")})
         evidence["recovery"] = dict(distinctInstances=True, corruptSnapshotRejected=True,
@@ -208,6 +229,9 @@ def journey(root, evidence):
                                     sameCiphertext=True, verifiedVersions=second["encryptedVersions"],
                                     restoredRoles=5, expiredAcl=2, revokedAcl=1, activeAcl=0, revokedShares=1,
                                     historicalEvents=first["auditTotal"], newEvents=second["auditChecked"],
+                                    httpEvents=first["auditChecked"] + second["auditChecked"],
+                                    backgroundEvents=first["backgroundAuditChecked"], indexReloaded=reloaded,
+                                    duplicateIndexEvents=duplicates,
                                     totalEvents=second["auditTotal"])
     check_cleanup(root, target_project)
 
@@ -240,11 +264,17 @@ def summarize(evidence):
     refused = [c for c in protected if c["http"] >= 400]
     planned = [c for c in calls if c["role"] != "ANONYMOUS" and c["operation"] in AUDITED]
     checked = [c["audit"] for c in calls if "audit" in c]
+    background = [a for s in steps for a in s.get("backgroundAudits", [])]
+    # SEC-05 继续计算应记账的认证请求。索引另算，以两个上传版本为分母，不能把系统动作凑到 HTTP 成功率里。
     require({c["requestId"] for c in planned} == {a["requestId"] for a in checked}
-            and len(planned) == len(checked) == evidence["recovery"]["totalEvents"], "auditTrace")
+            and len(planned) == len(checked) == evidence["recovery"]["httpEvents"], "auditTrace")
+    require(len(background) == len(evidence["versionIds"]) == evidence["recovery"]["backgroundEvents"]
+            and len(checked) + len(background) == len({a["id"] for a in checked + background})
+            == evidence["recovery"]["totalEvents"], "independentAuditTotals")
     evidence["auditByAction"] = dict(sorted(Counter(c["operation"] for c in planned).items()))
-    require(len([c for c in calls if "requestId" in c]) == len({c["requestId"] for c in calls if "requestId" in c}),
-            "globalRequestIds")
+    evidence["backgroundAuditByAction"] = dict(sorted(Counter(a["action"] for a in background).items()))
+    traces = [c["requestId"] for c in calls if "requestId" in c] + [a["requestId"] for a in background]
+    require(len(traces) == len(set(traces)) and all(uuid.UUID(t).version == 4 for t in traces), "globalRequestIds")
     metrics = {"SEC-01": (evidence["encryptedVersions"], len(evidence["versionIds"])),
                "SEC-02": (len(routes), 5), "SEC-03": (len(routes), 5),
                "SEC-04": (sum(c["body"] != "NONE" for c in refused), len(refused)),

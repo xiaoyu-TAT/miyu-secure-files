@@ -1,0 +1,1594 @@
+{
+  "mode": "full",
+  "startedAt": "2026-12-30T23:16:43+00:00",
+  "backendSha256": "7fa4cf7fee0aa6623704fd49523b4f37e6da649b8ea4040e159d50935651a425",
+  "python": "3.12.12",
+  "steps": [
+    {
+      "name": "contract",
+      "status": "passed",
+      "evidence": {
+        "version": "0.4.0",
+        "total": 117,
+        "implemented": 91,
+        "planned": 26,
+        "refs": 839,
+        "summarySchema": "FileAccessSummary"
+      },
+      "seconds": 0.14
+    },
+    {
+      "name": "architecture",
+      "status": "passed",
+      "evidence": {
+        "permissionEntries": 32,
+        "serviceMethods": 39,
+        "javaSources": 186
+      },
+      "seconds": 0.13
+    },
+    {
+      "name": "unittest-security",
+      "status": "passed",
+      "evidence": {
+        "tests": 8
+      },
+      "seconds": 1.05
+    },
+    {
+      "name": "unittest-runner",
+      "status": "passed",
+      "evidence": {
+        "tests": 12
+      },
+      "seconds": 0.14
+    },
+    {
+      "name": "unittest-scope",
+      "status": "passed",
+      "evidence": {
+        "tests": 7
+      },
+      "seconds": 0.08
+    },
+    {
+      "name": "unittest-observer",
+      "status": "passed",
+      "evidence": {
+        "tests": 8
+      },
+      "seconds": 0.76
+    },
+    {
+      "name": "unittest-guards",
+      "status": "passed",
+      "evidence": {
+        "tests": 38
+      },
+      "seconds": 4.4
+    },
+    {
+      "name": "unittest-antivirus",
+      "status": "passed",
+      "evidence": {
+        "tests": 6
+      },
+      "seconds": 0.07
+    },
+    {
+      "name": "unittest-online",
+      "status": "passed",
+      "evidence": {
+        "tests": 5
+      },
+      "seconds": 0.08
+    },
+    {
+      "name": "unittest-ledger",
+      "status": "passed",
+      "evidence": {
+        "tests": 15
+      },
+      "seconds": 0.16
+    },
+    {
+      "name": "unittest-launch",
+      "status": "passed",
+      "evidence": {
+        "tests": 7
+      },
+      "seconds": 1.61
+    },
+    {
+      "name": "unittest-enterprise",
+      "status": "passed",
+      "evidence": {
+        "tests": 10
+      },
+      "seconds": 14.26
+    },
+    {
+      "name": "light-java",
+      "status": "passed",
+      "evidence": {
+        "suites": {
+          "ApiEventFilterTests": 4,
+          "HutbKnowledgeServiceTests": 36,
+          "FileAccessSummaryTests": 4,
+          "SessionAuthenticationTests": 1,
+          "RolePolicyRulesTests": 4,
+          "FileErrorResponseTests": 7,
+          "HutbKnowledgeStoreTests": 2,
+          "ShareAuthorityTests": 3,
+          "ContentClassifierTests": 7,
+          "IntervalCoverageTest": 1
+        },
+        "tests": 69
+      },
+      "seconds": 9.66
+    },
+    {
+      "name": "build",
+      "status": "passed",
+      "evidence": {
+        "bundle": "assets/index-DYkK5Mzy.js",
+        "sha256": "38f4da07ecb16835cb68547ecb946cb35cfc9b3d9524d9eb29175beba1102b70"
+      },
+      "seconds": 5.29
+    },
+    {
+      "name": "clamav",
+      "status": "passed",
+      "evidence": {
+        "checks": 4,
+        "daily": 28225
+      },
+      "seconds": 1.9
+    },
+    {
+      "name": "upgrade",
+      "status": "passed",
+      "evidence": {
+        "before": 19,
+        "after": 31,
+        "preservedShares": 2,
+        "preservedApplicant": true,
+        "legacyNotices": 0,
+        "legacyChecks": [
+          "PENDING",
+          "VERIFIED"
+        ],
+        "legacyLocalVersions": 2,
+        "legacyInbox": 0,
+        "inheritedOperations": {
+          "file_ai_reviews": 0,
+          "destruction_reviews": 0,
+          "destruction_items": 0
+        },
+        "inheritedArchiveChecks": 0,
+        "inheritedReloads": 0,
+        "retiredChecks": 1,
+        "completionEvents": 1,
+        "retiredReason": "FILE_TRASHED",
+        "cleaned": true
+      },
+      "seconds": 33.04
+    },
+    {
+      "name": "backend",
+      "status": "passed",
+      "evidence": {
+        "mysql": "8.4.13",
+        "apiEventsByStatus": {
+          "200": 10,
+          "400": 3,
+          "401": 2,
+          "403": 4
+        },
+        "regression": {
+          "tests": 392,
+          "requiredMethods": 143,
+          "requiredRuns": 151,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SearchWorkerReloadTests.pendingReviewRemainsVisibleDuringBackoffAndClosesOnlyOnExhaustion": 1,
+            "SearchWorkerReloadTests.partialSnapshotStaysLocalEvenIfLastDocumentLoadsBeforeRouting": 1,
+            "SearchWorkerReloadTests.unconfiguredBucketPreservesApprovalAndVectorsWithoutServingFragments": 1,
+            "SearchWorkerReloadTests.unconfiguredBucketDoesNotBlockLocalQueueOrPermissionExpiry": 1,
+            "SearchWorkerReloadTests.restoresApprovedVectorsAfterThreeBoundedLocalReadDelays": 1,
+            "SearchWorkerReloadTests.fourthUnreadableReadRequiresExplicitRebuild": 1,
+            "SearchWorkerReloadTests.missingCorruptAndFreshObjectsNeverEnterReloadBackoff": 1,
+            "SearchWorkerReloadTests.waitingApprovalAndVectorJobsCannotBypassReloadDelay": 1,
+            "SearchWorkerReloadTests.withdrawalExpiryAndReplacementRetireTheOldRetry": 1,
+            "CloudProvidersTests.managedProviderStopsWhenSupervisorDiesEvenWithKeysPresent": 1,
+            "CloudProvidersTests.supervisorExitDuringAuthorizationBlocksEveryTransport": 1,
+            "CloudProvidersTests.vectorsMustBeCompleteFiniteAndOrderedByTheirOriginalPositions": 1,
+            "CloudProvidersTests.unsafeTextAndStaleAuthorizationNeverReachAnyModel": 1,
+            "CloudProvidersTests.onlyTheOneTimeCallbackCanSupplyTheExactCitationList": 1,
+            "CloudProvidersTests.malformedOrUnsubstantiatedModelOutputCannotBecomeAnAnswer": 1,
+            "CloudProvidersTests.callbackWaitingForPermissionCannotSendAfterWorkflowAbandonsIt": 1,
+            "CloudProvidersTests.encryptedVectorsRequireTheOriginalVersionGenerationKeyAndExactLength": 1,
+            "DocumentParserTests.utf8HasTraceableOrderedParagraphsAndSentenceOverlap": 1,
+            "DocumentParserTests.neverKeepsSafeLookingPrefixWhenParseIsIncomplete": 1,
+            "DocumentParserTests.onlyCompletePdfTextLayersSupplyPageAndParagraph": 1,
+            "DocumentParserTests.docxCombinesRunsAndRejectsExternalOrAmbiguousParts": 1,
+            "DocumentParserTests.xlsxCombinesSharedAndInlineTextWithoutExposingSheetNameOrEvaluatingFormulas": 1,
+            "DocumentParserTests.pptxUsesDeclaredOrderInsteadOfPhysicalSlideNamesAndRefusesMissingPages": 1,
+            "LocalIndexTests.unauthorizedDocumentsCannotAffectScoresOrCrowdOutAllowedResults": 1,
+            "LocalIndexTests.localOnlyUsesTextWhileSemanticCanRecallWithoutSharedTerms": 1,
+            "LocalIndexTests.literalKeywordsSurviveWhenOnlyFillersRemain": 1,
+            "LocalIndexTests.queryUsesSynonymsAndLiteralTermsWithoutExposingLuceneSyntax": 1,
+            "LocalIndexTests.failedBuildKeepsPreviousGenerationAndSuccessfulReplaceClearsOldTerms": 1,
+            "LocalIndexTests.entireBatchIsVisibleEvenDuringConcurrentReplacement": 1,
+            "RedactionTests.valuesAreRecognizedAfterNormalizationAndAreAbsentFromDisplay": 1,
+            "RedactionTests.improperRequestsAndPrivateTopicsStayLocal": 1,
+            "RedactionTests.ordinaryQuestionsMayEnterSubsequentPolicyChecks": 1,
+            "RedactionTests.joinedMaskConcealsNumbersAndCredentialsSplitAcrossParagraphs": 1,
+            "RedactionTests.chunkBoundaryCannotRevealEndOrBeginningOfSplitNumber": 1,
+            "RetrievalComparisonTests.comparesSameReadableCorpusAndSameQuestionsWithAndWithoutVectors": 1,
+            "DestructionFlowTests.receiptsAreBoundToTheOriginalApplicantOrDecisionMakerAndNeverReplay": 1,
+            "DestructionFlowTests.receiptScopesRejectMissingMixedOrDuplicateIdentifiers": 1,
+            "DestructionFlowTests.onlyOwnerCanRetrieveExactVersionAndFailuresNeverCountAsDownloads": 1,
+            "DestructionFlowTests.approvalRequiresIndependentDecisionAndStopsReadsBeforeAnyPhysicalDeletion": 1,
+            "DestructionCleanupTests.authorizationCommitsBeforeIndexThenStorageAndPartialFailureKeepsQuota": 1,
+            "DestructionCleanupTests.deletionBeforeProgressCommitIsRecoveredWithoutSecondApproval": 1,
+            "DestructionCleanupTests.sameVersionCountAndSizeCannotHideChangedHistoricalObject": 1,
+            "DestructionStorageTests.onlyExactRegularObjectCanBeRemovedAndConfirmedAgain": 1,
+            "DestructionStorageTests.replacingRootWithLinkCannotChangeCleanupDestination": 1,
+            "EffectiveDeadlineTests.retentionBoundsFileTimesAndDashboardWithoutChangingApproval": 1,
+            "EffectiveDeadlineTests.invitationAndInspectionFollowRetentionWithoutExtendingTickets": 1,
+            "RoleChangeRaceTests.uploadRoleRemovedDuringScanRejectsPersistence": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksCurrentAndHistoricalDownloads": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksTrashAndFolderCreation": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksManualAccessRequest": 1,
+            "RoleChangeRaceTests.readFirstFinishesBeforeRoleChange": 1,
+            "EnterpriseFlowTests.withdrawalDuringFailedAnswerCannotReportSearchedMissingGeneration": 1,
+            "EnterpriseFlowTests.mixedFolderAndTicketOnlyReaderCannotSendOrRetrieveOutsideTheirScope": 1,
+            "EnterpriseFlowTests.officeSearchRequiresBothPermissionsAndRechecksOnSourceLookup": 1,
+            "EnterpriseFlowTests.earlierRetentionEndsOnlyOverlongAiReviewsAndCannotReviveThem": 1,
+            "EnterpriseFlowTests.roleLossRetiresOnlyAffectedApprovalsAndQueuedRequestsBeforeAnImmediateRestore": 1,
+            "EnterpriseFlowTests.interruptedVectorJobIsRetiredWithoutAutomaticResend": 1,
+            "EnterpriseFlowTests.onlyApprovedOrdinaryScopeMayUseMaskedCloudAndVerifiedCitations": 1,
+            "EnterpriseFlowTests.providerReturningAfterLastGrantIsWithdrawnCannotDeliverAnything": 1,
+            "EnterpriseFlowTests.approvedButNotSentWorkCannotSurviveExpiryTrashAndSameVersionRestore": 1,
+            "EnterpriseFlowTests.recentAndOwnDecisionNeverConfuseAnotherReview": 1,
+            "EnterpriseFlowTests.localSearchRechecksCurrentReaderAndSourceAfterRebuildOrRevocation": 1,
+            "EnterpriseFlowTests.aiReviewIsSeparateAndLockedToFileVersionAndGeneration": 1,
+            "EnterpriseFlowTests.roleImpactRequiresTheExactPendingShareReviews": 1,
+            "EnterpriseFlowTests.removingTheLastShareGrantClearsClaimedTicketsOnce": 1,
+            "EnterpriseFlowTests.escalatingVersionEndsDirectAndInvitedAccessTogether": 1,
+            "EnterpriseFlowTests.confidentialInvitationRequiresIndependentApprovalAndStillChecksRecipient": 1,
+            "EnterpriseFlowTests.loweringNeedsReviewedSavedVersionAndRecordsReason": 1,
+            "EnterpriseFlowTests.rejectionWithdrawalConflictAndExpiryNeverIssueAnInvitation": 1,
+            "EnterpriseFlowTests.retentionBlocksAtDeadlineAndArchivesOnceEvenAfterTrash": 1,
+            "EnterpriseFlowTests.downloadsCombineThreeSourcesAndPreserveIndependentAlertHistory": 1,
+            "EnterpriseFlowTests.sensitiveThresholdUsesRollingTimeAndSeparatesAccounts": 1,
+            "EnterpriseFlowTests.delegatedApprovalCannotCrossARevocationOrAContentChange": 1,
+            "EnterpriseFlowTests.expiredFormsLosePasswordsExactlyOnceBeforeOrAfterARevision": 1,
+            "EnterpriseFlowTests.retentionDeadlineWhileCheckingPasswordCannotSpendAClaim": 1,
+            "EnterpriseFlowTests.sensitiveShareNeedsAReachableInboxAtSubmissionAndDecision": 1,
+            "EnterpriseFlowTests.exactFileReviewNumberLinksOnlyThisDecisionAndKeepsCommentsPrivate": 1,
+            "SessionAuthenticationTests.keepsFrameworkModeHealthOnly": 1,
+            "ContentClassifierTests.rejectsUnsupportedAndIncompleteInputsWithoutGuessingPublic": 1,
+            "ContentClassifierTests.appliesRuleFloorWithoutReportingNumbersOrInventingScores": 1,
+            "ContentClassifierTests.keepsStructuredChecksWhenModelIsUnavailable": 1,
+            "ContentClassifierTests.distinguishesWagesFromRecruitmentAndWinningPricesFromSealedBids": 1,
+            "ContentClassifierTests.choosesTheHighestSupportedLevelAcrossIndependentSignals": 1,
+            "ContentClassifierTests.retainsFourControlledFixtureLevels": 1,
+            "ContentClassifierTests.measuresRulesModelAndCombinationOnDisjointSyntheticGroups": 1,
+            "RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials": 1,
+            "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier": 1,
+            "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs": 1,
+            "RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials": 1,
+            "ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles": 1,
+            "FileWorkflowTests.remainingAccessShowsOnlyMyInvitations": 1,
+            "ContentSecurityTests.enforcesMemberAccessSummaryContract": 1,
+            "ContentSecurityTests.verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges": 1,
+            "ContentSecurityTests.followsOneApplicationFromUploadThroughRevocationAndAudit": 1,
+            "ContentSecurityTests.tracksExactPagesAndVersionForBothReadPaths": 1,
+            "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent": 3,
+            "ContentSecurityTests.restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources": 1,
+            "FileWorkflowTests.verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles": 1,
+            "ContentSecurityTests.designatedNoticesArePrivateMinimalAndPaged": 1,
+            "ContentSecurityTests.requestNoticeTracksVersionSubmissionAndIndependentGrants": 1,
+            "FileWorkflowTests.noticeConsumptionAndAuditRollbackTogether": 1,
+            "FileWorkflowTests.concurrentApproversCanIssueOnlyOneGrant": 1,
+            "FileWorkflowTests.approvalWaitsForCommittedReviewerChange": 1,
+            "ContentSecurityTests.approvalReconfirmsChangedScope": 3,
+            "ContentSecurityTests.approvalRequiresExplicitValidScopeButRejectionDoesNot": 1,
+            "IntegrityLifecycleTests.trashEndsPendingChecksBeforeRestore": 1,
+            "IntegrityLifecycleTests.historicalRecheckRepairsOnlyBoundVersion": 1,
+            "IntegrityLifecycleTests.measuresDigestWithoutBackfillingLegacyTasks": 1,
+            "FileWorkflowTests.concurrentUploadsCannotReserveTheSameQuota": 1,
+            "FileWorkflowTests.slowScanDoesNotBlockReplacementOrOverwriteWinner": 1,
+            "FileWorkflowTests.trashUsesOneInstantForGrantExpiry": 1,
+            "FileWorkflowTests.serializesWritersAndCleansUpRollback": 1,
+            "MySqlFoundationTests.versionsStorageEngineAndAuditPrivilegesMatchLocalDesign": 1,
+            "MySqlFoundationTests.writesApprovalAndAuditWithinOneRollbackableTransaction": 1,
+            "ContentSecurityTests.exportsOnlyPermittedAuditColumnsWithAnIndependentCapability": 1,
+            "ContentSecurityTests.limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure": 1,
+            "ApiEventFilterTests.switchesDayAtMidnightAndLimitsColumns": 1,
+            "WorkflowQueriesTests.bindsPunctuationAsTextAndRestrictsQueryOptions": 1,
+            "RevocationRaceTests.exhaustedTicketOnlyEndsWithCommittedReplacement": 1,
+            "RevocationRaceTests.revokeFirstDeniesWaitingDownload": 1,
+            "RevocationRaceTests.downloadFirstRetainsItsAuditedGrant": 1,
+            "RevocationRaceTests.slowPreviewDoesNotBlockAnotherFile": 1,
+            "RevocationRaceTests.independentInvitationSurvivesDirectRevoke": 1,
+            "FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads": 1,
+            "ShareAuthorityTests.contiguousGrantsPreserveEarlierInvitations": 1,
+            "ShareAuthorityTests.interruptedGrantsEndEarlierInvitations": 1,
+            "IntervalCoverageTest.exhaustiveHistoriesMatchPointwiseReference": 1,
+            "ContentSecurityTests.shareConfirmationAndReceiptUseOnlyOwnOperation": 1,
+            "ShareCreationTests.shareChecksAuthorityAndVersionBeforeWriting": 1,
+            "ShareCreationTests.sameOperationCreatesOnlyOneInvitationAndNeverReplaysLink": 1,
+            "ShareCreationTests.filteredPagesMatchListingsAcrossOwnershipChanges": 1,
+            "FileWorkflowTests.creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap": 1,
+            "FileWorkflowTests.roleGrantChangesTakeEffectAndDoNotReviveOldShares": 1,
+            "ContentSecurityTests.versionsKeepDirectRightsButRetireInvitationsAndPendingWork": 1,
+            "ContentSecurityTests.independentGrantClosesOriginalAndKeepsInvitationIndependent": 1,
+            "FileWorkflowTests.removedMemberCannotReceiveInFlightAnswer": 1,
+            "FileWorkflowTests.unpublishedSourceDiscardsInFlightCitations": 1,
+            "HutbKnowledgeServiceTests.cannotReturnASourceOutsideTheReadableSnapshots": 1,
+            "HutbKnowledgeServiceTests.changedSourceStopsTheModelBeforePublicationRecheck": 1,
+            "FileWorkflowTests.clamAvBlocksTestMarkerWithoutChangingStorageOrVersion": 1,
+            "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused": 2,
+            "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples": 4,
+            "LocalTextClassificationTests.acceptsOnlyOneCompleteBoundedLabel": 1
+          }
+        },
+        "https": {
+          "tests": 5,
+          "requiredMethods": 5,
+          "requiredRuns": 5,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SecurityTransportDrill.deliversOnlyThroughTrustedHttps": 1,
+            "SecurityTransportDrill.demoAccountsAndSessionsKeepOnlyProtectedValues": 1,
+            "SecurityTransportDrill.matchesDownloadResultsToBusinessAuditAcrossRevocation": 1,
+            "SecurityTransportDrill.onlyConfiguredFixtureIdentifiersAreAccepted": 1,
+            "SecurityTransportDrill.peopleProjectionExposesOnlyThreeRequiredFields": 1
+          }
+        }
+      },
+      "seconds": 85.31
+    },
+    {
+      "name": "scan-examples",
+      "status": "passed",
+      "evidence": {
+        "methods": 2,
+        "cleaned": true
+      },
+      "seconds": 23.0
+    },
+    {
+      "name": "scan-transport",
+      "status": "passed",
+      "evidence": {
+        "methods": 1,
+        "cleaned": true
+      },
+      "seconds": 23.04
+    },
+    {
+      "name": "examples",
+      "status": "passed",
+      "evidence": {
+        "methods": 6,
+        "cleaned": true,
+        "operations": {
+          "changeHutbReadMembership": {
+            "200": 2,
+            "403": 1
+          },
+          "changePassword": {
+            "204": 1,
+            "400": 1,
+            "401": 1
+          },
+          "createAcl": {
+            "201": 1
+          },
+          "createFolder": {
+            "403": 1
+          },
+          "createShare": {
+            "201": 1,
+            "403": 1
+          },
+          "decideAccessRequest": {
+            "403": 1
+          },
+          "deleteAcl": {
+            "204": 1,
+            "403": 1
+          },
+          "getAccessRequest": {
+            "200": 2,
+            "404": 1
+          },
+          "getAlert": {
+            "403": 1
+          },
+          "getAuditSummary": {
+            "200": 1,
+            "403": 1
+          },
+          "getFileCapabilities": {
+            "200": 1,
+            "401": 1
+          },
+          "getProfile": {
+            "200": 3
+          },
+          "getShare": {
+            "200": 2,
+            "404": 1
+          },
+          "inspectShareLink": {
+            "200": 1,
+            "410": 1
+          },
+          "listAcl": {
+            "200": 1,
+            "403": 1
+          },
+          "listDirectoryUsers": {
+            "403": 1
+          },
+          "listHutbManagement": {
+            "200": 1
+          },
+          "listKnowledgeBases": {
+            "200": 1,
+            "401": 1
+          },
+          "listReadableKnowledgeTopics": {
+            "200": 1
+          },
+          "listShares": {
+            "200": 1,
+            "403": 1
+          },
+          "listTrash": {
+            "403": 1
+          },
+          "loadLocalClassificationFixture": {
+            "404": 1
+          },
+          "publishHutbSourceVersion": {
+            "200": 1,
+            "403": 1
+          },
+          "redeemShareLink": {
+            "403": 1,
+            "410": 1
+          },
+          "requestAccess": {
+            "201": 1,
+            "404": 1
+          },
+          "revokeShare": {
+            "204": 1,
+            "404": 1
+          },
+          "revokeShareInvitation": {
+            "204": 1,
+            "404": 1
+          },
+          "searchCampusWebPages": {
+            "200": 1,
+            "404": 1
+          },
+          "setFavorite": {
+            "204": 1,
+            "403": 2
+          },
+          "suggestFileClassification": {
+            "404": 1
+          },
+          "summarizeCampusWebPages": {
+            "200": 1,
+            "404": 1
+          },
+          "syncHutbCorpus": {
+            "200": 2,
+            "403": 1
+          },
+          "trashFile": {
+            "204": 1
+          },
+          "uploadFile": {
+            "201": 2
+          }
+        }
+      },
+      "seconds": 28.26
+    },
+    {
+      "name": "privacy",
+      "status": "passed",
+      "evidence": {
+        "tests": 12
+      },
+      "seconds": 0.06
+    },
+    {
+      "name": "operations",
+      "status": "passed",
+      "evidence": {
+        "tests": 19
+      },
+      "seconds": 0.61
+    },
+    {
+      "name": "mock-file-workspace",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 5
+      },
+      "seconds": 15.78
+    },
+    {
+      "name": "mock-sharing-knowledge",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 4
+      },
+      "seconds": 7.6
+    },
+    {
+      "name": "mock-workspace-boundaries",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 7.56
+    },
+    {
+      "name": "mock-role-workspaces",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 6
+      },
+      "seconds": 8.57
+    },
+    {
+      "name": "mock-homepage",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 3.32
+    },
+    {
+      "name": "mock-upload-classification",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "tests": 47
+      },
+      "seconds": 19.21
+    },
+    {
+      "name": "mock-xlsx-comparison",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 4.42
+    },
+    {
+      "name": "mock-share-confirmation",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 21.51
+    },
+    {
+      "name": "mock-history-check",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 5.35
+    },
+    {
+      "name": "mock-request-notices",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 2
+      },
+      "seconds": 3.32
+    },
+    {
+      "name": "mock-level-advice",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 8.16
+    },
+    {
+      "name": "mock-invitations",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 6.65
+    },
+    {
+      "name": "mock-governance",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 4.8
+    },
+    {
+      "name": "mock-file-reviews",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 2
+      },
+      "seconds": 36.17
+    },
+    {
+      "name": "mock-audit-reviews",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 3.16
+    },
+    {
+      "name": "mock-enterprise-search",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 12.44
+    },
+    {
+      "name": "mock-disposal",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 2
+      },
+      "seconds": 31.61
+    },
+    {
+      "name": "mock-ai-reviews",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 2
+      },
+      "seconds": 41.48
+    },
+    {
+      "name": "workspace",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "prepare",
+          "verify"
+        ]
+      },
+      "seconds": 57.24
+    },
+    {
+      "name": "level-evaluation",
+      "status": "passed",
+      "evidence": {
+        "samples": {
+          "train": 90,
+          "validation": 38,
+          "holdout": 80
+        },
+        "holdout": {
+          "rules": {
+            "correct": 8,
+            "lower": 2,
+            "higher": 0,
+            "unavailable": 70,
+            "sensitiveUnavailable": 30,
+            "macroF1": 0.133333
+          },
+          "model": {
+            "correct": 66,
+            "lower": 1,
+            "higher": 0,
+            "unavailable": 13,
+            "sensitiveUnavailable": 9,
+            "macroF1": 0.888283
+          },
+          "combined": {
+            "correct": 74,
+            "lower": 0,
+            "higher": 0,
+            "unavailable": 6,
+            "sensitiveUnavailable": 2,
+            "macroF1": 0.960499
+          }
+        }
+      },
+      "seconds": 3.28
+    },
+    {
+      "name": "enterprise-browser",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "enterprise"
+        ],
+        "syntheticOnly": true
+      },
+      "seconds": 37.28
+    },
+    {
+      "name": "hybrid",
+      "status": "passed",
+      "evidence": {
+        "modelMode": "ISOLATED",
+        "phases": [
+          "hybrid",
+          "hybrid_restart"
+        ],
+        "workflowChecks": 20,
+        "workflowCallbacks": 10,
+        "lateResponse": 404,
+        "documentRequests": [
+          1,
+          0
+        ],
+        "answerRequests": [
+          2,
+          1
+        ],
+        "storage": {
+          "provider": "MINIO",
+          "objects": 1,
+          "ciphertextBytes": 82,
+          "anonymousRead": 403,
+          "localCopies": 0
+        },
+        "verifiedWithdraw": true,
+        "cleanupVerified": true
+      },
+      "seconds": 71.03
+    },
+    {
+      "name": "dify-lifecycle",
+      "status": "passed",
+      "evidence": {
+        "starts": 2,
+        "rotated": true,
+        "normalCleanup": true,
+        "interruptedCleanup": true,
+        "unrelatedPreserved": true
+      },
+      "seconds": 75.46
+    },
+    {
+      "name": "gateway",
+      "status": "passed",
+      "evidence": {
+        "tls": [
+          "TLSv1.3"
+        ],
+        "requests": 40,
+        "storage": {
+          "ciphertextBytes": 1150016,
+          "objects": 1,
+          "provider": "LOCAL"
+        },
+        "apiEventsByStatus": {
+          "200": 18,
+          "201": 5,
+          "204": 3,
+          "400": 1,
+          "401": 7,
+          "403": 5,
+          "410": 1
+        },
+        "downloadAudits": 4,
+        "frontendSha256": "2400611700a7dbbd2b965c082bf231983449afd750ae349e54b1654e5342d7f7",
+        "gatewaySha256": "0757ea1665fbcd60a3cc18db280bc8bba988e92e41ade8f9d2b85253df6b4f6c",
+        "cleanupVerified": true
+      },
+      "seconds": 48.15
+    },
+    {
+      "name": "minio",
+      "status": "passed",
+      "evidence": {
+        "localVersions": 1,
+        "minioVersions": 3,
+        "clearedVersions": 3,
+        "methods": {
+          "MinioStorageDrill.seedLocalVersion": 1,
+          "MinioStorageDrill.writePrivateVersionsAndRollback": 1,
+          "MinioStorageDrill.reportOutageWithoutFallback": 1,
+          "MinioStorageDrill.verifyRestartMissingDamageAndRepair": 1,
+          "MinioStorageDrill.verifyApprovedMixedDestruction": 1
+        },
+        "serverRelease": "RELEASE.2025-10-15T17-29-55Z"
+      },
+      "seconds": 48.48
+    },
+    {
+      "name": "gateway-minio",
+      "status": "passed",
+      "evidence": {
+        "tls": [
+          "TLSv1.3"
+        ],
+        "requests": 40,
+        "storage": {
+          "anonymousRead": 403,
+          "ciphertextBytes": 1150016,
+          "localCopies": 0,
+          "objects": 1,
+          "provider": "MINIO"
+        },
+        "apiEventsByStatus": {
+          "200": 18,
+          "201": 5,
+          "204": 3,
+          "400": 1,
+          "401": 7,
+          "403": 5,
+          "410": 1
+        },
+        "downloadAudits": 4,
+        "frontendSha256": "2400611700a7dbbd2b965c082bf231983449afd750ae349e54b1654e5342d7f7",
+        "gatewaySha256": "bf176c36a0a0652e03866c73dfa342f7dd0c39a8803b01e8fad8698d529d6f89",
+        "cleanupVerified": true
+      },
+      "seconds": 44.02
+    },
+    {
+      "name": "enterprise-cold",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          {
+            "dify": false,
+            "asset": true,
+            "guest": 401,
+            "health": "UP",
+            "store": true
+          },
+          {
+            "dify": true,
+            "asset": true,
+            "guest": 401,
+            "health": "UP",
+            "store": true
+          }
+        ],
+        "reused": true,
+        "enterpriseAccounts": 5,
+        "cleaned": true,
+        "repeatedEntry": true
+      },
+      "seconds": 115.96
+    },
+    {
+      "name": "catalog",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "catalog",
+          "knowledge"
+        ]
+      },
+      "seconds": 32.69
+    },
+    {
+      "name": "model",
+      "status": "passed",
+      "evidence": {
+        "mysql": "8.4.13",
+        "apiEventsByStatus": {
+          "200": 10,
+          "400": 3,
+          "401": 2,
+          "403": 4
+        },
+        "regression": {
+          "tests": 392,
+          "requiredMethods": 143,
+          "requiredRuns": 151,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SearchWorkerReloadTests.pendingReviewRemainsVisibleDuringBackoffAndClosesOnlyOnExhaustion": 1,
+            "SearchWorkerReloadTests.partialSnapshotStaysLocalEvenIfLastDocumentLoadsBeforeRouting": 1,
+            "SearchWorkerReloadTests.unconfiguredBucketPreservesApprovalAndVectorsWithoutServingFragments": 1,
+            "SearchWorkerReloadTests.unconfiguredBucketDoesNotBlockLocalQueueOrPermissionExpiry": 1,
+            "SearchWorkerReloadTests.restoresApprovedVectorsAfterThreeBoundedLocalReadDelays": 1,
+            "SearchWorkerReloadTests.fourthUnreadableReadRequiresExplicitRebuild": 1,
+            "SearchWorkerReloadTests.missingCorruptAndFreshObjectsNeverEnterReloadBackoff": 1,
+            "SearchWorkerReloadTests.waitingApprovalAndVectorJobsCannotBypassReloadDelay": 1,
+            "SearchWorkerReloadTests.withdrawalExpiryAndReplacementRetireTheOldRetry": 1,
+            "CloudProvidersTests.managedProviderStopsWhenSupervisorDiesEvenWithKeysPresent": 1,
+            "CloudProvidersTests.supervisorExitDuringAuthorizationBlocksEveryTransport": 1,
+            "CloudProvidersTests.vectorsMustBeCompleteFiniteAndOrderedByTheirOriginalPositions": 1,
+            "CloudProvidersTests.unsafeTextAndStaleAuthorizationNeverReachAnyModel": 1,
+            "CloudProvidersTests.onlyTheOneTimeCallbackCanSupplyTheExactCitationList": 1,
+            "CloudProvidersTests.malformedOrUnsubstantiatedModelOutputCannotBecomeAnAnswer": 1,
+            "CloudProvidersTests.callbackWaitingForPermissionCannotSendAfterWorkflowAbandonsIt": 1,
+            "CloudProvidersTests.encryptedVectorsRequireTheOriginalVersionGenerationKeyAndExactLength": 1,
+            "DocumentParserTests.utf8HasTraceableOrderedParagraphsAndSentenceOverlap": 1,
+            "DocumentParserTests.neverKeepsSafeLookingPrefixWhenParseIsIncomplete": 1,
+            "DocumentParserTests.onlyCompletePdfTextLayersSupplyPageAndParagraph": 1,
+            "DocumentParserTests.docxCombinesRunsAndRejectsExternalOrAmbiguousParts": 1,
+            "DocumentParserTests.xlsxCombinesSharedAndInlineTextWithoutExposingSheetNameOrEvaluatingFormulas": 1,
+            "DocumentParserTests.pptxUsesDeclaredOrderInsteadOfPhysicalSlideNamesAndRefusesMissingPages": 1,
+            "LocalIndexTests.unauthorizedDocumentsCannotAffectScoresOrCrowdOutAllowedResults": 1,
+            "LocalIndexTests.localOnlyUsesTextWhileSemanticCanRecallWithoutSharedTerms": 1,
+            "LocalIndexTests.literalKeywordsSurviveWhenOnlyFillersRemain": 1,
+            "LocalIndexTests.queryUsesSynonymsAndLiteralTermsWithoutExposingLuceneSyntax": 1,
+            "LocalIndexTests.failedBuildKeepsPreviousGenerationAndSuccessfulReplaceClearsOldTerms": 1,
+            "LocalIndexTests.entireBatchIsVisibleEvenDuringConcurrentReplacement": 1,
+            "RedactionTests.valuesAreRecognizedAfterNormalizationAndAreAbsentFromDisplay": 1,
+            "RedactionTests.improperRequestsAndPrivateTopicsStayLocal": 1,
+            "RedactionTests.ordinaryQuestionsMayEnterSubsequentPolicyChecks": 1,
+            "RedactionTests.joinedMaskConcealsNumbersAndCredentialsSplitAcrossParagraphs": 1,
+            "RedactionTests.chunkBoundaryCannotRevealEndOrBeginningOfSplitNumber": 1,
+            "RetrievalComparisonTests.comparesSameReadableCorpusAndSameQuestionsWithAndWithoutVectors": 1,
+            "DestructionFlowTests.receiptsAreBoundToTheOriginalApplicantOrDecisionMakerAndNeverReplay": 1,
+            "DestructionFlowTests.receiptScopesRejectMissingMixedOrDuplicateIdentifiers": 1,
+            "DestructionFlowTests.onlyOwnerCanRetrieveExactVersionAndFailuresNeverCountAsDownloads": 1,
+            "DestructionFlowTests.approvalRequiresIndependentDecisionAndStopsReadsBeforeAnyPhysicalDeletion": 1,
+            "DestructionCleanupTests.authorizationCommitsBeforeIndexThenStorageAndPartialFailureKeepsQuota": 1,
+            "DestructionCleanupTests.deletionBeforeProgressCommitIsRecoveredWithoutSecondApproval": 1,
+            "DestructionCleanupTests.sameVersionCountAndSizeCannotHideChangedHistoricalObject": 1,
+            "DestructionStorageTests.onlyExactRegularObjectCanBeRemovedAndConfirmedAgain": 1,
+            "DestructionStorageTests.replacingRootWithLinkCannotChangeCleanupDestination": 1,
+            "EffectiveDeadlineTests.retentionBoundsFileTimesAndDashboardWithoutChangingApproval": 1,
+            "EffectiveDeadlineTests.invitationAndInspectionFollowRetentionWithoutExtendingTickets": 1,
+            "RoleChangeRaceTests.uploadRoleRemovedDuringScanRejectsPersistence": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksCurrentAndHistoricalDownloads": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksTrashAndFolderCreation": 1,
+            "RoleChangeRaceTests.roleChangeFirstBlocksManualAccessRequest": 1,
+            "RoleChangeRaceTests.readFirstFinishesBeforeRoleChange": 1,
+            "EnterpriseFlowTests.withdrawalDuringFailedAnswerCannotReportSearchedMissingGeneration": 1,
+            "EnterpriseFlowTests.mixedFolderAndTicketOnlyReaderCannotSendOrRetrieveOutsideTheirScope": 1,
+            "EnterpriseFlowTests.officeSearchRequiresBothPermissionsAndRechecksOnSourceLookup": 1,
+            "EnterpriseFlowTests.earlierRetentionEndsOnlyOverlongAiReviewsAndCannotReviveThem": 1,
+            "EnterpriseFlowTests.roleLossRetiresOnlyAffectedApprovalsAndQueuedRequestsBeforeAnImmediateRestore": 1,
+            "EnterpriseFlowTests.interruptedVectorJobIsRetiredWithoutAutomaticResend": 1,
+            "EnterpriseFlowTests.onlyApprovedOrdinaryScopeMayUseMaskedCloudAndVerifiedCitations": 1,
+            "EnterpriseFlowTests.providerReturningAfterLastGrantIsWithdrawnCannotDeliverAnything": 1,
+            "EnterpriseFlowTests.approvedButNotSentWorkCannotSurviveExpiryTrashAndSameVersionRestore": 1,
+            "EnterpriseFlowTests.recentAndOwnDecisionNeverConfuseAnotherReview": 1,
+            "EnterpriseFlowTests.localSearchRechecksCurrentReaderAndSourceAfterRebuildOrRevocation": 1,
+            "EnterpriseFlowTests.aiReviewIsSeparateAndLockedToFileVersionAndGeneration": 1,
+            "EnterpriseFlowTests.roleImpactRequiresTheExactPendingShareReviews": 1,
+            "EnterpriseFlowTests.removingTheLastShareGrantClearsClaimedTicketsOnce": 1,
+            "EnterpriseFlowTests.escalatingVersionEndsDirectAndInvitedAccessTogether": 1,
+            "EnterpriseFlowTests.confidentialInvitationRequiresIndependentApprovalAndStillChecksRecipient": 1,
+            "EnterpriseFlowTests.loweringNeedsReviewedSavedVersionAndRecordsReason": 1,
+            "EnterpriseFlowTests.rejectionWithdrawalConflictAndExpiryNeverIssueAnInvitation": 1,
+            "EnterpriseFlowTests.retentionBlocksAtDeadlineAndArchivesOnceEvenAfterTrash": 1,
+            "EnterpriseFlowTests.downloadsCombineThreeSourcesAndPreserveIndependentAlertHistory": 1,
+            "EnterpriseFlowTests.sensitiveThresholdUsesRollingTimeAndSeparatesAccounts": 1,
+            "EnterpriseFlowTests.delegatedApprovalCannotCrossARevocationOrAContentChange": 1,
+            "EnterpriseFlowTests.expiredFormsLosePasswordsExactlyOnceBeforeOrAfterARevision": 1,
+            "EnterpriseFlowTests.retentionDeadlineWhileCheckingPasswordCannotSpendAClaim": 1,
+            "EnterpriseFlowTests.sensitiveShareNeedsAReachableInboxAtSubmissionAndDecision": 1,
+            "EnterpriseFlowTests.exactFileReviewNumberLinksOnlyThisDecisionAndKeepsCommentsPrivate": 1,
+            "SessionAuthenticationTests.keepsFrameworkModeHealthOnly": 1,
+            "ContentClassifierTests.rejectsUnsupportedAndIncompleteInputsWithoutGuessingPublic": 1,
+            "ContentClassifierTests.appliesRuleFloorWithoutReportingNumbersOrInventingScores": 1,
+            "ContentClassifierTests.keepsStructuredChecksWhenModelIsUnavailable": 1,
+            "ContentClassifierTests.distinguishesWagesFromRecruitmentAndWinningPricesFromSealedBids": 1,
+            "ContentClassifierTests.choosesTheHighestSupportedLevelAcrossIndependentSignals": 1,
+            "ContentClassifierTests.retainsFourControlledFixtureLevels": 1,
+            "ContentClassifierTests.measuresRulesModelAndCombinationOnDisjointSyntheticGroups": 1,
+            "RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials": 1,
+            "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier": 1,
+            "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs": 1,
+            "RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials": 1,
+            "ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles": 1,
+            "FileWorkflowTests.remainingAccessShowsOnlyMyInvitations": 1,
+            "ContentSecurityTests.enforcesMemberAccessSummaryContract": 1,
+            "ContentSecurityTests.verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges": 1,
+            "ContentSecurityTests.followsOneApplicationFromUploadThroughRevocationAndAudit": 1,
+            "ContentSecurityTests.tracksExactPagesAndVersionForBothReadPaths": 1,
+            "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent": 3,
+            "ContentSecurityTests.restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources": 1,
+            "FileWorkflowTests.verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles": 1,
+            "ContentSecurityTests.designatedNoticesArePrivateMinimalAndPaged": 1,
+            "ContentSecurityTests.requestNoticeTracksVersionSubmissionAndIndependentGrants": 1,
+            "FileWorkflowTests.noticeConsumptionAndAuditRollbackTogether": 1,
+            "FileWorkflowTests.concurrentApproversCanIssueOnlyOneGrant": 1,
+            "FileWorkflowTests.approvalWaitsForCommittedReviewerChange": 1,
+            "ContentSecurityTests.approvalReconfirmsChangedScope": 3,
+            "ContentSecurityTests.approvalRequiresExplicitValidScopeButRejectionDoesNot": 1,
+            "IntegrityLifecycleTests.trashEndsPendingChecksBeforeRestore": 1,
+            "IntegrityLifecycleTests.historicalRecheckRepairsOnlyBoundVersion": 1,
+            "IntegrityLifecycleTests.measuresDigestWithoutBackfillingLegacyTasks": 1,
+            "FileWorkflowTests.concurrentUploadsCannotReserveTheSameQuota": 1,
+            "FileWorkflowTests.slowScanDoesNotBlockReplacementOrOverwriteWinner": 1,
+            "FileWorkflowTests.trashUsesOneInstantForGrantExpiry": 1,
+            "FileWorkflowTests.serializesWritersAndCleansUpRollback": 1,
+            "MySqlFoundationTests.versionsStorageEngineAndAuditPrivilegesMatchLocalDesign": 1,
+            "MySqlFoundationTests.writesApprovalAndAuditWithinOneRollbackableTransaction": 1,
+            "ContentSecurityTests.exportsOnlyPermittedAuditColumnsWithAnIndependentCapability": 1,
+            "ContentSecurityTests.limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure": 1,
+            "ApiEventFilterTests.switchesDayAtMidnightAndLimitsColumns": 1,
+            "WorkflowQueriesTests.bindsPunctuationAsTextAndRestrictsQueryOptions": 1,
+            "RevocationRaceTests.exhaustedTicketOnlyEndsWithCommittedReplacement": 1,
+            "RevocationRaceTests.revokeFirstDeniesWaitingDownload": 1,
+            "RevocationRaceTests.downloadFirstRetainsItsAuditedGrant": 1,
+            "RevocationRaceTests.slowPreviewDoesNotBlockAnotherFile": 1,
+            "RevocationRaceTests.independentInvitationSurvivesDirectRevoke": 1,
+            "FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads": 1,
+            "ShareAuthorityTests.contiguousGrantsPreserveEarlierInvitations": 1,
+            "ShareAuthorityTests.interruptedGrantsEndEarlierInvitations": 1,
+            "IntervalCoverageTest.exhaustiveHistoriesMatchPointwiseReference": 1,
+            "ContentSecurityTests.shareConfirmationAndReceiptUseOnlyOwnOperation": 1,
+            "ShareCreationTests.shareChecksAuthorityAndVersionBeforeWriting": 1,
+            "ShareCreationTests.sameOperationCreatesOnlyOneInvitationAndNeverReplaysLink": 1,
+            "ShareCreationTests.filteredPagesMatchListingsAcrossOwnershipChanges": 1,
+            "FileWorkflowTests.creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap": 1,
+            "FileWorkflowTests.roleGrantChangesTakeEffectAndDoNotReviveOldShares": 1,
+            "ContentSecurityTests.versionsKeepDirectRightsButRetireInvitationsAndPendingWork": 1,
+            "ContentSecurityTests.independentGrantClosesOriginalAndKeepsInvitationIndependent": 1,
+            "FileWorkflowTests.removedMemberCannotReceiveInFlightAnswer": 1,
+            "FileWorkflowTests.unpublishedSourceDiscardsInFlightCitations": 1,
+            "HutbKnowledgeServiceTests.cannotReturnASourceOutsideTheReadableSnapshots": 1,
+            "HutbKnowledgeServiceTests.changedSourceStopsTheModelBeforePublicationRecheck": 1,
+            "FileWorkflowTests.clamAvBlocksTestMarkerWithoutChangingStorageOrVersion": 1,
+            "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused": 2,
+            "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples": 4,
+            "LocalTextClassificationTests.acceptsOnlyOneCompleteBoundedLabel": 1
+          }
+        },
+        "https": {
+          "tests": 5,
+          "requiredMethods": 5,
+          "requiredRuns": 5,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SecurityTransportDrill.deliversOnlyThroughTrustedHttps": 1,
+            "SecurityTransportDrill.demoAccountsAndSessionsKeepOnlyProtectedValues": 1,
+            "SecurityTransportDrill.matchesDownloadResultsToBusinessAuditAcrossRevocation": 1,
+            "SecurityTransportDrill.onlyConfiguredFixtureIdentifiersAreAccepted": 1,
+            "SecurityTransportDrill.peopleProjectionExposesOnlyThreeRequiredFields": 1
+          }
+        }
+      },
+      "seconds": 85.34
+    },
+    {
+      "name": "classification",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "prepare",
+          "verify"
+        ]
+      },
+      "seconds": 33.83
+    },
+    {
+      "name": "flow",
+      "status": "passed",
+      "evidence": {
+        "logout": 5,
+        "audit": 23,
+        "approvals": 2
+      },
+      "seconds": 40.06
+    },
+    {
+      "name": "restore",
+      "status": "passed",
+      "evidence": {
+        "cleaned": true
+      },
+      "seconds": 35.94
+    },
+    {
+      "name": "online",
+      "status": "passed",
+      "evidence": {
+        "restoredVersions": 14,
+        "historicalEvents": 18,
+        "excludedLaterVersions": 34,
+        "revokedDownload": "403 ACL_REVOKED"
+      },
+      "seconds": 40.59
+    },
+    {
+      "name": "journey",
+      "status": "passed",
+      "evidence": {
+        "steps": 26,
+        "routes": 5,
+        "audit": 70,
+        "httpAudit": 68,
+        "backgroundAudit": 2,
+        "cleaned": true,
+        "operations": {
+          "loadLocalClassificationFixture": {
+            "200": 1
+          },
+          "suggestFileClassification": {
+            "200": 1
+          }
+        }
+      },
+      "seconds": 81.51
+    },
+    {
+      "name": "observer",
+      "status": "passed",
+      "evidence": {
+        "accessSummary": {
+          "200": 3,
+          "400": 2,
+          "401": 1,
+          "403": 1,
+          "404": 1
+        },
+        "playwright": "1.65.2",
+        "cleaned": true,
+        "operations": {
+          "changePassword": {
+            "204": 1
+          },
+          "createLoginCaptcha": {
+            "200": 18,
+            "403": 2
+          },
+          "getProfile": {
+            "200": 77,
+            "401": 8,
+            "403": 2
+          },
+          "listAuditEvents": {
+            "200": 35,
+            "403": 4
+          },
+          "listWorkspaceRolePolicies": {
+            "200": 3,
+            "401": 1,
+            "403": 1
+          },
+          "login": {
+            "200": 15,
+            "400": 4,
+            "401": 1,
+            "403": 1
+          },
+          "logout": {
+            "204": 1,
+            "403": 2
+          },
+          "previewWorkspaceRolePolicy": {
+            "200": 20,
+            "400": 1,
+            "403": 2,
+            "409": 1
+          },
+          "refreshSession": {
+            "200": 27,
+            "401": 2,
+            "403": 2
+          },
+          "saveWorkspaceRolePolicy": {
+            "200": 14,
+            "400": 3,
+            "403": 2,
+            "409": 7
+          },
+          "createAcl": {
+            "201": 8,
+            "400": 2,
+            "403": 1,
+            "409": 2,
+            "422": 1
+          },
+          "createFolder": {
+            "201": 7,
+            "409": 1
+          },
+          "createShare": {
+            "201": 4,
+            "400": 2,
+            "403": 1,
+            "409": 2,
+            "422": 2
+          },
+          "decideAccessRequest": {
+            "200": 10,
+            "400": 6,
+            "409": 6,
+            "422": 1
+          },
+          "downloadFile": {
+            "400": 1,
+            "403": 9,
+            "404": 14,
+            "409": 1,
+            "200": 5
+          },
+          "downloadVersion": {
+            "403": 3,
+            "404": 1,
+            "200": 4
+          },
+          "exportAuditEvents": {
+            "400": 2,
+            "403": 2,
+            "200": 1
+          },
+          "folderPath": {
+            "200": 6,
+            "404": 1
+          },
+          "getAccessRequest": {
+            "200": 14
+          },
+          "getAlert": {
+            "200": 1
+          },
+          "getDashboard": {
+            "200": 102,
+            "400": 1,
+            "403": 1
+          },
+          "getFile": {
+            "200": 41,
+            "400": 1,
+            "403": 7,
+            "404": 8,
+            "409": 1
+          },
+          "getFileAccessSummary": {
+            "200": 8,
+            "400": 2,
+            "401": 1,
+            "403": 1,
+            "404": 1
+          },
+          "getFileCapabilities": {
+            "200": 20
+          },
+          "getIntegrityCheck": {
+            "200": 10,
+            "404": 4
+          },
+          "getWorkspaceSummary": {
+            "200": 19,
+            "400": 1,
+            "403": 2
+          },
+          "listAccessRequests": {
+            "200": 45,
+            "400": 8,
+            "403": 2
+          },
+          "listAcl": {
+            "200": 21
+          },
+          "listAlerts": {
+            "200": 1,
+            "403": 1
+          },
+          "listDirectoryUsers": {
+            "200": 15
+          },
+          "listFiles": {
+            "200": 31,
+            "404": 1
+          },
+          "listRequestNotices": {
+            "200": 14,
+            "400": 2,
+            "403": 3
+          },
+          "listShares": {
+            "200": 6,
+            "400": 1
+          },
+          "listTrash": {
+            "200": 4
+          },
+          "listVersions": {
+            "200": 5,
+            "403": 1,
+            "404": 1
+          },
+          "previewFile": {
+            "400": 1,
+            "403": 2,
+            "404": 2,
+            "409": 1,
+            "503": 2,
+            "200": 13
+          },
+          "previewSharedFile": {
+            "503": 1,
+            "200": 8,
+            "410": 2,
+            "403": 1
+          },
+          "requestAccess": {
+            "201": 10,
+            "400": 6,
+            "403": 2,
+            "404": 2,
+            "409": 7
+          },
+          "restoreTrash": {
+            "200": 2,
+            "404": 1,
+            "409": 2
+          },
+          "restoreVersion": {
+            "201": 2,
+            "404": 1
+          },
+          "startIntegrityCheck": {
+            "202": 11,
+            "403": 3,
+            "404": 4,
+            "409": 2
+          },
+          "trashFile": {
+            "404": 1,
+            "409": 1,
+            "204": 1
+          },
+          "updateAlert": {
+            "200": 1,
+            "403": 1,
+            "409": 2
+          },
+          "updateFile": {
+            "200": 2,
+            "400": 1,
+            "404": 1,
+            "409": 3,
+            "422": 1
+          },
+          "uploadFile": {
+            "201": 9,
+            "404": 1,
+            "422": 1,
+            "409": 1
+          },
+          "uploadVersion": {
+            "201": 5,
+            "404": 1,
+            "409": 3,
+            "400": 1
+          },
+          "withdrawAccessRequest": {
+            "200": 1,
+            "404": 1,
+            "409": 1
+          },
+          "assessFileLevel": {
+            "200": 1,
+            "403": 1
+          },
+          "decideAiReview": {
+            "200": 11,
+            "400": 1,
+            "403": 1,
+            "409": 11
+          },
+          "decideFileReview": {
+            "200": 10,
+            "400": 1,
+            "403": 2,
+            "409": 9
+          },
+          "downloadSharedFile": {
+            "200": 4,
+            "403": 1,
+            "410": 4
+          },
+          "getFileRetention": {
+            "200": 1,
+            "404": 1
+          },
+          "getIndexStatus": {
+            "200": 21,
+            "404": 1
+          },
+          "inspectShareLink": {
+            "200": 5,
+            "404": 2,
+            "410": 3,
+            "403": 2
+          },
+          "listAiReviews": {
+            "200": 10,
+            "400": 5,
+            "403": 2
+          },
+          "listArchives": {
+            "200": 5,
+            "403": 1
+          },
+          "listFileReviews": {
+            "200": 11,
+            "400": 2,
+            "403": 2
+          },
+          "listReceivedInvitations": {
+            "200": 8,
+            "403": 2
+          },
+          "queryEnterpriseFiles": {
+            "200": 20,
+            "400": 5,
+            "403": 1,
+            "404": 7,
+            "409": 1
+          },
+          "rebuildIndex": {
+            "202": 1,
+            "404": 1,
+            "409": 1
+          },
+          "redeemShareLink": {
+            "201": 10,
+            "403": 1
+          },
+          "requestAiProcessing": {
+            "200": 15,
+            "400": 1,
+            "404": 1,
+            "409": 2
+          },
+          "requestLevelReview": {
+            "201": 3,
+            "404": 1,
+            "409": 2
+          },
+          "requestShareReview": {
+            "201": 24,
+            "400": 1,
+            "409": 1,
+            "422": 2
+          },
+          "resolveEnterpriseSource": {
+            "200": 2,
+            "404": 4,
+            "409": 1
+          },
+          "setFileRetention": {
+            "200": 8,
+            "400": 1,
+            "404": 1,
+            "409": 1
+          },
+          "withdrawAiReview": {
+            "204": 2,
+            "404": 1,
+            "409": 1
+          },
+          "withdrawFileReview": {
+            "204": 2,
+            "404": 1,
+            "409": 1
+          },
+          "decideDestruction": {
+            "200": 4,
+            "400": 2,
+            "403": 1,
+            "409": 3
+          },
+          "downloadArchive": {
+            "200": 6,
+            "400": 1,
+            "403": 1,
+            "404": 2,
+            "409": 3,
+            "503": 2
+          },
+          "listDestructionReviews": {
+            "200": 26,
+            "400": 34,
+            "403": 5
+          },
+          "requestDestruction": {
+            "200": 6,
+            "400": 1,
+            "403": 1,
+            "404": 1,
+            "409": 1
+          },
+          "retryDestruction": {
+            "202": 1,
+            "400": 1,
+            "404": 1,
+            "409": 3
+          },
+          "deleteAcl": {
+            "204": 3
+          },
+          "getAuditSummary": {
+            "200": 1
+          },
+          "getShare": {
+            "200": 4
+          },
+          "listKnowledgeBases": {
+            "200": 61
+          },
+          "revokeShare": {
+            "204": 1
+          },
+          "revokeShareInvitation": {
+            "204": 2
+          },
+          "setFavorite": {
+            "204": 1
+          },
+          "listReadableKnowledgeTopics": {
+            "200": 4,
+            "404": 5
+          },
+          "askKnowledgeQuestion": {
+            "200": 1,
+            "404": 1
+          },
+          "changeHutbReadMembership": {
+            "200": 1
+          },
+          "getHutbKnowledgeSource": {
+            "200": 1,
+            "404": 3
+          },
+          "listHutbManagement": {
+            "200": 2,
+            "403": 3
+          }
+        }
+      },
+      "seconds": 164.45
+    }
+  ],
+  "inputsSha256": "93f662e6fc526ca2bfd89a39b1da1b6aa4ec05d36308ace41b5ac878a136dc4e",
+  "operationCoverage": {
+    "implemented": 91,
+    "both": 91
+  },
+  "status": "passed",
+  "completedAt": "2026-12-30T23:30:30+00:00"
+}

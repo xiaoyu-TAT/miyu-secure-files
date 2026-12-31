@@ -16,6 +16,7 @@ const paths: Record<string, string> = {
   star: 'M10 2.5 12.4 7.4 17.8 8.2 13.9 12 14.8 17.3 10 14.8 5.2 17.3 6.1 12 2.2 8.2 7.6 7.4Z',
   recent: 'M3 9.3a7.2 7.2 0 1 1 2.2 6M3 5v4.5h4.6M10 6.3v4l3 2',
   more: 'M4 10h.2M10 10h.2M16 10h.2',
+  archive: 'M2.5 3h15v4h-15zM4 7v10h12V7M8 10h4',
   trash: 'M2.8 5.5h14.4M7 5V3h6v2M5 6l.8 11h8.4L15 6M8 8.5v6M12 8.5v6',
   document: 'M5 2.5h6.5l4 4v11H5z M11 3v4h4 M7.5 10.5h5.5m-5.5 3h4',
   download: 'M10 3v10m-4-4 4 4 4-4 M3 13v3h14v-3',

@@ -130,7 +130,7 @@ public class FileAccessPolicy {
 
     /** 先核对文件功能，再锁住有效文件。无管理权时沿用授权列表的拒绝审计，不查询目标成员。 */
     public AclRead requireAclRead(RequestContext call, UUID fileId) {
-        var caller = users.actor(call.actorId());
+        var caller = users.lockForAuthorization(call.actorId());
         if (caller.mayWorkWithFiles()) {
             var file = lockedFile(call, fileId, "ACL_VIEW");
             var observed = time.now();

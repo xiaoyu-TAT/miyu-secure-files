@@ -19,7 +19,7 @@ const campusId = 'hutb-public'
 const employee = { id: randomUUID(), name: '合成成员甲' }
 const secondId = randomUUID()
 const creator = { id: randomUUID(), name: '合成创建者' }
-const source = { id: randomUUID(), name: '合成同名.txt', owner: creator, permissions: ['VIEW', 'SHARE', 'DOWNLOAD'],
+const source = { id: randomUUID(), currentVersionId: randomUUID(), versionNumber:1, name: '合成同名.txt', owner: creator, permissions: ['VIEW', 'SHARE', 'DOWNLOAD'],
   sizeBytes: 12, securityLevel: 'INTERNAL', previewAvailable: true, requestApplicantId: null }
 const papers = Array.from({ length: 15 }, (_, n) => ({
   id: randomUUID(), versionId: randomUUID(), revision: n + 1, title: '合成资料 ' + (n + 1),
@@ -34,6 +34,9 @@ const states = ['EXHAUSTED', 'ACTIVE', 'EXPIRED', 'REVOKED']
 let issued = 0
 let unavailable = false
 let remaining = 1
+// 请求次数和实际扣次分开计。也模拟扣次已提交但响应在传输中丢失的情形，不记录凭证、口令和地址。
+let attempts = 0, inspections = 0
+let claimMode = 'normal'
 const shares = states.map((status, n) => ({
   id: randomUUID(), fileId: source.id, fileName: source.name, status, permission: n === 1 ? 'DOWNLOAD' : 'PREVIEW',
   expiresAt: '2030-01-01T00:00:00Z', usedAccessCount: 1, maxAccessCount: 1, revocationReason: null,
@@ -72,7 +75,8 @@ await context.route('**/*', async route => {
   if (req.isNavigationRequest()) return route.fulfill({ contentType: 'text/html', body: await readFile(resolve(dist, 'index.html')) })
   const send = (json, status = 200) => route.fulfill({ status, json })
   if (path === '/api/v1/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
-  if (path === '/api/v1/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+  if (path === '/api/v1/workspace/request-notices') return send({ items: [], page: 1, size: 5, total: 0 })
+  if (path === '/api/v1/dashboard') return send({ asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
   if (path === '/api/v1/me') return send({ ...creator, email: 'demo@example.invalid',
     permissions: ['MANAGE_FILES','UPLOAD_FILES','REQUEST_ACCESS','USE_KNOWLEDGE'], roleCodes: ['EMPLOYEE'], roleNames: ['教务资料员'], menus: ['FILES','SHARES','CAMPUS_KNOWLEDGE'] })
   if (path === '/api/v1/knowledge-bases') return send([
@@ -83,19 +87,39 @@ await context.route('**/*', async route => {
   if (path === '/api/v1/access-requests') return send({ items: [], page: 1, size: 20, total: 0 })
   if (path === '/api/v1/files/' + source.id) return send(source)
   if (path.startsWith('/api/v1/public/shares/')) {
-    if (path.endsWith('/sessions')) {
+    const claiming = path.endsWith('/sessions')
+    const previewing = path.endsWith('/preview')
+    assert.equal(req.method(), claiming ? 'POST' : 'GET')
+    if (claiming) attempts++
+    else if (!previewing) inspections++
+    if (['EXPIRED', 'EXHAUSTED', 'REVOKED'].includes(claimMode)) {
+      return send({code:'SHARE_UNAVAILABLE', message:claimMode === 'REVOKED' ? '分享已撤销' : '分享当前不可用',
+        details:{status:claimMode}}, 410)
+    }
+    if (claiming) {
+      if (claimMode === 'password') return send({code:'SHARE_PASSWORD_INVALID', message:'分享口令有误'}, 403)
+      if (claimMode === 'timeout') return send({code:'HTTP_ERROR'}, 408)
+      if (claimMode === 'unavailable') return send({code:'HTTP_ERROR'}, 503)
       issued++
       remaining--
-      return send({ accessTicket:randomUUID(), expiresIn:300, validUntil:new Date(Date.now()+300_000).toISOString(),
-        fileName:source.name, permission:'PREVIEW', remainingClaims:remaining, watermark:true })
+      if (claimMode === 'lost') return route.abort('connectionreset')
+      return send({ accessTicket:claimMode === 'incomplete' ? undefined : randomUUID(),
+        expiresIn:300, validUntil:new Date(Date.now()+300_000).toISOString(),
+        fileName:source.name, permission:'PREVIEW', remainingClaims:remaining, watermark:true },
+        claimMode === 'accepted' ? 202 : 201)
     }
-    if (path.endsWith('/preview') && unavailable) return send({code:'PREVIEW_UNAVAILABLE',message:'暂时无法生成预览，请稍后重试。'},503)
-    if (path.endsWith('/preview')) return route.fulfill({contentType:'image/svg+xml',
+    if (previewing && unavailable) return send({code:'PREVIEW_UNAVAILABLE',message:'暂时无法生成预览，请稍后重试。'},503)
+    if (previewing) return route.fulfill({contentType:'image/svg+xml',
       body:'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="30" height="30" fill="green"/></svg>'})
-    return send({status:'ACTIVE',audience:'INVITED', passwordRequired:false,
+    if (claimMode === 'inspectionFailed') return send({code:'HTTP_ERROR', message:'暂时无法核对邀请。'}, 503)
+    return send({status:'ACTIVE',audience:'INVITED', passwordRequired:claimMode === 'password',
       expiresAt:new Date(Date.now()+3600_000).toISOString(),remainingClaims:remaining})
   }
-  if (path === '/api/v1/shares' && req.method() === 'POST') return send({ url: origin + '/s#' + randomUUID() }, 201)
+  if (path === '/api/v1/shares' && req.method() === 'POST') {
+    assert.equal(req.postDataJSON().expectedCurrentVersionId, source.currentVersionId)
+    assert(req.postDataJSON().operationId)
+    return send({ id:randomUUID(), fileId:source.id, url: origin + '/s#' + 'A'.repeat(43) }, 201)
+  }
   if (path === '/api/v1/shares') {
     const state = url.searchParams.get('status')
     const items = shares.filter(share => !state || share.status === state)
@@ -166,9 +190,9 @@ async function ask(value) {
   await btn('提问').click()
 }
 /** 进入目标页面，等合成会话恢复后才操作分享、来源或成员控件。 */
-async function open(path) {
+async function open(path, ready = btn('退出登录')) {
   await page.goto(origin + path)
-  await btn('退出登录').waitFor()
+  await ready.waitFor()
 }
 
 try {
@@ -176,6 +200,7 @@ try {
   const rows = page.getByRole('region', { name: '分享记录' }).getByRole('listitem')
   await rows.nth(3).waitFor()
   assert.match(await rows.nth(0).innerText(), /合成成员甲/)
+  await rows.nth(0).locator('summary').click()
   assert.match(await rows.nth(0).innerText(), new RegExp(secondId))
   assert.match(await rows.nth(1).innerText(), /邀请已撤销/)
   assert.match(await rows.nth(1).innerText(), /允许下载/)
@@ -215,7 +240,8 @@ try {
   await create.getByRole('checkbox', { name: employee.name }).check()
   await create.getByLabel('最多领取次数').fill('1')
   await btn('创建分享', create).click()
-  await create.getByText(/请自行将链接发给合成成员甲/).waitFor()
+  await create.getByText(/收件人\s*合成成员甲/).waitFor()
+  await create.getByText(/请收件人先查“收到的邀请”。如果没有这个入口，请现在复制链接单独转交/).waitFor()
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
     configurable: true, value: { writeText: async () => { throw new Error('模拟剪贴板不可用') } },
   }))
@@ -247,16 +273,131 @@ try {
       document.dispatchEvent(new Event('visibilitychange'))
       Date.now = now
     })
-    await page.getByRole('alert').filter({hasText:claims === 1 ? '领取次数已用尽' : '需要继续时请重新领取'}).waitFor()
+    await page.getByRole('alert').filter({hasText:claims === 1 ? '领取次数已用尽' : '本次访问已到期。请重新检查邀请'}).waitFor()
     assert.equal(await page.locator('.preview-image').count(),0)
     assert.equal(issued, before+1)
-    if (claims === 1) assert.equal(await btn('领取访问权限').count(),0)
+    assert.equal(await btn('领取访问权限').count(),0)
+    if (claims === 1) assert.equal(await btn('重新检查邀请').count(),0)
     else {
+      // 会话结束后即使上次还有余量，也要先读一次最新邀请，不能据旧时间和次数直接重领。
+      const beforeRead = inspections
+      await btn('重新检查邀请').click()
+      await btn('领取访问权限').waitFor()
+      assert.equal(inspections, beforeRead + 1)
+      assert.equal(issued, before + 1)
       await btn('领取访问权限').click()
       await btn('预览分享文件').waitFor()
       assert.equal(issued,before+2)
     }
   }
+  // 领取是写入。网络中断、超时、代理故障、仅受理和不完整的回执均只能进入只读核对。
+  const inbox = page.getByRole('region', { name:'受邀分享' })
+  // 手机布局默认收起侧栏。以登录完成后才挂载的收件区作为入口标志，保留桌面用例的退出按钮断言。
+  const openInbox = () => open('/s#' + randomUUID(), inbox)
+  const claim = btn('领取访问权限', inbox)
+  const recheck = btn('核对邀请', inbox)
+  const outcome = value => inbox.getByRole('alert').filter({hasText:value})
+  const viewport = page.viewportSize()
+  await page.setViewportSize({ width:320, height:844 })
+  for (const branch of ['lost','timeout','unavailable','accepted','incomplete']) {
+    claimMode = branch
+    remaining = 2
+    const before = attempts
+    await openInbox()
+    await claim.click()
+    await outcome('可能已用去一次机会').waitFor()
+    assert.equal(attempts, before + 1)
+    assert.equal(await claim.count(), 0)
+    assert.equal(await btn('预览分享文件').count(), 0)
+    assert.equal(await inbox.getByText(/上次核对时剩余/).count(), 0)
+    assert(await inbox.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    assert(await recheck.evaluate(el => el === document.activeElement))
+    if (branch === 'lost') {
+      // 核对本身失败，仍可重查，不能回到已过时的领取表单。
+      claimMode = 'inspectionFailed'
+      await recheck.click()
+      await outcome('暂时无法核对邀请').waitFor()
+      assert.equal(await claim.count(), 0)
+    }
+    const reads = inspections
+    claimMode = 'normal'
+    await recheck.click()
+    await outcome('再次领取成功会另计一次').waitFor()
+    await inbox.getByText('上次核对时剩余 ' + remaining + ' 次领取机会，所有收件人共用。').waitFor()
+    assert.equal(inspections, reads + 1)
+    assert.equal(attempts, before + 1)
+    assert(await outcome('再次领取成功会另计一次').evaluate(el => el === document.activeElement))
+    if (branch === 'lost') {
+      assert.equal(remaining, 1)
+      await claim.click()
+      await btn('预览分享文件').waitFor()
+      assert.equal(attempts, before + 2)
+      assert.equal(remaining, 0)
+      assert.equal(await outcome('再次领取成功会另计一次').count(), 0)
+    }
+  }
+  // 口令只在合成页面内随机生成。检查输入是否清空与聚焦，不取出口令值。
+  claimMode = 'password'
+  remaining = 1
+  await openInbox()
+  const password = inbox.getByLabel('分享口令', {exact:true})
+  const enterPassword = () => password.evaluate(el => {
+    el.value = crypto.randomUUID()
+    el.dispatchEvent(new Event('input', {bubbles:true}))
+  })
+  const prior = attempts
+  await enterPassword()
+  await claim.click()
+  await outcome('本次未扣领取次数').waitFor()
+  assert(await password.evaluate(el => el.value === '' && el === document.activeElement))
+  assert.equal(await recheck.count(), 0)
+  assert.equal(attempts, prior + 1)
+  assert.equal(remaining, 1)
+  claimMode = 'normal'
+  await enterPassword()
+  await claim.click()
+  await btn('预览分享文件').click()
+  await page.getByRole('img',{name:'分享文件预览'}).waitFor()
+  assert.equal(attempts, prior + 2)
+  assert.equal(remaining, 0)
+  // 最后一次额度可继续预览，若随后收到正式到期拒绝则立即清除图片和入口。
+  claimMode = 'EXPIRED'
+  await btn('预览分享文件').click()
+  await outcome('分享已到期。请联系分享人重新创建邀请。').waitFor()
+  assert.equal(await page.locator('.preview-image').count(), 0)
+  assert.equal(await claim.count(), 0)
+  assert.equal(await btn('预览分享文件').count(), 0)
+  assert.equal(attempts, prior + 2)
+  // 打开时或提交时已无法领取，以及断线后核对发现次数已尽，均不能再展示旧余量。
+  for (const [step, terminal] of [['inspect','EXPIRED'], ['claim','EXHAUSTED'], ['recheck','EXHAUSTED']]) {
+    const before = attempts
+    remaining = 1
+    claimMode = step === 'inspect' ? terminal : 'normal'
+    await openInbox()
+    if (step !== 'inspect') {
+      await claim.waitFor()
+      claimMode = step === 'claim' ? terminal : 'lost'
+      await claim.click()
+      if (step === 'recheck') {
+        await recheck.waitFor()
+        claimMode = terminal
+        await recheck.click()
+      }
+    }
+    await outcome(terminal === 'EXPIRED' ? '分享已到期。请联系分享人重新创建邀请。'
+      : '分享领取次数已用尽。请联系分享人重新创建邀请。').waitFor()
+    assert.equal(await claim.count() + await recheck.count(), 0)
+    assert.equal(await inbox.getByText(/上次核对时剩余/).count(), 0)
+    assert.equal(attempts, before + (step === 'inspect' ? 0 : 1))
+  }
+  // 同属 410 的撤销不能误报为到期或次数耗尽。
+  claimMode = 'REVOKED'
+  await openInbox()
+  await outcome('分享已撤销').waitFor()
+  assert.equal(await outcome('重新创建邀请').count(), 0)
+  assert.equal(await claim.count(), 0)
+  claimMode = 'normal'
+  await page.setViewportSize(viewport)
   console.log('分享控件通过：同名文件、部分目录、终止状态、次数用尽的两种撤销、取消及手动交付。')
 
   await open('/knowledge/' + campusId)

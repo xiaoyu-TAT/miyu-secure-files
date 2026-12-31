@@ -1,12 +1,16 @@
 package com.miyu.backend.service;
 
 import com.miyu.backend.ai.classification.ClassificationSuggestion;
+import com.miyu.backend.ai.classification.ContentClassifier;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.pojo.dto.RequestContext;
 
-/** 为上传者提供合成样例的分级建议，最终密级由用户确认。 */
+/** 为上传者提供本机文件与合成样例的分级建议，最终密级由用户确认。 */
 public interface ClassificationService {
+    /** 对待上传文件给出本机建议，未形成正式版本，不得授权或产生下载凭证。 */
+    ContentClassifier.Assessment assess(RequestContext call, String name, byte[] bytes);
+
     /** 读取固定场景的演示结果并记录状态。 */
     ClassificationSuggestion suggestClassification(RequestContext call, LocalClassificationDemo.Sample sample);
 

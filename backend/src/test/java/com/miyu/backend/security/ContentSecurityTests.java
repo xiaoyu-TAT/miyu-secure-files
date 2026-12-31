@@ -54,6 +54,7 @@ import org.springframework.test.context.transaction.BeforeTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import jakarta.servlet.Filter;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
@@ -70,12 +71,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 五个文件正文入口的权限与审计验收。先由业务服务准备合成文件、授权和分享，
- * 再通过 MockMvc 走实际拦截器、会话、控制器与 MySQL，逐请求比对响应和审计。
+ * 再通过 MockMvc 走实际 Spring Security 过滤链、会话、控制器与 MySQL，逐请求比对响应和审计。
  * 测试只模拟安全连接标志和业务时间，TLS 协商另由本机 HTTPS 验收。
  */
 @EnabledIfEnvironmentVariable(named = "MIYU_TEST_MYSQL", matches = "true")
 @ActiveProfiles({"mysql", "https"})
-@SpringBootTest(properties = {"server.ssl.enabled=false", "miyu.https.demo=false"})
+// 本套件有独立的密钥和存储目录。不要让缓存的 Spring 上下文异步处理其他套件的文件。
+@SpringBootTest(properties = {"server.ssl.enabled=false", "miyu.https.demo=false", "miyu.search.delay-ms=3600000"})
 @Transactional
 class ContentSecurityTests {
     private static final String IP = "127.0.0.1";
@@ -92,6 +94,7 @@ class ContentSecurityTests {
     @Autowired JdbcClient db;
     @Autowired LocalSessions sessions;
     @Autowired FileService files;
+    @Autowired com.miyu.backend.service.LifecycleService lifecycle;
     @Autowired private AccessRequestService accessRequests;
     @Autowired private ApprovalService approvalService;
     @Autowired ShareService shares;
@@ -162,7 +165,9 @@ class ContentSecurityTests {
             String role = id.equals(approver) ? "ADMIN" : id.equals(auditor) ? "AUDITOR" : "EMPLOYEE";
             fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, ?)").params(id.toString(), role).update();
         }
-        http = MockMvcBuilders.webAppContextSetup(context).build();
+        // 手工构造 MockMvc 不会自动注册容器过滤器。与真实入口共用认证链，缺少该 Bean 时验收失败。
+        http = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
     }
 
     /** 清除本轮单独建立的合成账号，防止后续用例继承身份状态。 */
@@ -362,6 +367,127 @@ class ContentSecurityTests {
         send(member, get(path), 403);
     }
 
+    /** 待办只含收件人识别交接所需的字段。页面外的排序、越界与越权请求均经过真实控制器。 */
+    @Test
+    void designatedNoticesArePrivateMinimalAndPaged() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var member = login(reader);
+        var sender = login(owner);
+        String path = "/api/v1/workspace/request-notices";
+        http.perform(get(path).secure(true)).andExpect(status().isUnauthorized());
+        send(login(auditor), get(path), 403);
+        send(member, get(path).param("size", "101"), 400);
+        send(member, get(path).param("page", "0"), 400);
+        files.upload(call(owner), "未指定的合成文件.txt", BODY, "INTERNAL", null);
+        var first = files.upload(call(owner), "文件甲合成名称.txt", BODY, "CONFIDENTIAL", reader);
+        var second = files.upload(call(owner), "文件乙合成名称.txt", BODY, "INTERNAL", reader);
+        // 两笔在同一微秒上传。文件编号只决定并列顺序，不能拿短编号作为提交依据。
+        var ordered = List.of(first.id().toString(), second.id().toString()).stream().sorted().toList();
+        var summary = send(member, get("/api/v1/dashboard"), 200);
+        assertThat(summary.path("availableRequests").asLong()).isEqualTo(2);
+        assertThat(summary.toString()).doesNotContain(first.id().toString(), second.id().toString(), first.name(), second.name());
+        assertThat(send(sender, get(path).param("actorId", reader.toString()), 200).path("total").asLong()).isZero();
+        assertThat(send(member, get("/api/v1/files"), 200).path("total").asLong()).isZero();
+        assertThat(send(member, get("/api/v1/access-requests"), 200).path("total").asLong()).isZero();
+        for (int i = 1; i <= 2; i++) {
+            var result = send(member, get(path).param("size", "1").param("page", Integer.toString(i)), 200);
+            assertThat(result.path("total").asLong()).isEqualTo(2);
+            assertThat(result.path("items").size()).isOne();
+            var row = result.path("items").get(0);
+            assertThat(row.propertyNames()).containsExactlyInAnyOrder("fileId", "versionId", "ownerName", "ownerCode",
+                    "createdAt", "previewAvailable");
+            String expected = ordered.get(i - 1);
+            assertThat(row.path("fileId").asString()).isEqualTo(expected);
+            assertThat(row.path("versionId").asString()).isEqualTo((first.id().toString().equals(expected)
+                    ? first.versionId() : second.versionId()).toString());
+            assertThat(row.path("ownerCode").asString()).matches("M[0-9]{6,}");
+            assertThat(row.path("ownerName").asString()).isEqualTo("合成验收账号");
+            assertThat(row.path("previewAvailable").asBoolean()).isTrue();
+            assertThat(result.toString()).doesNotContain(first.name(), second.name(), owner.toString(), reader.toString(), MARKER);
+        }
+        assertThat(send(member, get(path).param("page","3").param("size","1"), 200).path("items").size()).isZero();
+        send(member, get("/api/v1/files/" + first.id() + "/download"), 403);
+        db.sql("DELETE FROM role_menus WHERE role_id='EMPLOYEE' AND menu_code='FILES'").update();
+        assertThat(send(member, get("/api/v1/dashboard"), 200).path("availableRequests").asLong()).isZero();
+        send(member, get(path), 403);
+        submitNotice(member, first, 403, "FORBIDDEN");
+        db.sql("INSERT INTO role_menus(role_id,menu_code) VALUES ('EMPLOYEE','FILES')").update();
+        assertThat(send(member, get(path), 200).path("total").asLong()).isEqualTo(2);
+        db.sql("DELETE FROM role_permissions WHERE role_id='EMPLOYEE' AND permission_code='REQUEST_ACCESS'").update();
+        send(member, get(path), 403);
+        assertThat(send(member, get("/api/v1/dashboard"), 200).path("availableRequests").asLong()).isZero();
+        submitNotice(member, first, 403, "FORBIDDEN");
+    }
+
+    /** 验证指定入口和备用链接共用同一个待办。旧表单既不能在换版后提交，也不能在撤回、回收或另授后复活。 */
+    @Test
+    void requestNoticeTracksVersionSubmissionAndIndependentGrants() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        var member = login(reader);
+        var supervisor = login(approver);
+        var actor = call(owner);
+        String notices = "/api/v1/workspace/request-notices";
+        var original = files.upload(actor, "老交接.txt", BODY, "INTERNAL", reader);
+        // 显式传入空版本与从普通入口省略版本含义不同。输入失败不得消费本人仍在办理的交接。
+        for (String invalid : List.of("null", "\"\"", "\"1-2-3-4-5\"", "\"不是编号\"", "false", "[]")) {
+            String bad = """
+                    {"permissions":["VIEW"], "reason":"合成用途", "noticeVersionId":%s}
+                    """.formatted(invalid);
+            var rejected = send(member, post("/api/v1/files/" + original.id() + "/access-requests")
+                    .contentType("application/json").content(bad), 400);
+            assertThat(rejected.path("code").asString()).isEqualTo("INVALID_INPUT");
+        }
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isEqualTo(1);
+        var submitted = submitNotice(member, original, 201, null);
+        var requestId = UUID.fromString(submitted.path("id").asString());
+        var duplicate = submitNotice(member, original, 409, "REQUEST_PENDING");
+        assertThat(duplicate.path("details").path("accessRequestId").asString()).isEqualTo(requestId.toString());
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isZero();
+        accessRequests.withdraw(call(reader), requestId);
+        submitNotice(member, original, 409, "STATE_CONFLICT");
+        // 撤回后保留成员经普通入口再次申请的资格，旧确认不能用于新一笔授权。
+        var retry = accessRequests.request(call(reader), original.id(), true, false, "重新核对合成对账单");
+        approvalService.decide(call(approver), retry, false, null, "请补齐合成说明", null, Set.of());
+        submitNotice(member, original, 409, "STATE_CONFLICT");
+        var fallback = files.upload(actor, "备用入口.txt", BODY, "INTERNAL", reader);
+        send(member, post("/api/v1/files/" + fallback.id() + "/access-requests").contentType("application/json").content("""
+                {"permissions":["VIEW","DOWNLOAD"], "reason":"从备用入口申请"}
+                """), 201);
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isZero();
+
+        var changed = files.upload(actor, "待换版.txt", BODY, "INTERNAL", reader);
+        lifecycle.upload(actor, changed.id(), changed.versionId(), changed.name(), BODY, "已更新");
+        submitNotice(member, changed, 409, "VERSION_CHANGED");
+        // 非指定用户即使持有旧的内部编号，仍不能凭错误类型判断版本是否变更。
+        submitNotice(supervisor, changed, 404, "NOT_FOUND");
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isZero();
+        var recovered = files.upload(actor, "待回收.txt", BODY, "INTERNAL", reader);
+        lifecycle.trash(actor, recovered.id(), null);
+        lifecycle.restore(actor, recovered.id(), false, null, null, null);
+        submitNotice(member, recovered, 404, "NOT_FOUND");
+        var grantFile = files.upload(actor, "提前授权.txt", BODY, "INTERNAL", reader);
+        approvalService.grant(actor, grantFile.id(), approver, false, EXPIRY, null);
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isOne();
+        var granted = approvalService.grant(actor, grantFile.id(), reader, false, EXPIRY, null);
+        submitNotice(member, grantFile, 409, "ALREADY_AUTHORIZED");
+        approvalService.revoke(actor, grantFile.id(), granted.id());
+        submitNotice(member, grantFile, 409, "STATE_CONFLICT");
+        assertThat(send(member, get(notices), 200).path("total").asLong()).isZero();
+        assertThat(db.sql("""
+                SELECT COUNT(*) FROM audit_events WHERE actor_id=? AND action='ACCESS_REQUEST_SUBMITTED' AND outcome='SUCCESS'
+                """).param(reader.toString()).query(Long.class).single()).isEqualTo(3);
+    }
+
+    /** 每次按最初所见版本提交。测试只核对业务结果，不把请求、凭证或合成正文写到输出中。 */
+    private JsonNode submitNotice(Client actor, FileInfo target, int statusCode, String code) throws Exception {
+        String body = json.writeValueAsString(java.util.Map.of("permissions", List.of("VIEW"), "reason", "合成申请用途",
+                "noticeVersionId", target.versionId()));
+        var response = send(actor, post("/api/v1/files/" + target.id() + "/access-requests")
+                .contentType("application/json").content(body), statusCode);
+        if (code != null) assertThat(response.path("code").asString()).isEqualTo(code);
+        return response;
+    }
+
     /** 从同一账号查看待办、结果和撤权影响，菜单隐藏后摘要和标题必须同时清空。 */
     @Test
     void remindersFollowCurrentScopeAndKeepDetailOutOfTheSummary() throws Exception {
@@ -376,13 +502,13 @@ class ContentSecurityTests {
         var first = accessRequests.request(call(reader),file.id(),true,false,"合成申请");
         assertThat(send(supervisor,get(path),200).path("pendingReviews").asLong()).isEqualTo(before + 1);
         assertThat(send(member,get(path),200).path("pendingReviews").asLong()).isZero();
-        approvalService.decide(call(approver),first,false,null,"材料不全");
+        approvalService.decide(call(approver),first,false,null,"材料不全", null, Set.of());
         var rejected = send(member,get(path).param("view","DETAIL"),200).path("updates").get(0);
         assertThat(rejected.path("kind").asString()).isEqualTo("REJECTED");
         assertThat(rejected.path("requestId").asString()).isEqualTo(first.toString());
         when(clock.instant()).thenReturn(START.plusSeconds(1));
         var second = accessRequests.request(call(reader),file.id(),true,true,"补齐材料");
-        var grant = approvalService.decide(call(approver),second,true,EXPIRY,null);
+        var grant = approvalService.decide(call(approver),second,true,EXPIRY,null, null, Set.of("VIEW", "DOWNLOAD"));
         var summary = send(member,get(path),200);
         assertThat(summary.path("expiringFiles").asLong()).isOne();
         assertThat(summary.path("recentUpdates").asLong()).isOne();
@@ -642,7 +768,7 @@ class ContentSecurityTests {
         // 令新授权创建时间晚于旧授权，精确推进到两条路径共同的截止时间，不靠等待或实际系统时钟。
         when(clock.instant()).thenReturn(START.plusSeconds(1));
         UUID additional = accessRequests.request(call(reader), file.id(), true, false, "补回查看");
-        var renewed = new Grant(approvalService.decide(call(approver), additional, true, EXPIRY, null, EXPIRY), "VIEW");
+        var renewed = new Grant(approvalService.decide(call(approver), additional, true, EXPIRY, null, EXPIRY, Set.of("VIEW")), "VIEW");
         var expiring = invite("DOWNLOAD");
         expiring.redeem(recipient);
         when(clock.instant()).thenReturn(EXPIRY);
@@ -693,11 +819,11 @@ class ContentSecurityTests {
         String decision = "/api/v1/access-requests/{id}/decisions";
         send(reviewer, post(decision, request).contentType("application/json")
                 .content("""
-                    {"decision":"APPROVE","expiresAt":null}
+                    {"decision":"APPROVE","expectedGrantPermissions":["VIEW","DOWNLOAD"],"expiresAt":null}
                     """), 422);
         var approved = send(reviewer, post(decision, request).contentType("application/json")
                 .content("""
-                    {"decision":"APPROVE"}
+                    {"decision":"APPROVE","expectedGrantPermissions":["VIEW","DOWNLOAD"]}
                     """), 200);
         assertThat(approved.get("status").asString()).isEqualTo("APPROVED");
         String grant = approved.get("aclId").asString();
@@ -725,7 +851,7 @@ class ContentSecurityTests {
         var session = sessions.identity(member.authorization(), false).session();
         file = files.upload(call(owner), "限次领取.txt", BODY, "INTERNAL", reader);
         var share = new Invitation(shares.create(call(owner), new ShareService.Input(file.id(),"INVITED",
-                List.of(reader), "PREVIEW", START.plusSeconds(600), 1, true, null)));
+                List.of(reader), "PREVIEW", START.plusSeconds(600), 1, true, null, files.file(call(owner), file.id()).currentVersionId(), UUID.randomUUID())));
         assertThat(shares.inspect(call(reader), share.link).remainingClaims()).isOne();
         var claimed = shares.redeem(call(reader), session, share.link, null);
         share.ticket = claimed.accessTicket();
@@ -871,7 +997,7 @@ class ContentSecurityTests {
         assertThat(send(inspector, get(review).param("action","DOWNLOAD"), 200).path("total").asInt()).isZero();
 
         // 恰好达到三天上界时入选。撤销后不再显示为即将到期，历史申请仍能检索。
-        var grant = approvalService.decide(call(approver), first, true, START.plusSeconds(3 * 86400), null);
+        var grant = approvalService.decide(call(approver), first, true, START.plusSeconds(3 * 86400), null, null, Set.of("VIEW", "DOWNLOAD"));
         var approved = review + "&status=APPROVED";
         assertThat(send(inspector, get(approved).param("expiresWithinDays","1"), 200).path("total").asInt()).isZero();
         assertThat(send(inspector, get(approved).param("expiresWithinDays","3"), 200).path("total").asInt()).isOne();
@@ -1034,10 +1160,10 @@ class ContentSecurityTests {
         assertThat(send(applicant, get(path), 403).path("details").path("requestOptions").size()).isZero();
         assertThat(submitted.path("downloadRestoresUntil").asString()).isEqualTo(EXPIRY.toString());
         String decision = "/api/v1/access-requests/" + submitted.path("id").asString() + "/decisions";
-        assertThat(send(reviewer, post(decision).contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 409)
+        assertThat(send(reviewer, post(decision).contentType("application/json").content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":[\"VIEW\"]}"), 409)
                 .path("code").asString()).isEqualTo("DOWNLOAD_CONFIRMATION_REQUIRED");
         send(reviewer, post(decision).contentType("application/json")
-                .content("{\"decision\":\"APPROVE\",\"confirmDownloadUntil\":\"" + EXPIRY + "\"}"), 200);
+                .content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":[\"VIEW\"],\"confirmDownloadUntil\":\"" + EXPIRY + "\"}"), 200);
         assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
         when(clock.instant()).thenReturn(EXPIRY);
         send(applicant, get(path), 200);
@@ -1076,7 +1202,7 @@ class ContentSecurityTests {
         assertThat(withdrawn.get("status").asString()).isEqualTo("WITHDRAWN");
         assertThat(withdrawn.path("decidedBy").isNull()).isTrue();
         send(applicant, post(requestPath + "/withdrawal"), 409);
-        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 409);
+        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":[\"VIEW\",\"DOWNLOAD\"]}"), 409);
         requestPath = "/api/v1/access-requests/" + send(applicant, post(path + "/access-requests")
                 .contentType("application/json").content(apply), 201).get("id").asString();
         send(issuer, post(path + "/acl").contentType("application/json").content(form + ",\"expiresAt\":null}"), 422);
@@ -1092,7 +1218,7 @@ class ContentSecurityTests {
         var partial = send(reviewer, get(requestPath), 200);
         assertThat(partial.path("status").asString()).isEqualTo("PENDING");
         assertThat(partial.path("coveredPermissions").get(0).asString()).isEqualTo("VIEW");
-        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 200);
+        send(reviewer, post(requestPath + "/decisions").contentType("application/json").content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":[\"DOWNLOAD\"]}"), 200);
         assertThat(files.download(call(reader), file.id())).isEqualTo(BODY);
         when(clock.instant()).thenReturn(EXPIRY);
         send(applicant, get(path + "/download"), 403);
@@ -1122,7 +1248,7 @@ class ContentSecurityTests {
         assertThat(closed.path("decisionReason").asString()).isEqualTo("已另行授权");
         assertThat(closed.path("decidedBy").isNull()).isTrue();
         send(login(approver), post("/api/v1/access-requests/" + request + "/decisions").contentType("application/json")
-                .content("{\"decision\":\"APPROVE\"}"), 409);
+                .content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":[\"VIEW\",\"DOWNLOAD\"]}"), 409);
         var undo = path + "/acl/" + grant.path("id").asString();
         for (int i = 0; i < 2; i++) {
             http.perform(delete(undo).secure(true).header("Authorization", issuer.authorization())).andExpect(status().is(204));
@@ -1406,6 +1532,111 @@ class ContentSecurityTests {
                 .param(file.id().toString()).query(Integer.class).single()).isOne();
     }
 
+    /** 确认依据来自页面读取的待补动作。无论先前授权消失还是新增，都不能自动改按最新范围批准。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"EXPIRED", "REVOKED", "NEW_GRANT"})
+    void approvalReconfirmsChangedScope(String change) throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成审批范围.txt", BODY, "INTERNAL", reader);
+        UUID id = accessRequests.request(call(reader), file.id(), true, true, "核对并领取合成材料");
+        var reviewer = login(approver);
+        String path = "/api/v1/access-requests/" + id;
+        boolean added = "NEW_GRANT".equals(change);
+        var existing = added ? null : approvalService.grant(call(owner), file.id(), reader, false, EXPIRY, null);
+        JsonNode old = send(reviewer, get(path), 200).path("proposedPermissions");
+        assertThat(old.toString()).isEqualTo(added ? "[\"VIEW\",\"DOWNLOAD\"]" : "[\"DOWNLOAD\"]");
+        if (added) approvalService.grant(call(owner), file.id(), reader, false, EXPIRY, null);
+        else if ("EXPIRED".equals(change)) when(clock.instant()).thenReturn(EXPIRY);
+        else approvalService.revoke(call(owner), file.id(), existing.id());
+
+        String decision = path + "/decisions";
+        String input = "{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":%s}";
+        var denied = send(reviewer, post(decision).contentType("application/json").content(input.formatted(old)), 409);
+        assertThat(denied.path("code").asString()).isEqualTo("GRANT_SCOPE_CHANGED");
+        var updated = send(reviewer, get(path), 200);
+        assertThat(updated.path("status").asString()).isEqualTo("PENDING");
+        var actual = added ? "[\"DOWNLOAD\"]" : "[\"VIEW\",\"DOWNLOAD\"]";
+        assertThat(updated.path("proposedPermissions").toString()).isEqualTo(actual);
+        assertThat(db.sql("SELECT COUNT(*) FROM file_acl WHERE source_access_request_id=?")
+                .param(id.toString()).query(Integer.class).single()).isZero();
+        assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action='ACCESS_REQUEST_APPROVED' AND outcome='SUCCESS'")
+                .param(file.id().toString()).query(Integer.class).single()).isZero();
+
+        // 重读后人工确认，允许相同动作集合的不同顺序。撤权后原回执仍应反映本笔确切的增量。
+        var receipt = send(reviewer, post(decision).contentType("application/json")
+                .content(input.formatted(added ? actual : "[\"DOWNLOAD\",\"VIEW\"]")), 200);
+        assertThat(receipt.path("permissions").size()).isEqualTo(2);
+        assertThat(receipt.path("grantedPermissions").toString()).isEqualTo(actual);
+        assertThat(receipt.path("proposedPermissions").isEmpty()).isTrue();
+        approvalService.revoke(call(owner), file.id(), UUID.fromString(receipt.path("aclId").asString()));
+        var history = send(reviewer, get(path), 200);
+        assertThat(history.path("grantedPermissions").toString()).isEqualTo(actual);
+        assertThat(history.path("grantStatus").asString()).isEqualTo("REVOKED");
+    }
+
+    /** 旧页面和格式错误的确认值不能授权，驳回仍只需有效理由。 */
+    @Test
+    void approvalRequiresExplicitValidScopeButRejectionDoesNot() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成审批确认.txt", BODY, "INTERNAL", reader);
+        UUID id = accessRequests.request(call(reader), file.id(), true, false, "核对材料");
+        String path = "/api/v1/access-requests/" + id + "/decisions";
+        var reviewer = login(approver);
+        send(reviewer, post(path).contentType("application/json").content("{\"decision\":\"APPROVE\"}"), 400);
+        for (var value : List.of("null", "[]", "\"VIEW\"", "[\"VIEW\",\"VIEW\"]", "[\"EDIT\"]")) {
+            send(reviewer, post(path).contentType("application/json")
+                    .content("{\"decision\":\"APPROVE\",\"expectedGrantPermissions\":" + value + "}"), 400);
+        }
+        var receipt = send(reviewer, post(path).contentType("application/json")
+                .content("{\"decision\":\"REJECT\",\"reason\":\"材料不全\"}"), 200);
+        assertThat(receipt.path("status").asString()).isEqualTo("REJECTED");
+        assertThat(receipt.path("grantedPermissions").isEmpty()).isTrue();
+    }
+
+    /** 旧版本与缺字段均不能创建，重试只能使用内部业务编号核对本人结果。 */
+    @Test
+    void shareConfirmationAndReceiptUseOnlyOwnOperation() throws Exception {
+        when(clock.instant()).thenReturn(START);
+        file = files.upload(call(owner), "合成分享确认.txt", BODY, "INTERNAL", reader);
+        var creator = login(owner);
+        var other = login(reader);
+        String path = "/api/v1/shares";
+        String operation = UUID.randomUUID().toString();
+        var fields = new java.util.HashMap<String, Object>();
+        fields.put("fileId", file.id());
+        fields.put("inviteeIds", List.of(reader));
+        fields.put("permission", "PREVIEW");
+        fields.put("audience", "INVITED");
+        fields.put("expiresAt", EXPIRY.toString());
+        fields.put("operationId", operation);
+        send(creator, post(path).contentType("application/json").content(json.writeValueAsBytes(fields)), 400);
+        fields.remove("operationId");
+        fields.put("expectedCurrentVersionId", UUID.randomUUID());
+        send(creator, post(path).contentType("application/json").content(json.writeValueAsBytes(fields)), 400);
+        fields.put("operationId", operation);
+        byte[] stale = json.writeValueAsBytes(fields);
+        send(other, post(path).contentType("application/json").content(stale), 403);
+        assertThat(send(creator, post(path).contentType("application/json").content(stale), 409)
+                .path("code").asString()).isEqualTo("VERSION_CHANGED");
+        assertThat(db.sql("SELECT COUNT(*) FROM file_shares WHERE file_id=?")
+                .param(file.id().toString()).query(Integer.class).single()).isZero();
+        fields.put("expectedCurrentVersionId", file.versionId());
+        byte[] confirmed = json.writeValueAsBytes(fields);
+        var created = send(creator, post(path).contentType("application/json").content(confirmed), 201);
+        assertThat(created.has("url")).isTrue();
+        var duplicate = send(creator, post(path).contentType("application/json").content(confirmed), 409);
+        assertThat(duplicate.path("code").asString()).isEqualTo("SHARE_ALREADY_CREATED");
+        assertThat(duplicate.at("/details/shareId").asString()).isEqualTo(created.path("id").asString());
+        var mine = send(creator, get(path).param("operationId", operation), 200);
+        assertThat(mine.path("total").asInt()).isOne();
+        assertThat(mine.at("/items/0/id").asString()).isEqualTo(created.path("id").asString());
+        assertThat(mine.at("/items/0").has("url") || duplicate.has("url")).isFalse();
+        assertThat(send(other, get(path).param("operationId", operation), 200).path("total").asInt()).isZero();
+        send(creator, get(path).param("operationId", ""), 400);
+        assertThat(db.sql("SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action='SHARE_CREATED' AND outcome='SUCCESS'")
+                .param(file.id().toString()).query(Integer.class).single()).isOne();
+    }
+
     /** 以当前合成身份发起请求，仅读取 JSON 响应，避免输出携带认证信息的请求对象。 */
     private JsonNode send(Client client, AbstractMockHttpServletRequestBuilder<?> request, int expected) throws Exception {
         var response = http.perform(request.secure(true).header("Authorization", client.authorization()))
@@ -1440,13 +1671,13 @@ class ContentSecurityTests {
     /** 将申请提交和审批串起来，供后续用例按授权编号验证撤权行为。 */
     private Grant approve(String permission) {
         UUID request = accessRequests.request(call(reader), file.id(), "VIEW".equals(permission), "DOWNLOAD".equals(permission), "合成访问申请");
-        return new Grant(approvalService.decide(call(approver), request, true, EXPIRY, null), permission);
+        return new Grant(approvalService.decide(call(approver), request, true, EXPIRY, null, null, Set.of(permission)), permission);
     }
 
     /** 按指定动作创建仅供本轮测试领取的收件人分享。 */
     private Invitation invite(String permission) {
         return new Invitation(shares.create(call(owner), new ShareService.Input(file.id(), "INVITED",
-                List.of(reader), permission, EXPIRY, null, true, null)));
+                List.of(reader), permission, EXPIRY, null, true, null, files.file(call(owner), file.id()).currentVersionId(), UUID.randomUUID())));
     }
 
     /** 分享链接、访问票据只用于业务调用，断言和审计关联都使用内部编号。 */

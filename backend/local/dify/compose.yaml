@@ -1,0 +1,143 @@
+# 由 runtime.py 为每次演示生成独立项目名、密钥和回环端口。不要复用其他 Dify 栈。
+# 只运行同步工作流必需的组件。没有 Dify Web、插件、模型供应商、代码沙箱或外部知识库。
+x-private: &private
+  restart: "no"
+  pull_policy: never
+  logging: {driver: "none"}
+  labels: &session_label
+    io.miyu.retrieval.session: "${MIYU_SESSION:?请用 runtime.py 启动}"
+  networks: [workflow]
+  security_opt: [no-new-privileges:true]
+  # 即使启动脚本异常终止，容器也有寿命上限。停机释放内存盘，重建时重新发布工作流。
+  environment: &lifetime
+    SESSION_LIMIT: "14400"
+
+services:
+  database:
+    <<: *private
+    image: postgres:15-alpine
+    mem_limit: 320m
+    environment:
+      <<: *lifetime
+      POSTGRES_USER: workflow
+      POSTGRES_DB: workflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/db
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - exec timeout -k 30 "$$SESSION_LIMIT" docker-entrypoint.sh postgres -c shared_buffers=32MB -c max_connections=30
+    secrets: [db]
+    tmpfs:
+      - /var/lib/postgresql/data:size=224m,mode=0700
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -q -h 127.0.0.1 -U workflow -d workflow"]
+      interval: 2s
+      timeout: 2s
+      retries: 40
+
+  cache:
+    <<: *private
+    image: redis:6-alpine
+    mem_limit: 96m
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        printf 'requirepass %s\nsave ""\nappendonly no\nmaxmemory 48mb\n' "$$(cat /run/secrets/cache)" |
+          exec timeout -k 30 "$$SESSION_LIMIT" docker-entrypoint.sh redis-server -
+    secrets: [cache]
+    tmpfs:
+      - /data:size=16m
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /run/secrets/cache)" redis-cli ping | grep -q PONG']
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  api:
+    <<: *private
+    image: langgenius/dify-api:1.11.3
+    mem_limit: 1344m
+    # 只用启动进程读取 0600 文件，立即降为镜像自带的 dify 用户。密钥不进入 Compose 参数。
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export SECRET_KEY="$$(cat /run/secrets/session)"
+        export DB_PASSWORD="$$(cat /run/secrets/db)"
+        export REDIS_PASSWORD="$$(cat /run/secrets/cache)"
+        export CELERY_BROKER_URL="redis://:$$REDIS_PASSWORD@cache:6379/1"
+        exec setpriv --reuid dify --regid dify --init-groups timeout -k 30 "$$SESSION_LIMIT" /entrypoint.sh
+    secrets: [db, cache, session]
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m,mode=1777
+      - /app/api/storage:size=24m,uid=1001,gid=1001,mode=0700
+    depends_on:
+      database: {condition: service_healthy}
+      cache: {condition: service_healthy}
+    environment:
+      <<: *lifetime
+      MODE: api
+      EDITION: SELF_HOSTED
+      MIGRATION_ENABLED: "true"
+      SERVER_WORKER_AMOUNT: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      LOG_LEVEL: ERROR
+      CHECK_UPDATE_URL: ""
+      ENABLE_OTEL: "false"
+      DB_HOST: database
+      DB_PORT: "5432"
+      DB_USERNAME: workflow
+      DB_DATABASE: workflow
+      REDIS_HOST: cache
+      REDIS_PORT: "6379"
+      STORAGE_TYPE: opendal
+      OPENDAL_SCHEME: fs
+      OPENDAL_FS_ROOT: /app/api/storage
+      SSRF_PROXY_ALL_URL: http://relay:8081
+      SSRF_DEFAULT_MAX_RETRIES: "1"
+      HTTP_REQUEST_MAX_CONNECT_TIMEOUT: "2"
+      HTTP_REQUEST_MAX_READ_TIMEOUT: "15"
+      HTTP_REQUEST_MAX_WRITE_TIMEOUT: "2"
+      HTTP_REQUEST_MAX_TEXT_SIZE: "1024"
+      WORKFLOW_MAX_EXECUTION_TIME: "30"
+      SQLALCHEMY_POOL_SIZE: "5"
+      SQLALCHEMY_MAX_OVERFLOW: "5"
+      SQLALCHEMY_ECHO: "false"
+    healthcheck:
+      test: [CMD, python, -IB, -c, "import http.client as h; c=h.HTTPConnection('127.0.0.1',5001,timeout=2); c.request('GET','/health'); assert c.getresponse().status==200"]
+      interval: 3s
+      timeout: 4s
+      retries: 60
+
+  relay:
+    <<: *private
+    image: langgenius/dify-api:1.11.3
+    mem_limit: 96m
+    read_only: true
+    cap_drop: [ALL]
+    # 只有这一个无数据挂载的标准库进程连接两张网。8081 是内部请求检查口，不发布到主机。
+    networks: [workflow, loopback]
+    ports:
+      - "127.0.0.1:${MIYU_DIFY_PORT:?请指定回环端口}:8080"
+    volumes:
+      - type: bind
+        source: ./relay.py
+        target: /relay.py
+        read_only: true
+        bind: {create_host_path: false}
+    entrypoint: ["/bin/sh", "-ec", 'exec timeout -k 30 "$$SESSION_LIMIT" python -IB /relay.py']
+    depends_on:
+      api: {condition: service_healthy}
+
+networks:
+  workflow: {internal: true, labels: *session_label}
+  loopback: {labels: *session_label}
+
+# 运行时私有目录在仓库外。每种服务仅获得各自需要的随机值。
+secrets:
+  db: {file: "${MIYU_SESSION_DIR:?请用 runtime.py 启动}/db"}
+  cache: {file: "${MIYU_SESSION_DIR:?请用 runtime.py 启动}/cache"}
+  session: {file: "${MIYU_SESSION_DIR:?请用 runtime.py 启动}/session"}

@@ -22,6 +22,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -56,14 +57,9 @@ public class ApprovalServiceImpl implements ApprovalService {
      * 默认 7 天；显式 JSON null 由审批控制器在进入本服务前拒绝。
      */
     @Override
-    public Decision decide(RequestContext call, UUID requestId, boolean approve, Instant expiresAt, String reason) {
-        return decide(call, requestId, approve, expiresAt, reason, null);
-    }
-
-    @Override
     public Decision decide(RequestContext call, UUID requestId, boolean approve, Instant expiresAt, String reason,
-                           Instant confirmDownloadUntil) {
-        Account admin = users.actor(call.actorId());
+                           Instant confirmDownloadUntil, Set<String> expectedGrantPermissions) {
+        Account admin = users.lockForAuthorization(call.actorId());
         if (!admin.permissions().contains("APPROVE_ACCESS")) {
             throw access.deny(call, "ACCESS_DECISION", null, admin.id(), requestId, null, 403, "FORBIDDEN", "NO_GRANT");
         }
@@ -102,6 +98,16 @@ public class ApprovalServiceImpl implements ApprovalService {
                     null, 409, "DOWNLOAD_CONFIRMATION_REQUIRED", "DOWNLOAD_CONFIRMATION_REQUIRED");
         }
 
+        // 只把客户端提交的动作当作核对条件。权限必须由锁内重新计算，不能按客户端的选择直接写入。
+        // 例如主管看到只补下载，期间手工查看权到期，此时新增查看必须重新请主管核对。
+        if (approve) {
+            Set<String> proposed = addView ? (addDownload ? Set.of("VIEW", "DOWNLOAD") : Set.of("VIEW"))
+                    : Set.of("DOWNLOAD");
+            if (!proposed.equals(expectedGrantPermissions)) {
+                throw access.deny(call, "ACCESS_DECISION", request.file(), request.applicant(), requestId,
+                        null, 409, "GRANT_SCOPE_CHANGED", "GRANT_SCOPE_CHANGED");
+            }
+        }
         AccessInput.validateReason(reason, !approve);
         Instant decidedAt = now.toInstant(ZoneOffset.UTC);
         Instant expiry = approve ? calculateExpiry(expiresAt, decidedAt) : null;
@@ -126,7 +132,8 @@ public class ApprovalServiceImpl implements ApprovalService {
     @Override
     public AclView grant(RequestContext call, UUID fileId, UUID subject, boolean download, Instant expiresAt,
                          Instant confirmDownloadUntil) {
-        Account actor = users.actor(call.actorId());
+        // 岗位调整先锁账号。读写同样遵循账号、文件的顺序，持共享锁保留本次决定所依据的岗位。
+        Account actor = users.lockForAuthorization(call.actorId());
         FileRow file = access.lockedFile(call, fileId, "ACL_GRANTED");
         LocalDateTime now = time.now();
         if (!actor.mayWorkWithFiles() || !access.canManage(actor, file, now) || subject.equals(actor.id())
@@ -164,6 +171,8 @@ public class ApprovalServiceImpl implements ApprovalService {
         UUID grant = UUID.randomUUID();
         approvals.grant(grant, new RequestRow(fileId, subject, addView, addDownload, null),
                 actor.id(), null, now, until);
+        // 一旦已另行开通查看权，就不再要求对方申请。以后撤掉授权也不能把原交接重新发一遍。
+        if (addView) requests.finishNotice(file, subject);
         access.audit(call, "ACL_GRANTED", "SUCCESS", fileId, subject, null, grant, null);
         // 全部满足才关闭申请。部分满足的申请仍由审批人决定是否批准其余权限。
         for (var pending : requests.pendingFor(fileId, subject)) {
@@ -178,7 +187,7 @@ public class ApprovalServiceImpl implements ApprovalService {
     /** 撤销只改变指定的直接 ACL 和首次撤销的审计。审批历史和其他授权来源保持独立。 */
     @Override
     public void revoke(RequestContext call, UUID fileId, UUID grantId) {
-        Account caller = users.actor(call.actorId());
+        Account caller = users.lockForAuthorization(call.actorId());
         FileRow file = access.lockedFile(call, fileId, "ACL_REVOKED");
         LocalDateTime observedAt = time.now();
         if (!caller.mayWorkWithFiles() || !access.canManage(caller, file, observedAt)) {

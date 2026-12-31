@@ -69,6 +69,8 @@ async function restore() {
       name: name.value.trim(), parentId: parent.value, expectedDeletedAt: current.deletedAt,
     })
     if (!active) return
+    // 恢复后只能引导到原条目。无效响应按结果未确认处理，不把其他编号或失效地址放进打开入口。
+    if (!result?.name || result.id !== current.fileId || result.kind !== current.kind) throw new Error('恢复结果待核对。')
     close()
     restored.value = result
     await load(page.value)
@@ -76,7 +78,8 @@ async function restore() {
   } catch (cause) {
     if (!active) return
     if (cause instanceof ApiError && cause.status === 401) expired()
-    else if (cause instanceof ApiError && cause.status < 500 && ![403,404].includes(cause.status) && cause.code !== 'STATE_CONFLICT') {
+    else if (cause instanceof ApiError && cause.status < 500 && ![403,404,408].includes(cause.status)
+      && !['STATE_CONFLICT', 'HTTP_ERROR'].includes(cause.code)) {
       problem.value = errorMessage(cause)
       if (cause.code === 'NAME_CONFLICT') problem.value += '。请修改名称或选择其他文件夹。'
     } else {
@@ -92,7 +95,7 @@ onBeforeUnmount(() => { active = false; close() })
 <template>
   <header class="page-intro">
     <h1 ref="heading" tabindex="-1">回收站</h1>
-    <p>这里只显示本人移入的文件和空文件夹。所有版本仍计入存储用量。</p>
+    <p>回收站保留所有版本，仍占用存储空间。恢复文件不会创建新版本。</p>
   </header>
   <section class="panel workflow-panel" aria-label="已回收条目">
     <form class="workflow-actions trash-search" role="search" @submit.prevent="filter()">
@@ -114,7 +117,7 @@ onBeforeUnmount(() => { active = false; close() })
         <li v-for="item in data.items" :key="item.fileId">
           <div>
             <strong>{{ item.name }}</strong>
-            <small>{{ item.kind === 'FILE' ? byteCount(item.sizeBytes) : '空文件夹' }} · {{ item.originalPath }}</small>
+            <small>{{ item.kind === 'FILE' ? byteCount(item.sizeBytes) : '空文件夹' }} · 原位置 {{ item.originalPath }}</small>
             <small>{{ memberLabel(item.deletedBy) }} · {{ displayTime(item.deletedAt) }} 移入</small>
           </div>
           <button class="secondary-button" :aria-label="'恢复 ' + item.name" @click="choose(item)">恢复</button>
@@ -130,7 +133,7 @@ onBeforeUnmount(() => { active = false; close() })
       <p>原位置为{{ selected.originalPath }}。若已不可用，请选择“我的空间”或其他文件夹。</p>
       <label>恢复后的名称<input v-model="name" required autofocus maxlength="255" :disabled="saving" /></label>
       <FolderPicker v-model="parent" :disabled="saving" @ready="ready = $event" @session-expired="expired" />
-      <p v-if="selected.kind === 'FILE'">保留所有版本。原授权、分享和待审申请不会恢复。</p>
+      <p v-if="selected.kind === 'FILE'">保留全部版本，当前版本不变。原授权、分享、指定申请资格和待审申请都不会恢复。</p>
       <p v-if="problem" class="notice" role="alert">{{ problem }}</p>
       <div class="workflow-actions">
         <button type="button" class="secondary-button" :disabled="saving" @click="close">取消</button>

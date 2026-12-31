@@ -25,7 +25,9 @@ public interface ShareService {
             Instant expiresAt,      // 分享截止时刻，须晚于当前时间且不超过 7 天
             Integer maxAccessCount, // 整条分享可成功领取的总次数，1 至 10000，空值表示不限次数
             Boolean watermark,      // 是否在预览图上叠加水印，省略时默认开启
-            String password         // 可选的分享口令，设置时须为 6 至 64 个字符且不含控制字符
+            String password,         // 可选的分享口令，设置时须为 6 至 64 个字符且不含控制字符
+            UUID expectedCurrentVersionId, // 创建者查看并确认的版本，禁止缺省成提交时的最新版
+            UUID operationId         // 同一次创建使用同一编号，重试只能核对已有记录，不能重取链接
     ) {}
 
     /** 一份邀请对应一位收件人，分享整体状态另行判断。 */
@@ -62,7 +64,7 @@ public interface ShareService {
     record Entry(
             String status,            // 可领取时返回 ACTIVE，不满足条件时返回业务错误
             String audience,          // 限定为指定账号 INVITED
-            Instant expiresAt,        // 邀请整体截止时间
+            Instant expiresAt,        // 当前最晚可领取时间，取文件保留截止与原邀请截止中的较早者
             Long remainingClaims,     // 共享领取余量，空值表示无限制
             boolean passwordRequired  // 是否需要展示分享口令输入框
     ) {}
@@ -92,6 +94,9 @@ public interface ShareService {
     /** 按同一观察时刻计算当前创建者的分享状态，再按状态筛选和分页。 */
     Page list(RequestContext call, String status, int page, int size);
 
+    /** 操作号只在本人发出的分享中查询，用于核对回执丢失的创建。 */
+    Page list(RequestContext call, String status, int page, int size, UUID operationId);
+
     /** 读取本人创建的分享，必要时保存创建者失权的终止状态。 */
     View detail(RequestContext call, UUID id);
 
@@ -110,6 +115,14 @@ public interface ShareService {
     /** 按使用时的身份、邀请和分享状态复核凭证，交付预览页或允许下载的原件。 */
     FilePayload content(RequestContext call, UUID loginSession, String link, String ticket, boolean download, int page);
 
-    /** 由角色配置服务在同一事务内调用，返回实际终止的分享编号供核对。 */
-    Set<UUID> terminateAfterRoleChange(RequestContext call, String roleId);
+    /** 两类业务编号独立核对。即使数量相同，换成了另一份待审申请也须拒绝旧确认。 */
+    record RoleClosure(Set<UUID> shares, Set<UUID> reviews) {
+        public RoleClosure {
+            shares = Set.copyOf(shares);
+            reviews = Set.copyOf(reviews);
+        }
+    }
+
+    /** 由角色配置服务在同一事务内调用，返回实际终止的分享、申请编号供核对。 */
+    RoleClosure terminateAfterRoleChange(RequestContext call, String roleId);
 }

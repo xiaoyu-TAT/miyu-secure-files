@@ -1,5 +1,6 @@
 package com.miyu.backend.security;
 
+import com.miyu.backend.filter.SessionAuthenticationFilter;
 import java.security.SecureRandom;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -15,7 +16,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -25,6 +29,7 @@ import org.springframework.test.context.transaction.BeforeTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import jakarta.servlet.Filter;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -35,10 +40,11 @@ import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 使用真实 MVC 拦截器、令牌、策略服务和 MySQL，验证同一登录会话在角色保存后的权限。 */
+/** 使用真实 Spring Security 过滤链、令牌、策略服务和 MySQL，验证同一登录会话在角色保存后的权限。 */
 @EnabledIfEnvironmentVariable(named = "MIYU_TEST_MYSQL", matches = "true")
 @ActiveProfiles({"mysql","https"})
-@SpringBootTest(properties = {"server.ssl.enabled=false", "miyu.https.demo=false"})
+// 本套件有独立的密钥和存储目录。不要让缓存的 Spring 上下文异步处理其他套件的文件。
+@SpringBootTest(properties = {"server.ssl.enabled=false", "miyu.https.demo=false", "miyu.search.delay-ms=3600000"})
 @Transactional
 class RolePolicyHttpTests {
     @TempDir static Path uploadParts;
@@ -79,7 +85,9 @@ class RolePolicyHttpTests {
             fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, ?)")
                     .params(account, manager.equals(account) ? "SUPER_ADMIN" : role).update();
         }
-        http = MockMvcBuilders.webAppContextSetup(context).build();
+        // 手工构造 MockMvc 不会自动注册容器过滤器。与真实入口共用认证链，缺少该 Bean 时验收失败。
+        http = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
     }
 
     /** 清理本轮模拟账号和策略变更涉及的测试数据。 */
@@ -260,6 +268,65 @@ class RolePolicyHttpTests {
         assertThat(denied.getHeader("Referrer-Policy")).isEqualTo("no-referrer");
         assertThat(denied.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         assertThat(denied.getHeader("Cache-Control")).contains("no-store");
+    }
+
+    /** 真实链只注册一份会话过滤器，既不生成默认用户，也不借助 Servlet 会话或线程残留复用登录身份。 */
+    @Test
+    void authenticatesEachRequestWithoutPersistingSecurityContext() throws Exception {
+        assertThat(context.getBeansOfType(UserDetailsService.class)).isEmpty();
+        var chain = context.getBean(SecurityFilterChain.class);
+        assertThat(chain.getFilters().stream().filter(SessionAuthenticationFilter.class::isInstance).count()).isOne();
+        var permitted = http.perform(get("/api/v1/me").secure(true).header("Authorization", login(member)))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(permitted.getRequest().getSession(false)).isNull();
+        assertThat(permitted.getResponse().containsHeader("Set-Cookie")).isFalse();
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        // 与上一条使用同一 MockMvc、同一测试线程。邀请接收路径与普通 API 都必须重新获得主体。
+        for (String path : List.of("/api/v1/me", "/api/v1/public/shares/synthetic", "/api/v1/auth/other")) {
+            var result = http.perform(get(path).secure(true)).andExpect(status().isUnauthorized()).andReturn();
+            var denied = result.getResponse();
+            assertThat(result.getRequest().getSession(false)).isNull();
+            assertThat(denied.getHeader("WWW-Authenticate")).isEqualTo("Bearer");
+            assertThat(denied.getHeader("Location")).isNull();
+            var error = json.readTree(denied.getContentAsByteArray());
+            assertThat(error.get("code").asString()).isEqualTo("UNAUTHENTICATED");
+            assertThat(error.get("requestId").asString()).isEqualTo(denied.getHeader("X-Request-Id"));
+            assertThat(error.get("details").isObject()).isTrue();
+        }
+    }
+
+    /** 刚签发的访问凭证也必须复查改密标志。仅允许本人改密，成功后所有旧会话同时失效。 */
+    @Test
+    void requiresPasswordChangeAndRevokesEveryPreviousSession() throws Exception {
+        String first = login(member);
+        String second = login(member);
+        assertThat(db.sql("UPDATE accounts SET must_change_password=TRUE WHERE id=?").param(member).update()).isOne();
+        assertThat(send(get("/api/v1/me").header("Authorization", first), 403).get("code").asString())
+                .isEqualTo("PASSWORD_CHANGE_REQUIRED");
+        var changed = response(put("/api/v1/me/password").header("Authorization", second)
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of(
+                        "currentPassword", password, "newPassword", UUID.randomUUID().toString()))), 204);
+        assertThat(changed.getCookie("refreshToken").getMaxAge()).isZero();
+        for (String token : List.of(first, second)) {
+            assertThat(send(get("/api/v1/me").header("Authorization", token), 401).get("code").asString())
+                    .isEqualTo("UNAUTHENTICATED");
+        }
+    }
+
+    /** 明文与非回环主机不能靠转发头进入。无效凭证和错误的登录来源必须走项目 JSON 错误体。 */
+    @Test
+    void rejectsUntrustedTransportAndOriginBeforeAuthentication() throws Exception {
+        var plain = http.perform(get("/api/v1/me").header("X-Forwarded-Proto", "https"))
+                .andExpect(status().isForbidden()).andReturn().getResponse();
+        assertThat(json.readTree(plain.getContentAsByteArray()).get("code").asString()).isEqualTo("FORBIDDEN");
+        var wrongHost = get("/api/v1/me").with(r -> { r.setServerName("example.invalid"); return r; });
+        assertThat(send(wrongHost, 403).get("code").asString()).isEqualTo("FORBIDDEN");
+        assertThat(send(get("/api/v1/me").header("Authorization", "Basic synthetic"), 401).get("code").asString())
+                .isEqualTo("UNAUTHENTICATED");
+        var denied = response(post("/api/v1/auth/login").header("Origin", "https://example.invalid"), 403);
+        assertThat(denied.containsHeader("Set-Cookie")).isFalse();
+        assertThat(json.readTree(denied.getContentAsByteArray()).get("requestId").asString())
+                .isEqualTo(denied.getHeader("X-Request-Id"));
     }
 
     private String loginFailure(LoginInput input, int status) throws Exception {

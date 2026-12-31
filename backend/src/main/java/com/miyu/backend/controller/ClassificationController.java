@@ -17,8 +17,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
+import java.io.IOException;
+import com.miyu.backend.ai.classification.ContentClassifier;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.multipart.MultipartFile;
 
-/** 仅提供合成样例和内置模型入口，禁止传入任意文件或额外字段。 */
+/** 本机分级与受控样例使用两条独立入口，待上传内容不发送给样例模型或外部服务。 */
 @RestController
 @RequestMapping("/api/v1")
 @Profile("mysql & https")
@@ -33,6 +37,12 @@ public class ClassificationController {
         this.classification = classification;
         this.classificationDemoAvailable = classificationDemoAvailable;
         this.localClassification = localClassification;
+    }
+
+    /** 先按正式上传策略检查实际输入，只返回建议和原因类别。 */
+    @PostMapping(path="/file-level-advice", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    ContentClassifier.Assessment assess(@RequestParam MultipartFile file, HttpServletRequest request) throws IOException {
+        return classification.assess(LocalWebConfiguration.call(request),file.getOriginalFilename(),file.getBytes());
     }
 
     /** 演示接口仅接收固定场景或内置 TXT 编号，禁止额外字段和 multipart。 */

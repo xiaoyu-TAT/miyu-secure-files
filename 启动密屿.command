@@ -12,6 +12,18 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --no-open ) ]]; then
     exit 2
 fi
 if [[ $# -eq 1 ]]; then open_page=false; fi
+# 先选择实例，防止用其他工作台的证书做就绪检查或持有错误的启动锁。
+source "$project_dir/backend/local/mysql/instance.sh"
+# 已选定的企业库和显式指定的私有桶均走网关。存储缺失要报告给操作者，
+# 不因本次桶目录暂时不可见便回到另一写入位置，或另建一套空演示库。
+mode=https
+if [[ "${MIYU_COMPOSE_PROJECT:-}" == miyu-enterprise || -n "${MIYU_MINIO_HOME+x}" ||
+      "${MIYU_ENTERPRISE_AI:-false}" == true ]]; then
+    mode=enterprise
+elif [[ -e "$project_dir/backend/.local/enterprise" || -L "$project_dir/backend/.local/enterprise" ]]; then
+    echo '找到了企业演示目录，但未能选中原库。请核对实例标记及配套备份。' >&2
+    exit 1
+fi
 port="${MIYU_HTTPS_PORT:-8443}"
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo 'HTTPS 端口须为 1 至 65535 的整数。' >&2; exit 2; }
 url="https://localhost:$port/"
@@ -83,7 +95,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 echo '正在启动密屿工作台。请保留此终端窗口，按 Control+C 可停止本次启动的服务。'
-# start.sh 最终以 exec 启动 Java，沿用当前 PID。启动失败时后台检查随之退出。
+# start.sh 最终交给本轮协调器或 Java，沿用当前 PID。启动失败时后台检查随之退出。
 launcher_pid=$$
 (
     exec 9>&-
@@ -92,4 +104,4 @@ launcher_pid=$$
         sleep 1
     done
 ) &
-exec /bin/bash "$project_dir/start.sh" https
+exec /bin/bash "$project_dir/start.sh" "$mode"

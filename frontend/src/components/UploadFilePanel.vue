@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import UploadQueue from './UploadQueue.vue'
+import LevelAdvice from './LevelAdvice.vue'
+import { below, requiredAdvice, useLevelCheck } from '../api/levelAdvice'
+import type { LevelResult } from '../api/levelAdvice'
 import { useRouter } from 'vue-router'
 import { api, ApiError, errorMessage, fetchClassificationFixture, requestClassification, securityLevelNames, uploadFile, uploadUnconfirmed } from '../api/workflow'
 import type { Capabilities, ClassificationFixture, ClassificationSample, ClassificationSuggestion, SecurityLevel, User } from '../api/workflow'
@@ -10,7 +13,8 @@ import { useWorkspaceRead } from './workspaceRead'
 /**
  * EmployeeFiles 收起面板时保留同目录草稿，切换账号或撤去上传资格时卸载整个面板。
  * 先看 resetFileSelection 如何隔离单件，再看 loadFixture → suggest → adoptSuggestion → upload。
- * 领取样例、请求建议均只传内置编号。选中的文件只随正式上传提交，批量逐件回执交给 UploadQueue。
+ * 旧样例接口只传内置编号。普通 TXT 由用户主动发起本机检查，和最终上传分开。
+ * 批量逐件建议、上传和结果核对交给 UploadQueue。
  */
 const props = defineProps<{
   visible: boolean      // 收起面板时让队列在当前请求结束后停下
@@ -27,6 +31,8 @@ const emit = defineEmits<{
 }>()
 const router = useRouter()
 const sessionExpired = () => emit('sessionExpired')
+const { checkingFile, checkLevel, cancelCheck } = useLevelCheck(sessionExpired)
+const advice = shallowRef<LevelResult>()
 const { data: limits, busy: loadingPolicy, error: policyError, read: readPolicy } = useWorkspaceRead<Capabilities>(sessionExpired)
 const { data: people, busy: loadingPeople, error: peopleError, read: readPeople } = useWorkspaceRead<User[]>(sessionExpired)
 const personSearch = ref('')
@@ -83,6 +89,7 @@ const fallbackMessage = '暂时无法给出建议，请手动选择文件密级�
 // 上传前需有文件、可用策略和明确的密级确认。指定申请人时还要确认该成员仍在最新目录里。
 const canUpload = computed(() => props.visible && !uploading.value && !loadingFixture.value && !!limits.value && !!selected.value &&
   (!uncertain.value || checked.value) && Object.hasOwn(securityLevelNames, securityLevel.value) &&
+  !checkingFile.value && !advice.value?.blocked && !below(securityLevel.value, advice.value?.level) &&
   confirmed.value && (!applicant.value || people.value?.some(person => person.id === applicant.value)))
 const decimalMB = (bytes: number) => (bytes / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) + ' MB'
 
@@ -106,6 +113,8 @@ onMounted(() => { void loadPolicy(); void findPeople() })
 
 /** 每次选文件都撤去旧请求和确认，即使同名。已经发出的写入可能成功，待核对的目标单独保留。 */
 function resetFileSelection(file?: File) {
+  cancelCheck()
+  advice.value = undefined
   const previous = pendingFixture
   pendingFixture = undefined
   previous?.abort()
@@ -131,6 +140,9 @@ watch(() => props.parentId ?? null, () => {
   void findPeople()
 })
 
+// 收起面板保留同目录草稿，检查中的正文不应在用户离开后继续等待。
+watch(() => props.visible, visible => { if (!visible) cancelCheck() })
+
 /** 更换待领取的样例后，旧样例不得继续分析或提交。尚未领取时，不影响普通文件的手动选择。 */
 function changeFixture() {
   if (loadedFixture.value || pendingFixture) resetFileSelection()
@@ -147,7 +159,7 @@ function onFileChange(event: Event) {
       uploadError.value = '本批包含上次结果待核对的文件，请先核对并单独处理该文件。'
       return
     }
-    // 不让单文件的申请人或建议扩散到一整批文件。多选仅提供人工定级。
+    // 单件申请人和建议均不扩散到整批，清单按每个实际文件独立检查。
     applicant.value = personNotice.value = personSearch.value = ''
     sameApplicant.value = false
     emit('resetCheck')
@@ -246,6 +258,24 @@ function expireSuggestion() {
 function handleLevelChange() {
   adoptedSuggestionId = undefined
   confirmed.value = false
+}
+
+/** 明确选择本机正文检查时去掉模拟编号，结果只能填入本次同一份原件。 */
+async function analyzeContent() {
+  const file = selected.value
+  if (!file || !props.visible || loadedFixture.value || checkingFile.value || uploading.value || !limits.value) return
+  clearSuggestion()
+  sample.value = ''
+  confirmed.value = false
+  uploadError.value = ''
+  const result = await checkLevel(file)
+  if (active && result && props.visible && selected.value === file) advice.value = result
+}
+
+function adoptContentLevel(level: SecurityLevel) {
+  if (uploading.value || checkingFile.value || advice.value?.level !== level) return
+  securityLevel.value = level
+  handleLevelChange()
 }
 
 /** 员工先确认时使在途建议失效。只保留勾选当时已看到的回执，手动改选也能关联该次参考。 */
@@ -361,7 +391,13 @@ async function upload() {
       return
     }
     if (selected.value !== file) return
-    if (error instanceof ApiError && error.code === 'CLASSIFICATION_REFERENCE_INVALID') {
+    if (error instanceof ApiError && error.status === 422 && error.code === 'CLASSIFICATION_REVIEW_REQUIRED') {
+      // 写入前核对的较严级别优先。旧确认和演示回执均不能替代对新级别的确认。
+      clearSuggestion()
+      confirmed.value = false
+      advice.value = requiredAdvice(error)
+      if (!advice.value) uploadError.value = '所选密级过低，文件未保存。请重新检查后选择更高密级。'
+    } else if (error instanceof ApiError && error.code === 'CLASSIFICATION_REFERENCE_INVALID') {
       clearSuggestion()
       confirmed.value = false
       uploadError.value = '这次分级建议已失效，请重新分析或手动确认密级后上传。'
@@ -383,7 +419,7 @@ async function upload() {
   <form @submit.prevent="upload">
     <label v-show="!batch">选择文件<input ref="fileInput" type="file" multiple :accept="accept" :disabled="uploading"
       :required="!loadedFixture && !batch" @change="onFileChange" /></label>
-    <small v-if="!batch" class="muted">可手动选择密级。多选文件按顺序上传，密级可分别设置。</small>
+    <small v-if="!batch && !selected" class="muted">可多选文件，逐件核对密级。</small>
     <template v-if="limits">
       <p>保存到 <strong>{{ batch?.folder ?? destination }}</strong></p>
       <p class="muted">{{ limits.allowedExtensions.map(type => type.toUpperCase()).join('、') }} · 单个文件上限 {{ decimalMB(limits.maxUploadBytes) }} · 账号配额 {{ decimalMB(limits.quotaBytes) }}</p>
@@ -394,6 +430,8 @@ async function upload() {
       <p v-if="limits.attachmentOnlyExtensions.length" class="muted">{{ limits.attachmentOnlyExtensions.map(type => type.toUpperCase()).join('、') }}仅在获准后作为附件下载。</p>
     </template>
     <template v-if="!batch">
+      <LevelAdvice v-if="selected && (!loadedFixture || advice?.required) && limits" :file="selected" :result="advice" :selected="securityLevel"
+        :disabled="uploading" :busy="!!checkingFile" @analyze="analyzeContent" @cancel="cancelCheck" @adopt="adoptContentLevel" />
       <details v-if="limits?.localClassificationEnabled || mockSuggestionsEnabled" class="suggestion-tools">
         <summary>合成样例与分级建议</summary>
         <fieldset v-if="limits?.localClassificationEnabled">
@@ -413,9 +451,9 @@ async function upload() {
             <p>已载入 {{ selected.name }}</p>
             <button type="button" class="secondary-button" :disabled="uploading || loadingFixture || suggesting" @click="suggest">用本机模型分析</button>
           </div>
-          <small v-else class="muted">载入样例会替换当前选择。普通文件和文件名不会送给模型。</small>
+          <small v-else class="muted">载入样例会替换当前选择。样例模型只接收内置 TXT。</small>
         </fieldset>
-        <fieldset v-else-if="selected">
+        <fieldset v-else-if="selected" :disabled="!!checkingFile || !!advice">
           <legend>文件分级建议（本地模拟）</legend>
           <label>演示场景
             <select v-model="sample" :disabled="uploading" @change="clearSuggestion">
@@ -443,10 +481,12 @@ async function upload() {
       <label>文件密级
         <select v-model="securityLevel" :disabled="uploading || !selected" required @change="handleLevelChange">
           <option value="" disabled>请选择文件密级</option>
-          <option v-for="(name, level) in securityLevelNames" :key="level" :value="level">{{ name }}</option>
+          <option v-for="(name, level) in securityLevelNames" :key="level" :value="level" :disabled="below(level, advice?.level)">{{ name }}</option>
         </select>
       </label>
-      <label class="share-check"><input v-model="confirmed" type="checkbox" :disabled="uploading || !securityLevel" required @change="confirmLevel" />我已确认最终密级</label>
+      <label class="share-check"><input v-model="confirmed" type="checkbox"
+        :disabled="uploading || !securityLevel || !!checkingFile || advice?.blocked || below(securityLevel, advice?.level)"
+        required @change="confirmLevel" />我已确认最终密级</label>
     </template>
     <label v-if="batch" class="share-check">
       <input v-model="sameApplicant" type="checkbox" :disabled="uploading" @change="applicant = personNotice = ''" />为本次待上传文件指定同一位申请人
@@ -464,7 +504,7 @@ async function upload() {
       </div>
       <p v-else-if="people && !people.length" role="status">没有匹配的成员。</p>
       <p v-if="personNotice" role="status">{{ personNotice }}</p>
-      <small class="muted">指定后，对方可申请访问。上传完成后请把申请入口交给对方。未指定时无法事后补选。</small>
+      <small class="muted">对方可在“我的申请”里提交申请，获准后才能查看内容。上传后不能改申请人。</small>
       <label for="designated-applicant">指定申请人</label>
       <select id="designated-applicant" v-model="applicant" :disabled="uploading" @change="personNotice = ''">
         <option value="">{{ batch ? '请核对并选择成员' : '暂不指定' }}</option>

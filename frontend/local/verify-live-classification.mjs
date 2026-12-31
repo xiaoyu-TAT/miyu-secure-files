@@ -122,15 +122,20 @@ async function run(browser) {
     path: '/api/v1/auth', secure: true, httpOnly: true, sameSite: 'Lax' }])
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
-  let serverErrors = 0, scriptErrors = 0, requests = 0
+  let serverErrors = 0, scriptErrors = 0, requests = 0, contentChecks = 0
   page.on('pageerror', () => scriptErrors++)
   page.on('response', r => { if (r.status() >= 500) serverErrors++ })
-  page.on('request', r => { if (new URL(r.url()).pathname === suggestedBy) requests++ })
+  page.on('request', r => {
+    const path = new URL(r.url()).pathname
+    if (path === suggestedBy) requests++
+    // 内置样例的旧受控路径只能提交样例编号，不应顺带发起普通原件的检查。
+    if (path === '/api/v1/file-level-advice') contentChecks++
+  })
   const upload = new Upload(page)
   const samples = []
   for (const row of plan) samples.push(await upload.check(row))
   stage = 'check'
-  assert.deepEqual([scriptErrors, serverErrors, requests], [0, 0, 4])
+  assert.deepEqual([scriptErrors, serverErrors, requests, contentChecks], [0, 0, 4, 0])
   await context.close()
   if (directory) {
     const evidence = { startedAt, completedAt: new Date().toISOString(), browserType, version: browser.version(),

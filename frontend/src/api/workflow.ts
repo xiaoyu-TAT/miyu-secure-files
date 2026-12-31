@@ -99,9 +99,21 @@ export interface ClassificationSuggestion {
   expiresAt: string | null;             // 建议的失效时刻，过期后不能继续采用
 }
 
+/** 未授权时只允许使用这一份交接信息，不用文件详情或审批记录补出被隐藏的文件名。 */
+export interface RequestNotice {
+  fileId: string;             // 文件编号，页面只显示末段作核对
+  versionId: string;          // 发送时版本，提交时必须完整带回
+  ownerName: string;          // 企业内公开称呼
+  ownerCode: string;          // 用成员号区分同名人员
+  createdAt: string;          // 初次上传时间
+  previewAvailable: boolean   // 仅表示文件格式是否可预览
+}
+
 /** 一张访问申请单。批准是历史结论，批准产生的授权日后仍可能过期或被撤销。 */
 export interface AccessRequest {
   downloadRestoresUntil?: string | null; // 补批查看会重新启用下载时由服务端返回
+  proposedPermissions: string[]; // 审批前服务端计算的待补动作，原样回传以检测变化
+  grantedPermissions: string[];  // 此申请实际新增的动作，过期和撤销不改变该历史记录
   coveredPermissions?: string[]; // 待审期间其他来源已提供的动作
   previewAvailable?: boolean | null; // 当前允许公开的预览能力
   id: string;                     // 申请单编号，审批与追踪进度都用它
@@ -135,6 +147,12 @@ export interface Acl {
   expiresAt: string       // 授权截止时刻
 }
 
+/** 审计事件只列本次实际引用的文档和版本，不展示远端内容。 */
+export interface AuditKnowledgeSource {
+  fileId: string;    // 关联的文件或校园文档编号
+  versionId: string  // 事件发生时对应的资料版本
+}
+
 /** 前端实际使用的审计字段。各业务只填写适用的关联编号，空值表示没有该项关联。 */
 export interface Audit {
   sourceVersionId?: string | null;
@@ -148,6 +166,7 @@ export interface Audit {
   expiresAt?: string | null;
   id: string;                           // 审计事件自身的唯一编号
   action: string;                       // 执行的动作代码，由 auditLabels 转换为中文
+  actorId?: string | null;              // 执行操作的账号编号，身份不明或系统任务可为空，不用被授权人的编号代替
   actorName: string | null;             // 操作人姓名，身份无法确认时可为空
   targetName: string | null;            // 文件或角色等操作对象的名称
   outcome: string;                      // SUCCESS 成功、DENIED 被拒绝、FAILURE 处理失败
@@ -158,6 +177,9 @@ export interface Audit {
   targetId: string | null;              // 涉及文件的编号
   accessRequestId: string | null;       // 跨提交和审批使用的同一张申请单编号
   aclId: string | null;                 // 对应的文件授权编号
+  aiReviewId: string | null;            // 企业文件云端处理申请
+  destructionReviewId: string | null;   // 归档销毁申请
+  fileReviewId: string | null;          // 指定分享或降低密级的独立申请编号，可用于精确查询
   shareId: string | null;               // 分享记录的内部编号，不包含原始链接
   occurredAt: string;                   // 事件发生时刻，审计页按上海时间显示
 
@@ -167,10 +189,7 @@ export interface Audit {
   classificationRequestId: string | null;  // 当时关联的分级请求追踪号
   knowledgeScope: string | null;        // 本次问答或资料管理涉及的知识库标识
   // 无来源时保留空数组，页面不自行补查文件内容。
-  knowledgeSources: Array<{
-    fileId: string;    // 关联的文件或校园文档编号
-    versionId: string  // 事件发生时对应的资料版本
-  }>;
+  knowledgeSources: AuditKnowledgeSource[];
 
   // 策略变更事件保留生效版本和当时保存的完整配置，历史事件可能省略这些字段。
   policyRoleId?: string | null;         // 被调整的角色代码
@@ -239,6 +258,8 @@ export type ShareStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'EXHAUSTED' | 'UNAV
 
 /** 创建指定收件人分享的表单。收件人选择使用账号编号，避免同名成员混淆。 */
 export interface ShareInput {
+  expectedCurrentVersionId: string; // 创建人打开表单时核对的版本
+  operationId: string;             // 每次主动创建分配一个，结果不明时沿用此编号核对
   fileId: string;               // 要分享的文件编号
   audience: 'INVITED';          // 只允许向指定账号发出邀请
   inviteeIds: string[];         // 选中的收件人账号编号
@@ -305,6 +326,8 @@ interface Session {
 }
 
 let authorization: string | null = null
+// 仅由当前工作台成功读取的 /me 绑定。刷新 Cookie 由同源标签页共享，不能单凭本页代次判断账号。
+let confirmedAccount: string | null = null
 // 刷新期间保存尚未完成的任务，身份变化后用 sessionGeneration 区分新旧返回结果。
 let refreshInFlight: Promise<Session> | null = null
 let sessionGeneration = 0
@@ -313,22 +336,57 @@ let sessionGeneration = 0
 export function resetAuthorization() {
   sessionGeneration += 1
   authorization = null
+  confirmedAccount = null
   refreshInFlight = null
 }
 
-/** 向同源业务路径发请求，返回未解析的成功响应。认证失效最多刷新并重试一次，HTTP 失败抛出 ApiError，取消和网络异常交给调用者。 */
-async function request(path: string, init: RequestInit = {}, authenticated = true, retry = true): Promise<Response> {
+/** 首次进入工作台确认账号。后续读取若发现身份变化，先清除旧身份，再由页面提示重新登录。 */
+export function confirmSessionAccount(id: string) {
+  if (typeof id !== 'string' || !id || (confirmedAccount !== null && confirmedAccount !== id)) {
+    resetAuthorization()
+    throw new ApiError(401, 'ACCOUNT_CHANGED', '登录账号已变化，请重新登录。')
+  }
+  confirmedAccount = id
+}
+
+/** 每个请求只取消自己的等待。其他请求仍可等待同一轮刷新，已取消的表单不会在刷新结束后重发。 */
+async function waitForRefresh(signal?: AbortSignal | null) {
+  if (!signal) return refreshSession()
+  if (signal.aborted) throw signal.reason
+  let interrupt: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    interrupt = () => reject(signal.reason)
+    signal.addEventListener('abort', interrupt, { once: true })
+  })
+  try { return await Promise.race([refreshSession(), cancelled]) }
+  finally { signal.removeEventListener('abort', interrupt!) }
+}
+
+/** 只由本机成功核对同一账号后产生。调用方据此提示手动操作，不依据远端错误码猜测刷新是否完成。 */
+export class SessionRestored extends Error {}
+
+/**
+ * 向同源业务路径发请求，返回未解析的成功响应。认证失效默认最多刷新并重试一次，false 禁止刷新。
+ * refreshOnly 保留会话恢复、账号核对与取消逻辑，恢复后抛出 SessionRestored，原请求不会自动重放。
+ */
+export async function request(path: string, init: RequestInit = {}, authenticated = true,
+  retry: boolean | 'refreshOnly' = true): Promise<Response> {
   const generation = sessionGeneration
+  const original = authorization
   const headers = new Headers(init.headers)
   if (authenticated && authorization) headers.set('Authorization', `Bearer ${authorization}`)
   const response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
-  if (response.status === 401 && authenticated && retry && generation === sessionGeneration) {
+  if (response.status === 401 && authenticated && retry && confirmedAccount && generation === sessionGeneration) {
     // 企业登录凭证过期才刷新。分享短期凭证过期须显式重新兑换，避免自动消耗分享额度。
     const error = await response.clone().json().catch(() => null)
     if (error?.code !== 'INVALID_SHARE_TICKET') {
-      await refreshSession()
+      // 迟到的 401 可能来自刷新之前。若同代次已换为核对过的新令牌，直接复用，避免再次轮换。
+      if (generation !== sessionGeneration) throw new DOMException('会话已切换', 'AbortError')
+      if (original === authorization) await waitForRefresh(init.signal)
+      if (init.signal?.aborted) throw init.signal.reason
       // 刷新期间可能退出或切换身份，旧操作不能带着新会话再次提交。
       if (generation !== sessionGeneration) throw new DOMException('会话已切换', 'AbortError')
+      if (retry === 'refreshOnly') throw new SessionRestored()
       return request(path, init, authenticated, false)
     }
   }
@@ -336,7 +394,7 @@ async function request(path: string, init: RequestInit = {}, authenticated = tru
     const body = await response.json().catch(() => null)
     // 请求号用于让管理员关联日志。只接受服务端的 UUID，避免把异常响应中的原始内容带到页面。
     const id = body?.requestId ?? response.headers.get('X-Request-Id')
-    const requestId = typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : undefined
+    const requestId = isBusinessId(id) ? id : undefined
     throw new ApiError(response.status, body?.code ?? 'HTTP_ERROR', body?.message ?? `请求失败（${response.status}）`, body?.details, requestId)
   }
   return response
@@ -390,6 +448,59 @@ export function uploadUnconfirmed(error: unknown) {
  */
 export function uploadLookupTerm(name: string) {
   return name.trim().slice(0, 180).replace(/[\uD800-\uDBFF]$/, '').trimEnd()
+}
+
+/** 核对业务回执的完整编号，类型也要检查，不能把单元素数组隐式转成字符串。 */
+export function isBusinessId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+}
+
+/** 只从服务端的本人分页接口读取。不接受空版本，避免新版页面把缺字段的待办降级成普通申请。 */
+export async function listRequestNotices(page: number, signal: AbortSignal) {
+  const result = await api<Page<RequestNotice>>('/workspace/request-notices?page=' + page + '&size=5', { signal })
+  if (!result || result.page !== page || result.size !== 5 || !Number.isSafeInteger(result.total) || result.total < 0 ||
+    !Array.isArray(result.items) || result.items.length !== Math.max(0, Math.min(5, result.total - (page - 1) * 5)) ||
+    new Set(result.items.map(item => item?.fileId)).size !== result.items.length ||
+    result.items.some(item => !item || !isBusinessId(item.fileId) || !isBusinessId(item.versionId) ||
+      typeof item.ownerName !== 'string' || !item.ownerName.trim() || typeof item.ownerCode !== 'string' || !item.ownerCode ||
+      typeof item.previewAvailable !== 'boolean' || typeof item.createdAt !== 'string' || !Number.isFinite(Date.parse(item.createdAt)))) {
+    throw new Error('交接信息不完整，请刷新后重试。')
+  }
+  return result
+}
+
+/**
+ * 在交接页明确提交所见版本。只在收到本人、本文件和所选权限的已创建记录时打开进度。
+ * 已提交但浏览器没有取得有效结果时，由页面带用户检查记录，不能把网络错误等同于未办理。
+ */
+export async function submitRequestNotice(item: RequestNotice, account: string, download: boolean, reason: string,
+  signal: AbortSignal): Promise<string> {
+  if (!isBusinessId(item.fileId) || !isBusinessId(item.versionId)) throw new Error('请先重新核对交接。')
+  const permissions = download ? ['VIEW', 'DOWNLOAD'] : ['VIEW']
+  const response = await request('/files/' + encodeURIComponent(item.fileId) + '/access-requests',
+    { ...json('POST', { permissions, reason: reason.trim(), noticeVersionId: item.versionId }), signal })
+  if (response.status !== 201) throw new Error('申请结果有待核对。')
+  const submitted: AccessRequest = await response.json()
+  if (!submitted || !isBusinessId(submitted.id) || submitted.fileId !== item.fileId || submitted.applicant?.id !== account ||
+    !Array.isArray(submitted.permissions) || permissions.length !== submitted.permissions.length ||
+    !permissions.every(permission => submitted.permissions.includes(permission))) throw new Error('申请记录需要重新核对。')
+  return submitted.id
+}
+
+/**
+ * 409 重复待审时只核对服务端指向的原单。只有真正没有回执时才查同文件最新一笔，
+ * 该查询用于查看进度，不证明本次提交成功。任何错人、错文件或错单都不能进入详情。
+ */
+export async function findNoticeResult(item: RequestNotice, account: string, original: string | undefined,
+  signal: AbortSignal): Promise<string | undefined> {
+  if (original !== undefined && !isBusinessId(original)) return
+  const record = original
+    ? await api<AccessRequest>('/access-requests/' + encodeURIComponent(original), { signal })
+    : (await api<Page<AccessRequest>>('/access-requests?scope=MINE&page=1&size=1&fileId=' +
+        encodeURIComponent(item.fileId), { signal })).items[0]
+  if (!record || !isBusinessId(record.id) || (original && record.id !== original) ||
+      record.fileId !== item.fileId || record.applicant?.id !== account) return
+  return record.id
 }
 
 /** 提交新增或执行业务动作的表单，返回服务端的 JSON 回执。 */
@@ -463,9 +574,22 @@ export async function login(loginName: string, password: string, captchaId: stri
 export function refreshSession(): Promise<Session> {
   if (refreshInFlight) return refreshInFlight
   const generation = sessionGeneration
-  refreshInFlight = request('/auth/refresh', { method: 'POST' }, false).then(async (response) => {
+  const account = confirmedAccount
+  // 限制共享任务本身的最长等待时间。分享等操作还会按各自更短的期限提前退出。
+  const signal = AbortSignal.timeout(30_000)
+  refreshInFlight = request('/auth/refresh', { method: 'POST', signal }, false).then(async (response) => {
     const session: Session = await response.json()
-    if (generation === sessionGeneration) authorization = session.accessToken
+    if (generation !== sessionGeneration) throw new DOMException('会话已切换', 'AbortError')
+    if (typeof session?.accessToken !== 'string' || !session.accessToken) throw new Error('无法核对本次会话。')
+    if (account !== null) {
+      // 只把候选令牌用于只读身份核对。禁用默认身份和自动刷新，避免 /me 的 401 再等待自身。
+      // 首次启动尚无业务表单，由工作台按正常流程加载 /me 后建立绑定。
+      const check = await request('/me', { headers: { Authorization: `Bearer ${session.accessToken}` }, signal }, false, false)
+      const current: Profile = await check.json()
+      if (generation !== sessionGeneration) throw new DOMException('会话已切换', 'AbortError')
+      confirmSessionAccount(current?.id)
+    }
+    authorization = session.accessToken
     return session
   }).finally(() => { if (generation === sessionGeneration) refreshInFlight = null })
   return refreshInFlight
@@ -485,7 +609,9 @@ export async function changePassword(currentPassword: string, newPassword: strin
 
 /** 按文件编号和授权编号撤销一条直接授权，调用端随后回读列表核实最新状态。 */
 export async function revoke(file: string, acl: string) {
-  await request(`/files/${file}/acl/${acl}`, { method: 'DELETE' })
+  const response = await request(`/files/${file}/acl/${acl}`, { method: 'DELETE' })
+  // 代理可能只返回“已受理”。直接授权和独立邀请都必须等到约定的完成状态才能声称撤销成功。
+  if (response.status !== 204) throw new Error('暂时无法确认撤销结果，请核对最新授权。')
 }
 
 /** 无响应体的修改也经过会话校验。避免对成功的 204 调用 response.json() 而误报失败。 */
@@ -525,33 +651,42 @@ export async function downloadFile(id: string, version?: string): Promise<Blob> 
 }
 
 /** 返回创建回执和当前页面可交付的链接，后续查询只能使用内部业务编号。 */
-export function createShare(data: ShareInput) {
-  return submitJson<Share & { url: string }>('/shares', data)
+export async function createShare(data: ShareInput, signal?: AbortSignal) {
+  const response = await request('/shares', { ...json('POST', data), signal })
+  // 只将创建契约明确返回的 201 交给表单。其他成功码或损坏的 JSON 也可能已提交，需核对业务编号。
+  if (response.status !== 201) throw new Error('分享创建结果待核对')
+  return response.json() as Promise<Share & { url: string }>
 }
 
 /** 读取邀请状态和口令要求，不主动领取凭证。 */
-export function inspectShare(linkToken: string) {
-  return api<ShareEntry>(`/public/shares/${encodeURIComponent(linkToken)}`)
+export function inspectShare(linkToken: string, signal?: AbortSignal) {
+  return api<ShareEntry>(`/public/shares/${encodeURIComponent(linkToken)}`, { signal })
 }
 
 /** 收件人主动兑换短期凭证。可能消耗分享额度，口令仅在填写后随请求体提交。 */
-export function redeemShare(linkToken: string, password: string) {
-  return submitJson<ShareAccess>(`/public/shares/${encodeURIComponent(linkToken)}/sessions`, password ? { password } : {})
+export async function redeemShare(linkToken: string, password: string, signal?: AbortSignal) {
+  const response = await request(`/public/shares/${encodeURIComponent(linkToken)}/sessions`,
+    { ...json('POST', password ? { password } : {}), signal })
+  // 领取会消耗有限次数。没有约定的完成状态时交由用户核对，不能用一份不确定的响应开始取件。
+  if (response.status !== 201) throw new Error('暂时无法确认领取结果。')
+  return response.json() as Promise<ShareAccess>
 }
 
 /** 每次翻页或下载都用请求头附上短期凭证，返回二进制内容及服务端页码。 */
-export async function readShare(linkToken: string, ticket: string, mode: 'preview' | 'download', page = 1) {
+export async function readShare(linkToken: string, ticket: string, mode: 'preview' | 'download', page = 1, signal?: AbortSignal) {
   const response = await request(`/public/shares/${encodeURIComponent(linkToken)}/${mode}?page=${page}`, {
-    headers: { 'X-Share-Ticket': ticket },
+    headers: { 'X-Share-Ticket': ticket }, signal,
   })
   return { blob: await response.blob(), page: Number(response.headers.get('X-Preview-Page') ?? '1'),
     total: Number(response.headers.get('X-Preview-Pages') ?? '1') }
 }
 
 /** 传入收件人编号时只撤销其邀请，省略时撤销整条分享。 */
-export async function revokeShare(shareId: string, inviteeId?: string) {
+export async function revokeShare(shareId: string, inviteeId?: string, signal?: AbortSignal) {
   const invitation = inviteeId ? `/invitees/${inviteeId}` : ''
-  await request(`/shares/${shareId}${invitation}`, { method: 'DELETE' })
+  const response = await request(`/shares/${shareId}${invitation}`, { method: 'DELETE', signal })
+  // 例如 202 只能确认受理。调用方须继续保留待核对操作，不能宣称邀请或凭证已经终止。
+  if (response.status !== 204) throw new Error('撤销结果尚未确认，请重新核对。')
 }
 
 /** 提取可展示的异常说明，未知抛出值使用统一提示。 */
@@ -561,6 +696,8 @@ export function errorMessage(error: unknown) {
 
 /** 校验任务仅绑定发起时的版本。不可用与校验失败是不同结果。 */
 export interface IntegrityCheck {
+  expectedSha256: string
+  actualSha256: string | null // 旧任务和未取得经认证明文的任务无实测值
   id: string
   fileId: string
   versionId: string
@@ -572,6 +709,11 @@ export interface IntegrityCheck {
 }
 export type AlertState = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'IGNORED'
 export interface SecurityAlert {
+  type: string
+  reasonCode: string
+  downloadActorId: string | null   // 仅批量下载告警有值，业务账号用于核对审计
+  windowSeconds: number | null
+  downloadCount: number | null     // 最近命中窗口内已准备好响应的下载数
   id: string
   fileId: string
   versionId: string

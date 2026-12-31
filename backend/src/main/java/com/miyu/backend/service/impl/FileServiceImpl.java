@@ -17,6 +17,7 @@ import com.miyu.backend.repository.AuditEventRepository;
 import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.repository.UserRepository;
 import com.miyu.backend.security.FileAccessPolicy;
+import com.miyu.backend.security.LevelPolicy;
 import com.miyu.backend.service.FileService;
 import com.miyu.backend.repository.WorkspaceRepository;
 import com.miyu.backend.security.WorkspacePolicy;
@@ -43,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
 public class FileServiceImpl implements FileService {
 
+    private final LevelPolicy levels;
     private final WorkspaceRepository workspace;
     private final WorkspacePolicy policy;
     private final FileRepository files;
@@ -56,7 +58,9 @@ public class FileServiceImpl implements FileService {
 
     public FileServiceImpl(FileRepository files, UserRepository users,
             FileAccessPolicy access, IntegrityService integrity, PrivateFileStorage storage, UploadInspection uploadPolicy,
-            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy) {
+            AuditEventRepository events, BusinessTime time, WorkspaceRepository workspace, WorkspacePolicy policy,
+            LevelPolicy levels) {
+        this.levels=levels;
         this.workspace = workspace;
         this.policy = policy;
         this.files = files;
@@ -107,6 +111,8 @@ public class FileServiceImpl implements FileService {
 
         // 所有者行锁覆盖额度查询、名称检查及新版本提交。并发上传会看见前一事务已登记的字节数。
         users.lockOwner(owner.id());
+        // 首次权限检查和入库之间可能经历较长的文件扫描。撤岗若已先提交，不能让旧身份占用空间或写入原件。
+        access.requireUploadActor(call, "FILE_UPLOAD");
         long used = files.usedBytes(owner.id());
         if (used > uploadPolicy.quotaBytes() - body.length) {
             access.audit(call, "FILE_UPLOAD", "DENIED", null, owner.id(), null, null, "QUOTA_EXCEEDED");
@@ -118,11 +124,20 @@ public class FileServiceImpl implements FileService {
         // 与上传登记共用账号锁。失败的上传不消耗建议的审计关联机会。
         LocalDateTime now = time.now();
         ClassificationAudit classification = classificationAudit(owner.id(), body, securityLevel, suggestionRequest, now);
+        var levelDecision=levels.check(call,"FILE_UPLOAD",null,null,securityLevel,null,mediaType,body);
         UUID file = UUID.randomUUID();
         UUID version = UUID.randomUUID();
-        PrivateFileStorage.Stored stored = storage.writeInTransaction(body);
+        // 只有明确写入成功才登记首版。外部存储不可用时保留一次失败审计，不创建空文件。
+        PrivateFileStorage.Stored stored;
+        try {
+            stored = storage.writeInTransaction(body);
+        } catch (PrivateFileStorage.WriteFailure failure) {
+            access.audit(call,"FILE_UPLOAD","FAILURE",null,owner.id(),null,null,failure.code());
+            throw failure;
+        }
         files.insert(file, version, owner, applicantId, name, securityLevel, mediaType, stored, now, parent);
-        access.audit(call, "FILE_UPLOAD", "SUCCESS", file, applicantId, null, null, null, classification);
+        levels.record(file,version,levelDecision);
+        events.append(call,"FILE_UPLOAD","SUCCESS",file,applicantId,null,null,null,classification,now,version,null,null);
         return new FileInfo(file, version, name, owner.id(), securityLevel);
     }
 
@@ -151,7 +166,8 @@ public class FileServiceImpl implements FileService {
 
     @Override
     public FileView view(RequestContext call, UUID fileId, ReadCondition condition) {
-        Account caller = users.actor(call.actorId());
+        // 岗位调整先锁账号。读写同样遵循账号、文件的顺序，持共享锁保留本次决定所依据的岗位。
+        Account caller = users.lockForAuthorization(call.actorId());
         FileRow file = access.lockedFile(call, fileId, "FILE_DETAIL");
         LocalDateTime now = time.now();
         var rights = access.checkRead(call, caller, file, "FILE_DETAIL", false, now);
@@ -202,7 +218,7 @@ public class FileServiceImpl implements FileService {
 
     @Override
     public FilePayload readContent(RequestContext call, UUID fileId, boolean download, int page, ReadCondition condition) {
-        Account caller = users.actor(call.actorId());
+        Account caller = users.lockForAuthorization(call.actorId());
         String action = download ? "FILE_DOWNLOAD" : "FILE_PREVIEW";
         FileRow file = access.lockedFile(call, fileId, action);
         var rights = access.checkRead(call, caller, file, action, download, time.now());

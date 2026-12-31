@@ -23,7 +23,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -32,6 +34,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 启动器指定私有目录才启用。业务审计仍由各业务事务负责，二者共享请求编号。
  * 数据从固定字段构造，任何阶段均不拼接完整 URL、请求头、查询、账号或正文。
  */
+// 事件记录要包住整个认证链。否则未登录、过期或同源检查拒绝会提前返回，无法在这里补记。
+@Order(SecurityFilterProperties.DEFAULT_FILTER_ORDER - 1)
 @Component
 @Profile("mysql & https")
 @ConditionalOnProperty(name = "miyu.https.events")

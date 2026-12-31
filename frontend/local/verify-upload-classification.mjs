@@ -65,10 +65,24 @@ async function installRoutes(context, state, mode) {
     const json = (json, status = 200) => route.fulfill({ json, status })
     const owner = { id: uuid(state.actor), name: state.actor === 1 ? '合成上传人' : '合成接替人' }
     const page = items => ({ items, page: 1, size: 20, total: items.length })
+    if (path === '/auth/captcha' && state.challengeImage) {
+      return json({ challengeId: uuid(71), image: state.challengeImage, expiresIn: 120 })
+    }
+    if (path === '/auth/login' && state.challengeImage) {
+      const input = req.postDataJSON()
+      if (state.actor !== 2 || input.loginName !== 'member@example.test'
+        || input.captchaId !== uuid(71) || input.captchaAnswer !== 'B6K2') {
+        state.unexpected++
+        return json({ code: 'INVALID_CAPTCHA' }, 400)
+      }
+      state.signedIn = true
+      return json({ accessToken: randomUUID(), mustChangePassword: false })
+    }
     if (path === '/auth/refresh') return json({ accessToken: randomUUID(), mustChangePassword: false })
     if (path === '/me') return json({ ...owner, email: 'demo@example.test', roleCodes: ['EMPLOYEE'], roleNames: ['资料员'],
       menus: ['FILES'], permissions: state.allowed ? ['MANAGE_FILES', 'UPLOAD_FILES'] : ['MANAGE_FILES'] })
-    if (path === '/dashboard') return json({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+    if (path === '/workspace/request-notices') return json({ items: [], page: 1, size: 5, total: 0 })
+    if (path === '/dashboard') return json({ asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
     if (path === '/workspace/summary') return json(workspaceTotals(url.searchParams.get('scope'), []))
     if (path === '/access-requests') return json(page([]))
     if (path === '/directory/users') return json([{ id: uuid(3), name: '合成申请人', memberCode: 'M000003' }])
@@ -338,10 +352,28 @@ scenario('C2-07', '重验身份后旧表单及在途建议不得进入新账号'
   const started = ui.page.waitForRequest('**/file-classification-suggestions')
   await ui.analyze.click()
   await started
+  // /me 发现身份变化必须清除旧工作台。用合成图片和回执在原标签页完成新账号登录，
+  // 不靠重新加载页面取消旧请求，仍让迟到的建议在新表单打开后返回。
+  ui.state.challengeImage = await ui.page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 112
+    canvas.height = 36
+    const pen = canvas.getContext('2d')
+    pen.font = '24px monospace'
+    pen.fillText('B6K2', 12, 27)
+    return canvas.toDataURL('image/png')
+  })
   ui.state.actor = 2
   try {
     await ui.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await ui.page.getByText('会话已失效，请重新登录。').waitFor()
+    check(!await ui.panel.count() && !ui.state.signedIn, '身份变化后仍展示原上传表单或自动登录')
+    await ui.page.getByLabel('账号或邮箱').fill('member@example.test')
+    await ui.page.getByLabel('密码', { exact: true }).fill('synthetic-only')
+    await ui.page.getByLabel('图片验证码', { exact: true }).fill('B6K2')
+    await button(ui.page, '登录').click()
     await ui.page.getByRole('complementary', { name: '密屿工作区' }).getByText('合成接替人', { exact: true }).waitFor()
+    check(ui.state.signedIn && !ui.state.posts.length, '未完成新账号登录或自动提交了旧文件')
     await ui.open()
   } finally { gate.resume() }
   await ui.tools()
@@ -444,7 +476,8 @@ scenario('C2-21', '固定模拟不可用时可手动确认，保留该次合法�
 scenario('C2-22', '模拟结果不应含模型版本或到期时间，异常时不附号', async ui => {
   ui.state.override = { modelVersion: 'miyu-zh-v1', expiresAt: new Date(Date.now() + 60000).toISOString() }
   await ui.mock()
-  await ui.panel.getByText(/建议密级|暂时无法给出建议/).waitFor()
+  // 普通文件也有「检查并建议密级」，此处必须等待模拟回执明确降为人工选择。
+  await ui.panel.locator('.suggestion-tools').getByText(fallback, { exact: true }).waitFor()
   check(!await ui.adopt.count(), '固定模拟错误接受模型字段')
   await ui.manual()
   await ui.saved('INTERNAL')
@@ -523,7 +556,7 @@ scenario('AV-01', '命中只拒绝该件，检测故障暂停队列，两项都�
   await queue.getByText(/文件未通过安全检测/).waitFor()
   await queue.getByText(/文件安全检测暂不可用/).waitFor()
   await button(queue, '上传 1 份文件').waitFor()
-  check(ui.state.posts.length === 2 && !await queue.getByText(/未收到可靠回执/).count(), '安全检测结果未阻止后续写入')
+  check(ui.state.posts.length === 2 && !await queue.getByText(/暂时无法确认是否已上传/).count(), '安全检测结果未阻止后续写入')
 })
 
 scenario('AV-02', '明确检测失败与普通 503 分开显示，单件失败不自动重传', async ui => {
@@ -568,24 +601,24 @@ scenario('L1-03', '批次仅重试明确拒绝项，408 只读核对，余项分
   await ui.move()
   await ui.input.setInputFiles(names.map(name => file(name)))
   await queue.getByLabel('统一填入密级').selectOption('INTERNAL')
-  await queue.getByLabel('密级，' + names[3]).selectOption('RESTRICTED')
+  await queue.getByRole('combobox', { name: '密级，' + names[3], exact: true }).selectOption('RESTRICTED')
   await confirm.check()
   ui.state.uploadStatuses = [201, 409, 408, 201, 201]
   await button(queue, '上传 4 份文件').click()
-  await queue.getByText(/未收到可靠回执/).waitFor()
+  await queue.getByText(/暂时无法确认是否已上传/).waitFor()
   check(ui.state.posts.length === 3 && !await button(queue, '重试，' + names[2]).count(), '未知项被重发或提供了重试')
   await button(queue, '核对原目录，' + names[2]).click()
-  await queue.getByText(/尚未找到同名文件/).waitFor()
+  await queue.getByText(/还没有找到同名文件/).waitFor()
   check(ui.state.inspections.length === 1 && ui.state.inspections[0].parent === folder.id &&
     ui.state.inspections[0].scope === 'PERSONAL' && ui.state.posts.length === 3, '核对时目录错误或重复发送')
   await ui.capture('upload-queue')
   await confirm.check()
   await button(queue, '上传 1 份文件').click()
-  await queue.getByText(/已入库 2 份/).waitFor()
+  await queue.getByText(/已上传 2 份/).waitFor()
   await queue.getByLabel('更改文件名').fill('合成改名.txt')
   await confirm.check()
   await button(queue, '重试，合成改名.txt').click()
-  await queue.getByText(/已入库 3 份.*待核对 1 份/).waitFor()
+  await queue.getByText(/已上传 3 份.*待核对 1 份/).waitFor()
   check(ui.state.posts.map(post => post.receipt.name).join() === [...names, '合成改名.txt'].join() &&
     ui.state.posts[3].receipt.securityLevel === 'RESTRICTED' &&
     ui.state.posts.every(post => !post.reference && post.receipt.parentId === folder.id), '批次顺序、密级、目标或重试次数错误')
@@ -606,7 +639,7 @@ scenario('L1-04', '离开原目录即暂停批次，返回后只发送未提交�
   await ui.move(false)
   await confirm.check()
   await button(queue, '上传 1 份文件').click()
-  await queue.getByText(/已入库 2 份/).waitFor()
+  await queue.getByText(/已上传 2 份/).waitFor()
   check(ui.state.posts.length === 2 && ui.state.posts.every(post => !post.reference && !post.receipt.parentId), '队列发生重发或写入错误目录')
 })
 scenario('L1-05', '旧目录已发出的单件上传超时后保留原目标，禁止自动重传', async ui => {
@@ -688,11 +721,11 @@ scenario('L1-10', '批量长名不得截断代理对，候选需匹配完整名�
   await queue.getByRole('checkbox', { name: /我已核对待上传文件/ }).check()
   ui.state.uploadStatuses = [408]
   await button(queue, '上传 2 份文件').click()
-  await queue.getByText(/未收到可靠回执/).waitFor()
+  await queue.getByText(/暂时无法确认是否已上传/).waitFor()
   const target = ui.state.posts[0].receipt
   ui.state.candidates = [{ ...target, id: uuid(110), name: longPrefix + '-不同名称.txt' }, target]
   await button(queue, '核对原目录，' + longName).click()
-  await queue.getByText(/原目录有同名文件|尚未找到同名文件/).waitFor()
+  await queue.getByText(/原目录有同名文件|还没有找到同名文件/).waitFor()
   const query = ui.state.inspections[0]
   check(query?.term === longPrefix, '队列查询把扩展汉字截成了替代字符')
   check(query.parent === folder.id && query.scope === 'PERSONAL' && query.kind === 'FILE', '队列长名扩大了核对范围')

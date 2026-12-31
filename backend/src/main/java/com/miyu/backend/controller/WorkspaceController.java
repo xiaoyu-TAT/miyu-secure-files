@@ -3,6 +3,9 @@ package com.miyu.backend.controller;
 import com.miyu.backend.config.LocalWebConfiguration;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.vo.Dashboard;
+import com.miyu.backend.pojo.vo.Page;
+import com.miyu.backend.pojo.vo.RequestNotice;
+import com.miyu.backend.pojo.vo.InvitationNotice;
 import com.miyu.backend.pojo.vo.FileView;
 import com.miyu.backend.pojo.vo.FolderSegment;
 import com.miyu.backend.service.WorkspaceService;
@@ -29,6 +32,19 @@ public class WorkspaceController {
     @GetMapping("/dashboard")
     Dashboard dashboard(@RequestParam(defaultValue = "SUMMARY") String view, HttpServletRequest request) {
         return service.dashboard(LocalWebConfiguration.call(request), view);
+    }
+
+    @GetMapping("/workspace/invitations")
+    Page<InvitationNotice> invitations(@RequestParam(defaultValue="1") int page,
+                                        @RequestParam(defaultValue="5") int size, HttpServletRequest request) {
+        return service.invitations(LocalWebConfiguration.call(request),page,size);
+    }
+
+    /** 仅本人可见的交接。调用方不提供申请人编号，不能通过改参数切换用户。 */
+    @GetMapping("/workspace/request-notices")
+    Page<RequestNotice> requestNotices(@RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "5") int size, HttpServletRequest request) {
+        return service.requestNotices(LocalWebConfiguration.call(request), page, size);
     }
 
     /** 仅以会话中的身份做分组计数，禁止从查询参数指定统计对象。 */

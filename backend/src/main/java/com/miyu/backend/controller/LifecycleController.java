@@ -34,9 +34,11 @@ public class LifecycleController {
 
     @PostMapping(path="/files/{fileId}/versions", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<VersionView> upload(@PathVariable UUID fileId, @RequestParam UUID expectedCurrentVersionId,
-            @RequestParam MultipartFile file, @RequestParam(required=false) String note, HttpServletRequest request) throws IOException {
+            @RequestParam MultipartFile file, @RequestParam(required=false) String note,
+            @RequestParam(required=false) String confirmedSecurityLevel, @RequestParam(required=false) String expectedSecurityLevel,
+            HttpServletRequest request) throws IOException {
         return ResponseEntity.status(201).body(service.upload(LocalWebConfiguration.call(request), fileId,
-                expectedCurrentVersionId, file.getOriginalFilename(), file.getBytes(), note));
+                expectedCurrentVersionId, file.getOriginalFilename(), file.getBytes(), note, confirmedSecurityLevel, expectedSecurityLevel));
     }
 
     @GetMapping("/files/{fileId}/versions/{versionId}/download")
@@ -44,13 +46,13 @@ public class LifecycleController {
         return FileController.content(service.download(LocalWebConfiguration.call(request), fileId, versionId), true);
     }
 
-    public record VersionRestore(UUID expectedCurrentVersionId, String note) {}
+    public record VersionRestore(UUID expectedCurrentVersionId, String note, String confirmedSecurityLevel, String expectedSecurityLevel) {}
 
     @PostMapping("/files/{fileId}/versions/{versionId}/restorations")
     ResponseEntity<VersionView> restoreVersion(@PathVariable UUID fileId, @PathVariable UUID versionId,
             @RequestBody VersionRestore input, HttpServletRequest request) {
         return ResponseEntity.status(201).body(service.restoreVersion(LocalWebConfiguration.call(request), fileId,
-                versionId, input.expectedCurrentVersionId(), input.note()));
+                versionId, input.expectedCurrentVersionId(), input.note(), input.confirmedSecurityLevel(), input.expectedSecurityLevel()));
     }
 
     @DeleteMapping("/files/{fileId}")

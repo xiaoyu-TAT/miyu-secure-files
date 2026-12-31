@@ -8,8 +8,17 @@ import { readFile } from 'node:fs/promises'
 
 const stamp = '2026-12-05T16:00:00.000Z'
 const actor = { id: 'reviewer', name: '合成审核员' }
+const alternate = { id: 'other-reviewer', name: '合成复核员' }
 const info = id => ({ id, name: id + '.txt', permissions: ['VIEW', 'DOWNLOAD'], previewAvailable: true,
   owner: { id: 'owner', name: '合成所有者' }, sizeBytes: 12, securityLevel: 'INTERNAL', requestApplicantId: null })
+
+/** 与真实申请详情保持相同字段。权限只来自这笔审批创建的授权，不能用原申请的权限列表代填。 */
+function decisionResult(row, decidedBy, rejection = null) {
+  return { ...row, proposedPermissions: [], coveredPermissions: [], decidedBy, decidedAt: stamp, decisionReason: rejection,
+    status: rejection ? 'REJECTED' : 'APPROVED', grantedPermissions: rejection ? [] : row.proposedPermissions,
+    aclId: rejection ? null : 'acl-' + row.id, expiresAt: rejection ? null : '2026-12-12T16:00:00.000Z',
+    grantStatus: rejection ? null : 'ACTIVE' }
+}
 
 /** 在指定来源下创建隔离页面，按预设顺序模拟审批冲突、审计翻页、重复申请和授权变化，场景结束后关闭页面。 */
 export async function verifyWorkspaceBoundaries(context, origin) {
@@ -17,7 +26,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
   // 默认每页二十条。末页只放一张申请，模拟被他人处理后整页消失。
   const queue = Array.from({ length: 21 }, (_, i) => ({
     id: 'r' + i, fileId: 'f' + i, fileName: '合成记录-' + i + '.txt', applicant: i ? { id: 'member', name: '合成员工' } : actor,
-    permissions: ['VIEW'], status: 'PENDING', reason: '核对合成数据', createdAt: stamp,
+    permissions: ['VIEW'], coveredPermissions: [], proposedPermissions: ['VIEW'], grantedPermissions: [], status: 'PENDING', reason: '核对合成数据', createdAt: stamp,
   }))
   // 两个同名文件的申请可以有完全相同的展示字段，仍应能在决定前核对两组编号。
   queue[2].fileName = queue[1].fileName
@@ -33,6 +42,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     { ...audit[0], id: 'success', outcome: 'SUCCESS' })
   const reviewQueries = []
   const decisionIds = []
+  let staleConfirmation = true
   const auditQueries = []
   const summary = {
     timeZone: 'Asia/Shanghai', from: '2026-11-30', through: '2026-12-06',
@@ -45,6 +55,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
   let canRequestAccess = true
   let oldCapabilities = false
   let failAudit = true
+  let noTrace = false
   let downloads = 0
   let lateDownload
   const delayed = new Promise(resolve => { lateDownload = resolve })
@@ -64,7 +75,8 @@ export async function verifyWorkspaceBoundaries(context, origin) {
       const url = new URL(route.request().url())
       const path = url.pathname.slice('/api/v1'.length), params = url.searchParams
       if (path === '/auth/refresh') return json(route, { accessToken: 'fixture', mustChangePassword: false })
-      if (path === '/dashboard') return json(route, { asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+      if (path === '/workspace/request-notices') return json(route, { items: [], page: 1, size: 5, total: 0 })
+      if (path === '/dashboard') return json(route, { asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') return json(route, { ...actor, email: 'fixture@hutb.example', roleCodes: ['AUDITOR'], roleNames: ['校务审计员'],
         permissions: ['APPROVE_ACCESS','VIEW_AUDIT','MANAGE_FILES','UPLOAD_FILES', ...(canRequestAccess ? ['REQUEST_ACCESS'] : [])],
         menus: onlyOverview ? ['AUDIT_OVERVIEW'] : ['FILES','APPROVALS','AUDIT_OVERVIEW','AUDIT_EVENTS','AUDIT_DENIED'] })
@@ -89,9 +101,19 @@ export async function verifyWorkspaceBoundaries(context, origin) {
         const id = path.split('/')[2]
         const index = queue.findIndex(row => row.id === id)
         assert.ok(index >= 0)
+        const sent = route.request().postDataJSON()
+        assert.equal(sent.decision, 'APPROVE')
+        assert.deepEqual(sent.expectedGrantPermissions, queue[index].proposedPermissions)
+        if (id === 'r1' && staleConfirmation) {
+          // 确认前已有查看授权到期，服务端回读将补齐两个动作，必须重新点击。
+          staleConfirmation = false
+          queue[index].coveredPermissions = []
+          queue[index].proposedPermissions = ['VIEW', 'DOWNLOAD']
+          return json(route, { code: 'GRANT_SCOPE_CHANGED', message: '拟新增的权限已变化，请重新核对。' }, 409)
+        }
         const [row] = queue.splice(index, 1)
         decisionIds.push(id)
-        const result = { ...row, status: id === 'r20' ? 'REJECTED' : 'APPROVED', decidedAt: stamp, decisionReason: id === 'r20' ? '合成批复' : null }
+        const result = id === 'r20' ? decisionResult(row, alternate, '合成批复') : decisionResult(row, actor)
         reviewHistory.set(id, result)
         return id === 'r20' ? json(route, { code: 'REQUEST_DECIDED', message: '此申请已处理' }, 409) : json(route, result)
       }
@@ -102,6 +124,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
         auditQueries.push(new URLSearchParams(params))
         const q = params.get('q')
         if (q === '受控失败' && failAudit) { failAudit = false; return json(route, { message: '暂时不可用' }, 503) }
+        if (q === 'linked-file' && noTrace && !params.has('outcome')) return json(route, paginate([], params))
         const matches = audit.filter(row => (!q || row.targetName.includes(q) || row.targetId === q) &&
           (!params.get('outcome') || row.outcome === params.get('outcome')) &&
           (!params.get('from') || row.occurredAt >= params.get('from')) && (!params.get('to') || row.occurredAt < params.get('to')))
@@ -132,7 +155,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await page.getByText('第 1–20 条，共 21 条').waitFor()
     await btn('筛选与排序').click()
     await page.getByLabel('查找申请').fill('合成记录-1.txt')
-    await page.getByLabel('申请动作').selectOption('VIEW')
+    await page.getByLabel('申请权限').selectOption('VIEW')
     await page.getByLabel('等待时间').selectOption('24')
     await page.getByLabel('提交顺序').selectOption('OLDEST')
     await btn('应用筛选').click()
@@ -164,14 +187,30 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await page.getByText('第 1–20 条，共 20 条').waitFor()
     await page.waitForFunction(() => document.activeElement.id === 'request-heading-r0')
     assert.deepEqual(decisionIds, ['r20'])
+    Object.assign(queue.find(row => row.id === 'r1'), {
+      permissions: ['VIEW', 'DOWNLOAD'], coveredPermissions: ['VIEW'], proposedPermissions: ['DOWNLOAD'],
+    })
     oldCapabilities = true
     await page.reload()
     await page.getByText('按服务端默认期限授权').first().waitFor()
+    await similar.first().getByText('已有查看', {exact:true}).waitFor()
+    await similar.first().getByText(/查看期限不变/).waitFor()
+    await similar.first().getByText('本次将开通下载', {exact:true}).waitFor()
     await similar.first().getByRole('button',{name:/^批准，/}).click()
+    await similar.first().getByText('本次将开通查看、下载', {exact:true}).waitFor()
+    assert.deepEqual(decisionIds, ['r20'])
+    await similar.first().getByRole('button',{name:/^批准，/}).click()
+    await page.getByRole('status').filter({hasText:'实际新增查看、下载'}).waitFor()
     await page.getByRole('status').filter({hasText:'已批准'}).waitFor()
     await page.waitForFunction(() => document.activeElement.id === 'request-heading-r2')
     assert.deepEqual(decisionIds, ['r20', 'r1'])
     // 总量使用分页 total，已批准和已驳回都按服务端结果展示，历史中不能再次审批。
+    // 小屏先显示待办总数，展开后仍要逐个核实每个状态的统计与链接。
+    const breakdown = page.getByRole('button', { name:/^申请分布/ })
+    if (await breakdown.isVisible()) {
+      await breakdown.filter({hasText:'19 份待审'}).waitFor()
+      if (await breakdown.getAttribute('aria-expanded') === 'false') await breakdown.click()
+    }
     await page.getByRole('link', { name: '查看待审申请，19 份' }).waitFor()
     await page.getByRole('link', { name: '查看已驳回，1 份' }).click()
     await page.getByText('驳回理由 · 合成批复').waitFor()
@@ -188,6 +227,7 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await rail.getByRole('link', { name: '待审申请' }).click()
     await page.getByText('第 1–19 条，共 19 条').waitFor()
     assert.equal(await rail.locator('[aria-current=page]').innerText(), '待审申请')
+    await verifyDecisionRecovery(page, queue, reviewHistory, rail)
     await page.goto(origin + '/auditor')
     const q = page.getByLabel('检索审计记录')
     await q.fill('合成审计')
@@ -233,6 +273,31 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     await page.getByText('第 1–50 条，共 52 条').waitFor()
     assert.equal(auditQueries.at(-1).get('outcome'),'DENIED')
     assert.equal(await page.getByRole('combobox',{name:/处理结果/}).count(),0)
+    // 拒绝页的联查可以临时展示全部结果。再次检索会回到拒绝范围，按钮必须事先说明。
+    const trace = page.locator('.audit-table summary').first()
+    await trace.click()
+    await btn('查看完整授权过程').click()
+    await page.getByText('第 1–50 条，共 54 条').waitFor()
+    assert(!auditQueries.at(-1).has('outcome'))
+    await page.getByText('完整授权过程 · 全部处理结果').waitFor()
+    await page.getByText(/重新检索会退出完整授权过程/).waitFor()
+    await btn('仅查拒绝事件').click()
+    await page.getByRole('heading',{name:'拒绝事件'}).waitFor()
+    await page.getByText('第 1–50 条，共 53 条').waitFor()
+    assert.equal(auditQueries.at(-1).get('outcome'), 'DENIED')
+    assert.equal(await q.inputValue(), 'linked-file')
+    noTrace = true
+    await trace.click()
+    await btn('查看完整授权过程').click()
+    await page.getByText('未找到此文件的关联事件。').waitFor()
+    assert(!auditQueries.at(-1).has('outcome'))
+    await btn('返回原查询').click()
+    await page.getByText('第 1–50 条，共 53 条').waitFor()
+    assert.equal(auditQueries.at(-1).get('outcome'), 'DENIED')
+    noTrace = false
+    await q.fill('不存在的合成事件')
+    await btn('检索').click()
+    await page.getByText('未找到符合条件的拒绝事件。').waitFor()
     await page.goBack()
     summaryUnavailable = true
     await btn('刷新统计').click()
@@ -295,9 +360,269 @@ export async function verifyWorkspaceBoundaries(context, origin) {
     lateDownload()
     await replied
     assert.equal(await page.getByRole('alert').count(),0)
+    await verifyRoleRecovery(page, origin)
     assert.equal(failed,'')
-    console.log('受控 Firefox 回归通过：21 笔审批、并发回执、旧能力、自审、51 条上海日期筛选、联查返回、失败重试、重复申请、等效权限和切换文件。')
+    console.log('受控 Firefox 回归通过。覆盖 21 笔审批、并发回执、断线核对与队尾反馈、旧能力、自审、51 条上海日期筛选、联查范围与返回、失败重试、重复申请、等效权限、切换文件、角色保存核对及窄屏矩阵。')
   } finally { lateDownload(); await page.close() }
+}
+
+/**
+ * 模拟审批结果在不同阶段丢失。写入和回读分别计数，既验证结果可见，也验证找回结果不重发决定。
+ * 只拦截这些合成申请的详情和决定。分页、统计与账号仍使用上面的完整工作台夹具。
+ */
+async function verifyDecisionRecovery(page, queue, history, rail) {
+  const viewport = page.viewportSize()
+  const endpoints = /\/api\/v1\/access-requests\/r\d+(?:\/decisions)?$/
+  const writes = [], reads = []
+  let release, finished
+  const delayed = new Promise(resolve => { release = resolve })
+  const delivered = new Promise(resolve => { finished = resolve })
+  const byId = id => queue.find(item => item.id === id)
+  const row = id => page.locator('.review-list li').filter({ has: page.locator('#review-' + id) })
+  const approve = id => row(id).getByRole('button', { name: /^批准，/ })
+  const recheck = id => row(id).getByRole('button', { name: /^核对审批结果，/ })
+  const receipt = page.locator('#decision-receipt')
+  const pending = id => row(id).getByRole('alert').filter({ hasText: '核对时仍待审批' })
+  Object.assign(byId('r19'), { permissions: ['DOWNLOAD'], proposedPermissions: ['DOWNLOAD'] })
+  await page.route(endpoints, async route => {
+    const request = route.request()
+    const id = new URL(request.url()).pathname.split('/')[4]
+    if (request.method() === 'GET') {
+      reads.push(id)
+      if (id === 'r17' && reads.filter(key => key === id).length === 1) return route.fulfill({ status: 503, json: {} })
+      // 同名文件的旧回执不能跨申请复用。连续两次返回错误对象，必须留在只读核对。
+      if (id === 'r2' && reads.filter(key => key === id).length === 1) return route.fulfill({ json: history.get('r1') })
+      return route.fulfill({ json: history.get(id) ?? byId(id) })
+    }
+    assert.equal(request.method(), 'POST')
+    writes.push(id)
+    const sent = request.postDataJSON()
+    if (id === 'r19') assert.deepEqual(sent, { decision: 'REJECT', reason: '查看权限已失效' })
+    else assert.deepEqual(sent, { decision: 'APPROVE', expectedGrantPermissions: ['VIEW'] })
+    if (id === 'r2') return route.fulfill({ json: history.get('r1') })
+    if (id === 'r17') return route.fulfill({ status: 408, json: {} })
+    if (id === 'r16') return route.abort('timedout')
+    if (id === 'r15') {
+      // 请求已发出，主管离开后才返回。此处保留待审数据，验证切回队列时只有核对入口。
+      await delayed
+      try { await route.fulfill({ json: decisionResult(byId(id), actor) }) }
+      finally { finished() }
+      return
+    }
+    assert(['r19', 'r18', 'r14'].includes(id))
+    const [item] = queue.splice(queue.indexOf(byId(id)), 1)
+    const result = id === 'r18' ? decisionResult(item, alternate, '合成复核结果') : decisionResult(item, actor, sent.reason)
+    history.set(id, result)
+    if (id === 'r19') return route.abort('connectionreset')
+    if (id === 'r18') return route.fulfill({ status: 502, json: {} })
+    return route.fulfill({ json: { ...result, grantedPermissions: [] } })
+  })
+  try {
+    await page.setViewportSize({ width: 320, height: 844 })
+    await page.getByRole('button', { name: '刷新队列' }).click()
+    // 仅补下载的申请失去查看前提。不能批准或另选期限，仍可驳回。
+    await row('r19').getByText(/请在查看权限生效后刷新队列/).waitFor()
+    assert(await approve('r19').isDisabled())
+    assert(await row('r19').getByRole('button', { name: /^其他期限，/ }).isDisabled())
+    await row('r19').getByRole('button', { name: /^驳回，/ }).click()
+    await row('r19').getByLabel('驳回理由').fill('查看权限已失效')
+    await row('r19').getByRole('button', { name: '确认驳回' }).click()
+    await receipt.filter({ hasText: '已核对申请记录。已驳回' }).filter({ hasText: '查看权限已失效' }).waitFor()
+    await page.waitForFunction(() => document.activeElement.id === 'request-heading-r18')
+    const nearby = page.locator('#nearby-result')
+    // 不调用会滚动页面的点击或聚焦，直接核对队尾处理之后结果和相邻标题均在视口范围内。
+    assert(await nearby.evaluate(node => {
+      const box = node.getBoundingClientRect(), heading = document.activeElement.getBoundingClientRect()
+      return box.top >= 0 && box.bottom <= innerHeight && heading.top >= 0 && heading.bottom <= innerHeight &&
+        document.documentElement.scrollWidth <= innerWidth
+    }))
+    await nearby.getByText(/上一笔记录已驳回/).waitFor()
+    await page.keyboard.press('Shift+Tab')
+    assert(await nearby.getByRole('button', { name: '查看回执' }).evaluate(node => node === document.activeElement))
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.activeElement.id === 'decision-receipt')
+    assert.deepEqual(writes, ['r19'])
+    assert.deepEqual(reads, ['r19'])
+
+    // 代理错误后核对出他人的驳回，绝不沿用自己的批准动作。损坏的批准回执也从原申请取实际新增。
+    await approve('r18').click()
+    await receipt.filter({ hasText: '已核对申请记录。已驳回' }).filter({ hasText: '审批人 合成复核员' }).waitFor()
+    assert(!(await receipt.innerText()).includes('实际新增'))
+    await approve('r14').click()
+    await receipt.filter({ hasText: '已核对申请记录。已批准' }).filter({ hasText: '实际新增查看' }).waitFor()
+
+    // 未提交且核对暂时不可用。普通队列刷新不能把仍待核对的一笔变成可以直接重复审批。
+    await approve('r17').click()
+    await recheck('r17').waitFor()
+    assert.equal(await row('r17').getByRole('button').count(), 1)
+    assert.equal(await row('r17').getByText(/本次将开通/).count(), 0)
+    assert.equal(await receipt.count(), 0)
+    assert(await approve('r16').isEnabled())
+    await page.getByRole('button', { name: '刷新队列' }).click()
+    await recheck('r17').click()
+    await pending('r17').waitFor()
+    assert(await approve('r17').isEnabled())
+    await row('r17').getByText('本次将开通查看', { exact: true }).waitFor()
+    await approve('r16').click()
+    await pending('r16').waitFor()
+    await approve('r2').click()
+    await recheck('r2').waitFor()
+    assert.equal(await receipt.count(), 0)
+    await recheck('r2').click()
+    await pending('r2').waitFor()
+    assert.deepEqual(writes, ['r19', 'r18', 'r14', 'r17', 'r16', 'r2'])
+
+    // 延迟写入回执不能把焦点或结论带到已切换的历史页，返回也必须先核对同一笔。
+    await page.setViewportSize(viewport)
+    const sent = page.waitForRequest('**/access-requests/r15/decisions')
+    await approve('r15').click()
+    await sent
+    await rail.getByRole('link', { name: '已批准', exact: true }).click()
+    await page.getByRole('heading', { name: '已批准', exact: true }).waitFor()
+    release()
+    await delivered
+    assert.equal(await receipt.count(), 0)
+    await rail.getByRole('link', { name: '待审申请' }).click()
+    await recheck('r15').click()
+    await pending('r15').waitFor()
+    assert.deepEqual(writes, ['r19', 'r18', 'r14', 'r17', 'r16', 'r2', 'r15'])
+    assert.deepEqual(reads, ['r19', 'r18', 'r14', 'r17', 'r17', 'r16', 'r2', 'r2', 'r15'])
+  } finally {
+    release()
+    await page.unroute(endpoints)
+    await page.setViewportSize(viewport)
+  }
+}
+
+/**
+ * 只给最后一页合成管理员身份。保存中断没有版本冲突的证据，核对失败也不能放开再次保存。
+ * 五个角色同时用于核对窄屏下固定首列、键盘遍历与可点击范围。
+ */
+async function verifyRoleRecovery(page, origin) {
+  const roles = ['教务资料员', '商科任课教师', '学院审批员', '校务审计员', '校园平台管理员'].map((name, i) => ({
+    code: ['EMPLOYEE', 'COLLABORATOR', 'ADMIN', 'AUDITOR', 'SUPER_ADMIN'][i], name, version: 1, editable: i !== 4,
+    permissions: i === 4 ? ['MANAGE_FILES', 'MANAGE_ROLES'] : ['MANAGE_FILES'],
+    menus: i === 4 ? ['FILES', 'ROLE_SETTINGS'] : ['FILES'],
+  }))
+  const catalog = { roles, permissions: [{ code: 'MANAGE_FILES', name: '文件与分享' }, { code: 'MANAGE_ROLES', name: '管理角色配置' }],
+    menus: [{ code: 'FILES', name: '文件工作台', permission: 'MANAGE_FILES' },
+      { code: 'ROLE_SETTINGS', name: '角色与权限', permission: 'MANAGE_ROLES' }] }
+  const status = [0, 408, 409]
+  let saves = 0, reloadUnavailable = false
+  // 独立覆盖旧后端缺字段、异常数量、同数替换和审批状态变化。每次确认都要使用刚看过的核对值。
+  const cloud = [
+    { endingAiRequests: 1 },
+    { endingAiApprovals: 2 },
+    { endingAiRequests: -1, endingAiApprovals: 2 },
+    { endingAiRequests: 1, endingAiApprovals: 0.5 },
+    { endingAiRequests: 1, endingAiApprovals: 2, impactKey: 'b'.repeat(64) },
+    { endingAiRequests: 1, endingAiApprovals: 2, impactKey: 'c'.repeat(64) },
+    { endingAiRequests: 0, endingAiApprovals: 3, impactKey: 'd'.repeat(64) },
+  ]
+  const cloudSaves = []
+  let cloudReads = 0
+  await page.route('**/api/v1/me', route => route.fulfill({ json: { id: 'manager', name: roles[4].name,
+    email: 'manager@example.test', roleCodes: ['SUPER_ADMIN'], roleNames: [roles[4].name],
+    permissions: ['MANAGE_ROLES'], menus: ['ROLE_SETTINGS'] } }))
+  await page.route('**/api/v1/role-policies**', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return reloadUnavailable ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: catalog })
+    if (request.method() === 'POST') {
+      assert(request.url().endsWith('/role-policies/EMPLOYEE/preview'))
+      const removeFiles = !request.postDataJSON().permissions.includes('MANAGE_FILES')
+      return route.fulfill({ json: { accounts: 1, changedAccounts: removeFiles ? 1 : 0, menuChanges: 1, gained: {},
+        lost: removeFiles ? { MANAGE_FILES: 1 } : {}, endingShares: 0, endingShareReviews: 0, impactKey: 'a'.repeat(64),
+        ...(removeFiles ? cloud[cloudReads++] : { endingAiRequests: 0, endingAiApprovals: 0 }) } })
+    }
+    assert.equal(request.method(), 'PUT')
+    assert(request.url().endsWith('/role-policies/EMPLOYEE'))
+    const draft = request.postDataJSON()
+    if (!draft.permissions.includes('MANAGE_FILES')) {
+      cloudSaves.push(draft.impactKey)
+      return cloudSaves.length < 3
+        ? route.fulfill({ status: 409, json: { code: 'ROLE_IMPACT_CHANGED' } })
+        : route.fulfill({ json: { ...roles[0], permissions: [], menus: [], version: 2 } })
+    }
+    const failure = status[saves++]
+    return failure === 0 ? route.abort('connectionreset') :
+      route.fulfill({ status: failure, json: failure === 409 ? { code: 'ROLE_POLICY_CHANGED' } : {} })
+  })
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.goto(origin + '/settings/roles')
+  const btn = name => page.getByRole('button', { name, exact: true })
+  for (const [index, failure] of status.entries()) {
+    await page.getByRole('checkbox', { name: '文件工作台', exact: true }).uncheck()
+    await btn('预览影响').click()
+    await page.getByText('没有待审批的分享申请会被关闭。', { exact: true }).waitFor()
+    await btn('确认保存').click()
+    const version = failure === 409
+    await page.locator('.role-list').getByText(version ? '版本冲突' : '保存结果待核对').waitFor()
+    await page.getByRole('alert').filter({ hasText: version ? '配置版本已变化' : '未确认保存结果' }).waitFor()
+    assert(await btn('预览影响').isDisabled())
+    await page.getByRole('link', { name: '对比各角色权限' }).click()
+    await page.getByRole('status').filter({ hasText: version ? '配置版本已变化' : '保存结果待核对' }).waitFor()
+    assert.equal(await page.getByText(/已被其他管理员更新/).count(), 0)
+    if (!index) {
+      const panel = page.getByRole('region', { name: '角色对比表格' })
+      for (const dimension of ['业务权限', '可见菜单']) {
+        await btn(dimension).click()
+        await panel.focus()
+        // 不主动滚到目标链接。按键后检查整个链接可见，且中点没有被首列或面板裁掉。
+        for (let step = 0; step < roles.length * 2 - 1; step++) {
+          await page.keyboard.press(step < roles.length ? 'Tab' : 'Shift+Tab')
+          const i = step < roles.length ? step : roles.length * 2 - 2 - step
+          assert(await panel.getByRole('link').nth(i).evaluate(link => {
+            const box = link.getBoundingClientRect(), container = link.closest('[role=region]').getBoundingClientRect()
+            const left = link.closest('tr').querySelector('th').getBoundingClientRect().right
+            return document.activeElement === link && box.height >= 44 && box.left >= left && box.right <= container.right &&
+              document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === link
+          }), dimension + '的第 ' + (i + 1) + ' 列应能完整聚焦')
+        }
+      }
+    }
+    await page.getByRole('link', { name: '返回角色配置' }).click()
+    if (!index) {
+      reloadUnavailable = true
+      await btn('载入最新配置').click()
+      await page.getByRole('alert').filter({ hasText: '未能载入最新配置' }).waitFor()
+      assert(await btn('预览影响').isDisabled())
+      await page.locator('.role-list').getByText('保存结果待核对').waitFor()
+      reloadUnavailable = false
+    }
+    await btn('载入最新配置').click()
+    await page.getByText('已载入最新配置。').waitFor()
+    assert.equal(saves, index + 1)
+    assert(await page.getByRole('checkbox', { name: '文件工作台', exact: true }).isChecked())
+  }
+
+  const files = page.getByRole('checkbox', { name: /^文件与分享/ })
+  await files.uncheck()
+  await page.getByText(/系统会终止其分享和云端处理许可/).waitFor()
+  for (let index = 0; index < 4; index++) {
+    await btn('预览影响').click()
+    await page.getByRole('alert').filter({ hasText: '未能核对范围，请重新预览' }).waitFor()
+    assert.equal(cloudReads, index + 1)
+    assert.equal(await btn('确认保存').count(), 0)
+    assert.equal(cloudSaves.length, 0)
+  }
+  for (const [index, preview] of cloud.slice(4).entries()) {
+    await btn('预览影响').click()
+    const summary = page.getByRole('region', { name: /变更影响/ })
+    await summary.getByText('云端处理 · 将关闭 ' + preview.endingAiRequests + ' 份待审申请，停止 '
+      + preview.endingAiApprovals + ' 份已生效的许可。', { exact: true }).waitFor()
+    await summary.getByText(/如需云端处理，请重新申请/).waitFor()
+    assert(await summary.evaluate(node => node.scrollWidth <= node.clientWidth + 1), '手机宽度下的影响摘要应能完整换行')
+    assert.equal(cloudSaves.length, index)
+    await btn('确认保存').click()
+    if (index < 2) {
+      await page.getByRole('alert').filter({ hasText: /云端处理情况已变化.*重新预览/ }).waitFor()
+      assert.equal(await btn('确认保存').count(), 0)
+      assert.equal(await files.isChecked(), false)
+    } else await page.getByText('教务资料员的配置已保存。').waitFor()
+    assert.deepEqual(cloudSaves, cloud.slice(4,5+index).map(item => item.impactKey))
+  }
+  assert.equal(saves, status.length)
+  assert.equal(cloudReads, cloud.length)
 }
 
 /** 也可直接在构建产物上运行。由 verify-browser 导入时沿用该脚本的独立浏览器配置。 */

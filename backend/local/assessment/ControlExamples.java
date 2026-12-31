@@ -15,6 +15,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import jakarta.servlet.Filter;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -42,7 +43,11 @@ class ControlExamples {
     private static final String MANAGEMENT = KB + "/management";
 
     @BeforeEach
-    void setUp() { mvc = MockMvcBuilders.webAppContextSetup(context).build(); }
+    void setUp() {
+        // 手工构造 MockMvc 不会自动注册容器过滤器。与真实入口共用认证链，缺少该 Bean 时验收失败。
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+    }
 
     /** 使用一次性演示身份，复用项目会话服务。令牌只在当前测试内存中使用。 */
     private String session(String name, String role) {
@@ -121,7 +126,7 @@ class ControlExamples {
         send(owner, get(detail), 404);
         send(member, get(detail), 200);
         send(member, post(detail + "/decisions").contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("decision", "APPROVE"))), 403);
+                .content(json.writeValueAsBytes(Map.of("decision", "APPROVE", "expectedGrantPermissions", List.of("VIEW")))), 403);
         assertThat(send(member, get(detail), 200).get("status").asString()).isEqualTo("PENDING");
         String acl = file + "/acl";
         var granted = send(owner, post(acl).contentType("application/json").content(json.writeValueAsBytes(
@@ -147,9 +152,11 @@ class ControlExamples {
     void recipientDoesNotManageAnInvitation() throws Exception {
         String owner = session("jw", "OWNER"), member = session("js", "APPLICANT");
         String who = send(member, get(API + "/me"), 200).get("id").asString();
-        String file = upload(owner, who).get("id").asString();
+        var saved = upload(owner, who);
+        String file = saved.get("id").asString();
         String shares = API + "/shares";
         var data = json.writeValueAsBytes(Map.of("fileId", file, "audience", "INVITED", "permission", "PREVIEW",
+                "expectedCurrentVersionId", saved.get("currentVersionId").asString(), "operationId", UUID.randomUUID().toString(),
                 "inviteeIds", List.of(who), "expiresAt", Instant.now().plusSeconds(3600).toString()));
         send(member, post(shares).contentType("application/json").content(data), 403);
         var created = send(owner, post(shares).contentType("application/json").content(data), 201);

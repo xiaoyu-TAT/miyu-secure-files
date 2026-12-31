@@ -10,6 +10,10 @@ interface WorkspacePosition {
   status: string                    // 本人申请的审批进度筛选项
   filePage: number                  // 返回文件列表时恢复的页码
   requestPage: number               // 本人申请列表的独立页码
+  fileChartOpen: boolean            // 小屏密级图例、申请图例与最近申请各自独立
+  requestChartOpen: boolean
+  recentOpen: boolean
+  entryOpen: boolean                // 只记手动入口是否展开，防止返回时列表整体上移
   scrollY: number                   // 打开详情前的纵向滚动距离，单位为像素
   focusId: string                   // 返回列表时需要重新聚焦的元素编号
 }
@@ -19,27 +23,36 @@ const positions = new WeakMap<Profile, WorkspacePosition>()
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, ApiError, errorMessage, securityLevelNames, setFavorite, requestStates, uploadLookupTerm } from '../api/workflow'
+import { api, ApiError, errorMessage, securityLevelNames, setFavorite, uploadLookupTerm } from '../api/workflow'
 import type { AccessRequest, FileView, Page, Profile, SecurityLevel } from '../api/workflow'
 import PaginationControls from './PaginationControls.vue'
 import WorkspaceDistribution from './WorkspaceDistribution.vue'
+import FileEntryLookup from './FileEntryLookup.vue'
+import RequestHistory from './RequestHistory.vue'
+import RequestNotices from './RequestNotices.vue'
 import WorkspaceGlyph from './WorkspaceGlyph.vue'
 import FileItemDialog from './FileItemDialog.vue'
+import EnterpriseSearch from './EnterpriseSearch.vue'
 import UploadFilePanel from './UploadFilePanel.vue'
 import { useWorkspaceRead } from './workspaceRead'
-import { byteCount, directDeadlines, displayTime, grantStateText, permissionText, requestStateText } from './workflowLabels'
+import { byteCount, directDeadlines, displayTime, requestStateText } from './workflowLabels'
 
-/** 文件、本人记录与上传各有独立请求。导航缓存不持有文件正文、申请理由或凭据。 */
+/**
+ * 文件工作台只协调路由、文件检索、目录和上传。手动入口、未提交交接和本人申请分别由子组件处理。
+ * 同一会话的导航缓存只记位置，不保留文件正文、申请理由、手动输入的链接或凭据。
+ */
 const props = defineProps<{
   profile: Profile  // 当前会话的账号和权限，同时用作本次导航状态的索引
+  noticeCount?: number  // 提醒摘要中的本人可申请数，未收到摘要时不能当作零
 }>()
-const emit = defineEmits<{ sessionExpired: [] }>()
+const emit = defineEmits<{ sessionExpired: []; noticesChanged: [] }>()
 const sessionExpired = () => emit('sessionExpired')
 const route = useRoute()
 const router = useRouter()
 const position: WorkspacePosition = positions.get(props.profile) ?? {
   search: '', scope: 'ALL', parent: null, level: '', order: 'UPDATED_DESC', status: '',
   filePage: 1, requestPage: 1, scrollY: 0, focusId: '',
+  entryOpen: false, fileChartOpen: false, requestChartOpen: false, recentOpen: false,
 }
 positions.set(props.profile, position)
 // URL 只选择视图。关键词和筛选留在本次登录的内存中，浏览器返回详情上一页时恢复。
@@ -105,29 +118,29 @@ async function favorite(item: FileView) {
   } finally { changing.value = '' }
 }
 const level = ref(position.level)
-const status = ref(position.status)
 const order = ref(position.order)
 
 /** 根据当前分页区域选择标题，筛选生效后让键盘用户能从新结果开头继续操作。 */
 function focusList() {
   document.getElementById(tab.value === 'requests' ? 'mine-title' : 'files-title')?.focus()
 }
-// 只在未筛选的第一页摘取近期记录。其他页中的前几行不能代表最近提交的申请。
-const recent = computed(() => requests.value?.page === 1 && !status.value ? requests.value.items.slice(0, 3) : [])
 const search = ref(position.search)
-// 没有最近申请时，把空白区用于直接打开文件。仅保留一个输入框，返回列表时能恢复原焦点。
-const quickEntry = computed(() => scope.value === 'ALL' && !requestId.value &&
-  (tab.value === 'requests' || (!requestsBusy.value && !requestsError.value && !recent.value.length)))
-// 有历史申请时，窄屏优先让人看到已提交的记录。首次申请仍直接显示入口。
-const compactLookup = computed(() => tab.value === 'files' || !!requests.value?.total || !!status.value)
-const entryExpanded = ref(position.focusId === 'file-lookup')
-const lookup = ref('')
-const lookupError = ref('')
+const manualEntry = ref<InstanceType<typeof FileEntryLookup>>()
+const requestHistory = ref<InstanceType<typeof RequestHistory>>()
+const notices = ref<InstanceType<typeof RequestNotices>>()
 // 初次打开才请求上传策略和成员目录。关闭面板时保留草稿，撤去权限后立即卸载。
 const uploadMounted = ref(false)
 const uploadOpen = ref(false)
 const canUpload = computed(() => props.profile.permissions.includes('UPLOAD_FILES'))
 const canRequestAccess = computed(() => props.profile.permissions.includes('REQUEST_ACCESS'))
+// 直接授权和邀请各有入口。机密分享只发站内邀请，不能把收件人引向不存在的外链。
+// 本页已具备文件菜单。分享菜单被隐藏时，使用文件协作区的同一份本人收件列表。
+const receivedPath = computed(() => ({
+  name: props.profile.menus.includes('SHARES') ? 'shares' : 'employee', query: { tab: 'received' },
+}))
+const requestId = computed(() => tab.value === 'requests' && typeof route.query.request === 'string' ? route.query.request : '')
+const showNotices = computed(() => tab.value === 'requests' && !requestId.value && canRequestAccess.value
+  && props.profile.permissions.includes('MANAGE_FILES') && props.profile.menus.includes('FILES'))
 // 角色配置刷新时关闭上传并卸载草稿。文件与本人已有申请仍按各自的读取规则展示。
 watch(canUpload, allowed => {
   if (!allowed) {
@@ -138,10 +151,7 @@ watch(canUpload, allowed => {
 const uploadTrigger = ref<HTMLButtonElement>()
 const uploadTitle = ref<HTMLElement>()
 const size = 20
-const { data: files, busy: filesBusy, error: filesError, read: readFiles } = useWorkspaceRead<Page<FileView>>(sessionExpired)
-const { data: requests, busy: requestsBusy, error: requestsError, read: readRequests } = useWorkspaceRead<Page<AccessRequest>>(sessionExpired)
-const { data: record, busy: recordBusy, error: recordError, read: readRecord, clear: clearRecord } = useWorkspaceRead<AccessRequest>(sessionExpired)
-const requestId = computed(() => tab.value === 'requests' && typeof route.query.request === 'string' ? route.query.request : '')
+const { data: files, busy: filesBusy, error: filesError, read: readFiles, clear: clearFiles } = useWorkspaceRead<Page<FileView>>(sessionExpired)
 let active = true
 let restoreOnReturn = true
 let uploadScroll = 0
@@ -153,9 +163,40 @@ function resetCheck() {
   checkedName.value = ''
 }
 
-/** 权限或记录数量可能已改变；若末页消失，重新读取服务端给出的最后有效页。 */
-async function loadPage<T>(path: string, page: number, signal: AbortSignal) {
-  const fetchPage = (n: number) => api<Page<T>>(path + '&size=' + size + '&page=' + n, { signal })
+/**
+ * 与统计区共用矮屏分界。窄屏通过“我的申请”进入完整记录，矮桌面展开最近申请时才查询。
+ * 预览仅读未筛选的前三笔，不复用本人申请的页码或筛选结果，也不阻塞文件检索。
+ */
+const desktop = window.matchMedia('(min-width: 1031px)')
+const shortScreen = window.matchMedia('(max-height: 760px)')
+const wide = ref(false)
+const compact = ref(shortScreen.matches)
+const recentExpanded = ref(position.recentOpen)
+watch(recentExpanded, open => { position.recentOpen = open })
+const showRecent = computed(() => tab.value === 'files' && scope.value === 'ALL' && wide.value)
+const recentVisible = computed(() => showRecent.value && (!compact.value || recentExpanded.value))
+const { data: recent, busy: recentBusy, error: recentError, read: readRecent, clear: clearRecent } = useWorkspaceRead<AccessRequest[]>(sessionExpired)
+function updateLayout() {
+  wide.value = desktop.matches
+  compact.value = shortScreen.matches
+  if (!wide.value || !compact.value) recentExpanded.value = false
+}
+
+function loadRecent() {
+  void readRecent(async signal => {
+    const result = await api<Page<AccessRequest>>('/access-requests?scope=MINE&size=3&page=1', { signal })
+    if (result.items.some(item => item.applicant?.id !== props.profile.id)) throw new Error('请重新核对当前账号。')
+    return result.items.slice(0, 3)
+  })
+}
+watch(recentVisible, visible => {
+  if (visible) loadRecent()
+  else clearRecent()
+})
+
+/** 文件移出当前范围后末页可能消失，按该次查询的总数回到最后有效页。 */
+async function loadPage(path: string, page: number, signal: AbortSignal) {
+  const fetchPage = (n: number) => api<Page<FileView>>(path + '&size=' + size + '&page=' + n, { signal })
   const result = await fetchPage(page)
   const last = Math.max(1, Math.ceil(result.total / size))
   return result.page > last ? fetchPage(last) : result
@@ -171,72 +212,12 @@ async function findFiles(page = position.filePage) {
   if (inspecting || scope.value === 'MINE' || scope.value === 'ALL') params.set('kind', 'FILE')
   if (parent.value) params.set('parentId', parent.value)
   if (level.value) params.set('securityLevel', level.value)
-  const result = await readFiles(signal => loadPage<FileView>('/files?' + params, page, signal))
+  const result = await readFiles(signal => loadPage('/files?' + params, page, signal))
   if (result) {
     position.filePage = result.page
     // 仅证明用户可以核对查询结果，是否保存成功仍由用户看完整名称、位置及内容判断。
     if (inspecting && target === recovery.value) checkedName.value = target.name
     if (tab.value === 'files') await restorePosition()
-  }
-}
-
-/** 只查询本人申请。合并已展开申请的最新详情，避免旧分页响应把刚读到的批复覆盖掉。 */
-async function findRequests(page = position.requestPage) {
-  position.requestPage = page
-  const filter = status.value ? '&status=' + status.value : ''
-  const result = await readRequests(signal => loadPage<AccessRequest>('/access-requests?scope=MINE' + filter, page, signal))
-  if (result) {
-    position.requestPage = result.page
-    if (record.value && (!status.value || status.value === record.value.status)) {
-      const current = record.value
-      requests.value = { ...result, items: result.items.map(row => row.id === current.id ? current : row) }
-    }
-    if (tab.value === 'requests' || position.focusId === 'file-lookup') await restorePosition()
-  }
-}
-
-/** 按路由指定的申请单编号读详情，核对申请人并同步同页列表。移除编号时清空旧详情。 */
-async function findRecord() {
-  const id = requestId.value
-  if (!id) return clearRecord()
-  const current = await readRecord(async signal => {
-    const result = await api<AccessRequest>('/access-requests/' + encodeURIComponent(id), { signal })
-    // 有审批权限的员工也可能收到他人记录的深链接。在本人区域内只显示当前人的这笔申请。
-    if (result.applicant.id !== props.profile.id || result.id !== id) throw new Error('这笔申请不可用。')
-    return result
-  })
-  // 历史列表与展开的批复使用同一笔最新结果，避免刷新后在一屏显示相互矛盾的结论。
-  if (current && status.value && current.status !== status.value) {
-    // 处理中刷新可能读到新批复。保留详情，但列表要重新统计，不能把已处理的记录塞回待审页。
-    await findRequests()
-  } else if (current && requests.value) {
-    requests.value = { ...requests.value, items: requests.value.items.map(row => row.id === current.id ? current : row) }
-  }
-  if (active && tab.value === 'requests' && requests.value) await restorePosition()
-}
-
-// 撤回与批复可能同时发生。无论操作结果如何都回读本人详情和列表，避免误报成功或自动重发。
-const withdrawFor = ref('')
-const withdrawing = ref(false)
-const withdrawProblem = ref('')
-watch(requestId, () => { withdrawFor.value = withdrawProblem.value = '' })
-async function withdraw() {
-  const id = requestId.value
-  if (!id || id !== withdrawFor.value || withdrawing.value || record.value?.status !== 'PENDING') return
-  withdrawing.value = true
-  withdrawProblem.value = ''
-  try {
-    await api<AccessRequest>('/access-requests/' + encodeURIComponent(id) + '/withdrawal', { method: 'POST' })
-  } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 401) return sessionExpired()
-    if (active && id === requestId.value) withdrawProblem.value = errorMessage(cause) + ' 请核对最新状态。'
-  } finally {
-    withdrawing.value = false
-    if (active && id === requestId.value) {
-      withdrawFor.value = ''
-      await findRecord()
-      if (active && id === requestId.value) await findRequests()
-    }
   }
 }
 
@@ -255,21 +236,11 @@ function clearSearch() {
   searchFiles()
 }
 
-/** 切换申请状态时关闭已展开的单笔批复，避免旧详情与新列表条件不一致。 */
-function filterRequests(value: string) {
-  position.status = status.value = value
-  if (requestId.value) void showTab('requests')
-  void findRequests(1)
-}
-
-/** 从全量分布选中类别时同时清空旧关键词，避免将交集误读成该类全部记录。 */
+/** 密级分布使用全范围统计。下钻时清空旧关键词，避免把交集误读为该类的全部记录。 */
 function selectGroup(key: string) {
-  if (tab.value === 'requests') filterRequests(key)
-  else {
-    search.value = ''
-    level.value = key
-    searchFiles()
-  }
+  search.value = ''
+  level.value = key
+  searchFiles()
   void nextTick(focusList)
 }
 
@@ -287,7 +258,8 @@ function syncView() {
   uploadOpen.value = false
   editor.value = undefined
   if (tab.value === 'requests') {
-    void findRequests()
+    clearFiles()
+    clearPath()
     return
   }
   loadPath()
@@ -299,24 +271,37 @@ function syncView() {
     position.filePage = 1
     position.search = search.value = ''
     position.level = level.value = ''
+    position.entryOpen = false
     position.focusId = ''
   }
   void findFiles()
   if (scope.value === 'ALL') {
-    position.status = status.value = ''
-    void findRequests(1)
+    position.requestPage = 1
+    position.status = ''
   }
 }
 watch([tab, scope, parent], syncView)
-// 重新打开同一列表的记录时，上一条文件入口错误不应覆盖新上下文。
-watch(lookup, () => { lookupError.value = '' })
-watch(requestId, () => { if (route.name === 'employee') void findRecord() }, { immediate: true })
 
-/** 按申请编号进入本人记录页，等待进度区渲染后再聚焦。 */
-async function openProgress(id: string) {
+/** 进入单笔进度；新交接提交后同时重查本人第一页，避免刚提交的申请被先前的筛选藏起。 */
+async function openProgress(id: string, submitted = true) {
   await showTab('requests', id)
   await nextTick()
+  if (!active || requestId.value !== id) return
+  if (submitted) requestHistory.value?.refresh(true)
   document.getElementById('request-progress')?.focus()
+}
+
+function rememberRequests(page: number, status: string) {
+  position.requestPage = page
+  position.status = status
+}
+
+/** 从列表就说明下一步。主管审批前，机密文件的申请不会发出邀请。
+ *  没有分享权、文件夹、已隔离或密级不明确时只保留正常查看入口，详情页仍按最新权限重查。 */
+function sharingAction(file: FileView) {
+  if (file.kind === 'FOLDER' || !file.permissions.includes('SHARE') || file.integrityStatus === 'FAILED') return ''
+  if (file.securityLevel === 'CONFIDENTIAL') return '申请分享'
+  return file.securityLevel === 'PUBLIC' || file.securityLevel === 'INTERNAL' ? '分享此文件' : ''
 }
 
 /** 离开列表前记住触发元素及滚动位置，让回退时能继续查看同一行。 */
@@ -328,14 +313,18 @@ function rememberLink(event: MouseEvent) {
 
 /** 等列表和需要的回执渲染完毕后仅恢复一次位置，普通刷新不打断用户当前阅读。 */
 async function restorePosition() {
-  // 入口位置由最近申请决定。两个列表的响应顺序不固定，待入口稳定后再恢复焦点。
-  if (position.focusId === 'file-lookup' && requestsBusy.value) return
-  if (!restoreOnReturn || (position.focusId.startsWith('record-file-') && recordBusy.value)) return
+  if (!restoreOnReturn) return
   restoreOnReturn = false
   await nextTick()
   if (!active) return
-  if (position.focusId) document.getElementById(position.focusId)?.focus({ preventScroll: true })
-  window.scrollTo(0, position.focusId ? position.scrollY : 0)
+  const target = position.focusId ? document.getElementById(position.focusId) : null
+  if (target?.getClientRects().length) {
+    target.focus({ preventScroll: true })
+    window.scrollTo(0, position.scrollY)
+    // 换屏或行数变化后，旧的像素位置可能已看不到目标。只在这种情况下做最小滚动。
+    const rect = target.getBoundingClientRect()
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight) target.scrollIntoView({ block: 'nearest' })
+  } else window.scrollTo(0, 0)
   position.focusId = ''
 }
 
@@ -380,11 +369,6 @@ async function checkUpload(name: string, personal: boolean) {
   void nextTick(focusList)
 }
 
-/** 无障碍名称以可见动作开头。同名文件追加申请编号末段，完整编号仍在详情中可核对。 */
-function requestLabel(action: string, item: AccessRequest) {
-  return action + '，' + (item.fileName ?? '文件申请') + '，申请 ' + item.id.slice(-8)
-}
-
 async function closeProgress() {
   const id = requestId.value
   await showTab('requests')
@@ -394,25 +378,22 @@ async function closeProgress() {
   else focusList()
 }
 
-/** 只识别当前实例的文件入口或纯编号，绝不探测用户粘贴的远程网址。
- * 只允许当前文件入口的管理参数。旧版引用带有版本限制，不可降级为当前版本。
- */
-function openFile(manage = false) {
-  const raw = lookup.value.trim()
-  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-  lookupError.value = ''
-  let id = raw
-  if (!uuid.test(raw)) {
-    try {
-      const url = new URL(raw, window.location.origin)
-      id = url.pathname.match(/^\/files\/([^/]+)\/?$/)?.[1] ?? ''
-      if (url.origin !== location.origin || url.username || url.password || !uuid.test(id) ||
-          [...url.searchParams.keys()].some(key => key !== 'manage')) throw new Error()
-    } catch {
-      lookupError.value = '请填写文件编号或当前工作台的文件入口。限时邀请请直接在浏览器中打开。'
-      return
-    }
-  }
+/** 从“我的申请”空态进入时，直接展开文件检索中的同一个手动入口。 */
+async function focusEntry() {
+  await showTab('files')
+  await nextTick()
+  if (active && tab.value === 'files') await manualEntry.value?.focusEntry()
+}
+
+/** 只把文件与当前版本标识交给详情页。提问、片段及回答不应进入浏览历史。 */
+function openSource(fileId: string, versionId: string) {
+  position.scrollY = window.scrollY
+  position.focusId = 'files-title'
+  void router.push({ name: 'file', params: { fileId }, query: { sourceVersion: versionId } })
+}
+
+/** 手动入口仅传已校验的文件编号，回退位置仍由文件列表统一维护。 */
+function openFile(id: string, manage: boolean) {
   position.scrollY = window.scrollY
   position.focusId = 'file-lookup'
   void router.push({ name: 'file', params: { fileId: id }, query: manage ? { manage: '1' } : {} })
@@ -427,24 +408,44 @@ function fileType(name: string) {
   if (ext === 'pptx') return 'slide'
   return 'other'
 }
-onMounted(syncView)
-// 从提醒打开相同入口时同步申请进度或个人授权列表，不重新挂载上传表单。
-defineExpose({ refreshReminder: () => { syncView(); if (requestId.value) void findRecord() } })
-onBeforeUnmount(() => { active = false })
+/** 提醒重开同一路由时刷新当前内容。保留同一账号未提交的表单，交接组件自行核对当前版本。 */
+function refreshReminder() {
+  if (tab.value === 'requests') {
+    uploadOpen.value = false
+    requestHistory.value?.refresh()
+    notices.value?.refresh()
+  } else syncView()
+}
+defineExpose({ refreshReminder })
+onMounted(() => {
+  syncView()
+  updateLayout()
+  desktop.addEventListener('change', updateLayout)
+  shortScreen.addEventListener('change', updateLayout)
+})
+onBeforeUnmount(() => {
+  active = false
+  desktop.removeEventListener('change', updateLayout)
+  shortScreen.removeEventListener('change', updateLayout)
+})
 </script>
 
 <template>
   <div class="files-headline">
   <header class="page-intro files-heading">
     <h1>{{ heading }}</h1>
-    <p v-if="tab === 'requests'">查看审批结果、驳回理由和每笔授权的有效期。</p>
-    <p v-else-if="scope === 'SHARED'">这里显示直接授权给你的文件，截止时间按上海时间显示。收到的邀请请从分享链接打开。</p>
+    <p v-if="scope === 'SHARED'" class="received-hint">
+      <span>这里只列直接授权的文件，截止时间按上海时间显示。</span>
+      <RouterLink :to="receivedPath">查看收到的邀请</RouterLink>
+    </p>
     <p v-else-if="scope === 'MINE'">查看本人上传的文件，核对密级和管理授权。</p>
     <p v-else-if="scope === 'PERSONAL'">整理个人文件夹。移动文件不会改变现有授权。</p>
     <p v-else-if="scope === 'FAVORITES'">收藏仅自己可见，文件访问权限由所有者管理。</p>
     <p v-else-if="scope === 'RECENT'">仅显示最近成功预览或下载且现在仍可打开的文件。</p>
-    <p v-else>查找可访问的文件，跟进你的访问申请。</p>
   </header>
+  <!-- 正文搜索与按文件名筛选是两种入口。窄屏与标题共享一行，把下一行留给文件、申请与上传。 -->
+    <EnterpriseSearch v-if="tab === 'files' && !uploadOpen" :folder-id="parent ?? undefined"
+      @open-source="openSource" @session-expired="sessionExpired" />
   <nav class="workspace-tasks" aria-label="文件工作台任务">
     <div class="task-switcher">
     <button class="secondary-button" :aria-pressed="!uploadOpen && tab === 'files' && scope === 'ALL'" @click="showTab('files')">可访问的文件</button>
@@ -466,42 +467,34 @@ onBeforeUnmount(() => { active = false })
 
   <FileItemDialog v-if="editor" :item="editor.item" :parent="parent" @close="editor = undefined"
     @saved="saved" @session-expired="sessionExpired" />
-  <div v-if="scope === 'ALL' && !requestId" v-show="!uploadOpen" class="panel file-overview" :class="{ 'compact-lookup': compactLookup }">
-    <WorkspaceDistribution :key="summaryRevision" :mode="tab" :selected="tab === 'files' ? level : status" @select="selectGroup" @session-expired="sessionExpired" />
-    <section v-if="!quickEntry" class="recent-requests" aria-label="最近提交的申请">
+  <div v-if="tab === 'files' && scope === 'ALL'" v-show="!uploadOpen" class="panel file-overview">
+    <WorkspaceDistribution :key="summaryRevision" mode="files" :selected="level" :initial-expanded="position.fileChartOpen"
+      @select="selectGroup" @toggle="position.fileChartOpen = $event" @session-expired="sessionExpired" />
+    <section v-if="showRecent" class="recent-requests" aria-label="最近提交的申请">
       <div class="panel-heading">
-        <h2>最近提交的申请</h2>
+        <button v-if="compact" type="button" class="recent-toggle" :aria-expanded="recentExpanded"
+          aria-controls="recent-items" @click="recentExpanded = !recentExpanded">
+          <WorkspaceGlyph name="chevron-right" />最近提交的申请
+        </button>
+        <h2 v-else>最近提交的申请</h2>
         <button type="button" @click="showTab('requests')">查看全部<WorkspaceGlyph name="chevron-right" /></button>
       </div>
-      <p v-if="requestsBusy" role="status">正在读取申请…</p>
-      <p v-else-if="requestsError">暂时无法读取。<button type="button" @click="findRequests(1)">重新读取</button></p>
-      <template v-else-if="recent.length">
-        <button v-for="item in recent" :key="item.id" type="button" class="recent-item"
-          :title="item.fileName ?? '文件申请'" @click="openProgress(item.id)">
-          <span>{{ item.fileName ?? '文件申请' }}</span>
-          <small :data-status="item.status">{{ requestStateText(item.status) }}</small>
-        </button>
-      </template>
-    </section>
-    <section v-else class="workflow-panel request-lookup" :class="{ 'entry-expanded': entryExpanded }">
-      <button v-if="compactLookup" type="button" class="lookup-toggle" aria-controls="lookup-body"
-        :aria-expanded="entryExpanded" @click="entryExpanded = !entryExpanded">
-        <WorkspaceGlyph name="link" />通过编号或链接打开文件
-      </button>
-      <div id="lookup-body">
-        <h2><WorkspaceGlyph name="link" />通过编号或链接打开文件</h2>
-        <p>{{ canRequestAccess ? '收到同事发来的文件入口后，在这里核对权限或申请访问。' : '查看已获授权的文件。当前账号不能提交新申请。' }}</p>
-        <form class="inline-form" @submit.prevent="openFile()">
-          <label><input id="file-lookup" aria-label="文件入口" v-model="lookup" @focus="entryExpanded = true" placeholder="文件编号或链接" required /></label>
-          <button class="secondary-button">打开文件</button>
-          <button v-if="tab === 'files'" type="button" class="secondary-button" @click="openFile(true)">管理授权</button>
-        </form>
-        <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
+      <div v-show="recentVisible" id="recent-items">
+        <p v-if="recentBusy" role="status">正在读取申请…</p>
+        <p v-else-if="recentError">暂时无法读取。<button type="button" @click="loadRecent">重新读取</button></p>
+        <template v-else-if="recent?.length">
+          <button v-for="item in recent" :key="item.id" type="button" class="recent-item"
+            :title="item.fileName ?? '文件申请'" @click="openProgress(item.id, false)">
+            <span>{{ item.fileName ?? '文件申请 ' + item.id.slice(-8) }}</span>
+            <small :data-status="item.status">{{ requestStateText(item.status) }}</small>
+          </button>
+        </template>
+        <p v-else>还没有提交过申请。</p>
       </div>
     </section>
   </div>
 
-  <section v-show="!uploadOpen && tab === 'files'" class="panel workflow-panel" aria-labelledby="files-title">
+  <section v-show="!uploadOpen && tab === 'files'" class="panel workflow-panel files-panel" aria-labelledby="files-title">
     <div class="panel-heading">
       <h2 id="files-title" tabindex="-1">{{ scope === 'PERSONAL' ? '当前目录' : '可访问的文件' }}</h2>
       <span v-if="files" class="list-count">{{ files.total.toLocaleString() }} 项</span>
@@ -526,31 +519,28 @@ onBeforeUnmount(() => { active = false })
     <p v-if="recovery && recovery.name !== recovery.term && recovery.scope === scope && recovery.parent === parent && search === recovery.term"
       class="upload-lookup" role="status">已按文件名前缀查找。请核对原目录、完整文件名「{{ recovery.name }}」和内容。</p>
     <form class="inline-form files-tools" @submit.prevent="searchFiles">
-      <label class="text-search">
-        <WorkspaceGlyph name="search" />
-        <input v-model="search" aria-label="搜索文件" placeholder="搜索文件名或所有者" type="search" maxlength="180" />
-      </label>
-      <button class="secondary-button">搜索</button>
-      <select v-model="level" aria-label="按密级筛选" @change="searchFiles">
-        <option value="">全部密级</option>
-        <option v-for="(label, key) in securityLevelNames" :key="key" :value="key">{{ label }}</option>
-      </select>
-      <select v-model="order" aria-label="文件排序" @change="searchFiles">
-        <option value="UPDATED_DESC">最近更新</option>
-        <option value="ACCESSED_DESC">最近使用</option>
-        <option value="NAME_ASC">名称升序</option>
-        <option value="SIZE_DESC">大小降序</option>
-      </select>
+      <div class="search-row">
+        <label class="text-search">
+          <WorkspaceGlyph name="search" />
+          <input v-model="search" aria-label="搜索文件" placeholder="搜索文件名或所有者" type="search" maxlength="180" />
+        </label>
+        <button class="secondary-button">搜索</button>
+      </div>
+      <div class="filter-row">
+        <select v-model="level" aria-label="按密级筛选" @change="searchFiles">
+          <option value="">全部密级</option>
+          <option v-for="(label, key) in securityLevelNames" :key="key" :value="key">{{ label }}</option>
+        </select>
+        <select v-model="order" aria-label="文件排序" @change="searchFiles">
+          <option value="UPDATED_DESC">最近更新</option>
+          <option value="ACCESSED_DESC">最近使用</option>
+          <option value="NAME_ASC">名称升序</option>
+          <option value="SIZE_DESC">大小降序</option>
+        </select>
+      </div>
     </form>
-    <details v-if="tab === 'files' && !quickEntry" :open="position.focusId === 'file-lookup' || undefined">
-      <summary>通过编号或链接打开文件</summary>
-      <form class="inline-form lookup-form" @submit.prevent="openFile()">
-        <label>文件入口<input id="file-lookup" v-model="lookup" placeholder="文件编号或链接" required /></label>
-        <button class="secondary-button">打开文件</button>
-        <button type="button" class="secondary-button" @click="openFile(true)">管理授权</button>
-      </form>
-      <p v-if="lookupError" class="notice" role="alert">{{ lookupError }}</p>
-    </details>
+    <FileEntryLookup ref="manualEntry" :key="scope" :restore="position.entryOpen || position.focusId === 'file-lookup'"
+      :can-request-access="canRequestAccess" @toggle="position.entryOpen = $event" @open="openFile" />
     <p v-if="filesBusy" role="status">正在读取文件…</p>
     <div v-else-if="filesError">
       <p class="notice" role="alert">无法读取文件列表。{{ filesError }}</p>
@@ -569,7 +559,7 @@ onBeforeUnmount(() => { active = false })
             :aria-label="file.name" :aria-describedby="'file-note-' + file.id" @click="rememberLink">
             <WorkspaceGlyph name="document" :data-type="fileType(file.name)" /><span>{{ file.name }}
               <span :id="'file-note-' + file.id">
-                <small v-if="file.integrityStatus === 'FAILED'" class="problem-badge">暂停交付</small>
+                <small v-if="file.integrityStatus === 'FAILED'" class="problem-badge">暂停预览和下载</small>
                 <small v-else-if="scope === 'RECENT' && file.lastAccessedAt" class="visited">{{ displayTime(file.lastAccessedAt) }} 使用</small>
                 <template v-else-if="scope === 'SHARED'">
                   <small v-for="line in directDeadlines(file)" :key="line" class="visited">{{ line }}</small>
@@ -579,13 +569,13 @@ onBeforeUnmount(() => { active = false })
           </RouterLink>
           <small class="owner">{{ file.owner.name }}</small>
           <small class="level" :data-level="file.securityLevel">{{ securityLevelNames[file.securityLevel as SecurityLevel] ?? file.securityLevel }}</small>
-          <small class="changed-at"><time v-if="file.updatedAt" :datetime="file.updatedAt">{{ displayTime(file.updatedAt) }}</time></small>
+          <small class="changed-at"><time v-if="file.updatedAt" :datetime="file.updatedAt">{{ displayTime(file.updatedAt) }}</time><template v-else>—</template></small>
           <small class="bytes">{{ file.kind === 'FOLDER' ? '文件夹' : byteCount(file.sizeBytes) }}</small>
           <div class="row-actions">
           <button class="icon-action" :disabled="!!changing" :aria-label="'收藏 ' + file.name" :aria-pressed="!!file.favorite"
             :title="file.favorite ? '取消收藏' : '收藏'" @click="favorite(file)"><WorkspaceGlyph name="star" /></button>
-          <RouterLink class="file-share-link" v-if="file.permissions.includes('SHARE') && file.securityLevel !== 'RESTRICTED' && file.integrityStatus !== 'FAILED'" :id="'share-' + file.id" :aria-label="'分享此文件，' + file.name"
-            :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">分享此文件</RouterLink>
+          <RouterLink class="file-share-link" v-if="sharingAction(file)" :id="'share-' + file.id" :aria-label="sharingAction(file) + '，' + file.name"
+            :to="{ name: 'file', params: { fileId: file.id }, hash: '#share-create' }" @click="rememberLink">{{ sharingAction(file) }}</RouterLink>
           <RouterLink v-else-if="file.kind !== 'FOLDER'" class="file-share-link" :id="'details-' + file.id" :aria-label="'查看详情，' + file.name"
             :to="{ name: 'file', params: { fileId: file.id } }" @click="rememberLink">查看详情</RouterLink>
           <button v-if="file.permissions.includes('EDIT') || file.permissions.includes('DELETE')" class="icon-action" :aria-label="'重命名、移动或回收 ' + file.name"
@@ -596,96 +586,31 @@ onBeforeUnmount(() => { active = false })
       <div v-else-if="position.search || level">
         <p>没有匹配的文件。</p><button class="secondary-button" @click="clearSearch">清除搜索</button>
       </div>
-      <p v-else-if="scope === 'MINE'">{{ canUpload ? '还没有上传文件，可使用上方的“上传文件”。' : '暂无本人上传的文件。' }}</p>
+      <p v-else-if="scope === 'MINE'">还没有上传过文件。</p>
       <p v-else-if="scope === 'SHARED'">暂无他人授权的文件。可到“我的申请”核对审批进度和授权有效期。</p>
-      <p v-else-if="scope === 'PERSONAL'">此目录还没有内容。<template v-if="canUpload">可新建文件夹或上传文件。</template></p>
-      <p v-else-if="scope === 'FAVORITES'">暂无可访问的收藏。点击文件旁的星标即可收藏。</p>
-      <p v-else-if="scope === 'RECENT'">还没有可显示的使用记录。预览或下载文件后会出现在这里。</p>
+      <p v-else-if="scope === 'PERSONAL'">这个文件夹是空的。</p>
+      <p v-else-if="scope === 'FAVORITES'">暂无可访问的收藏。可用文件旁的星标收藏文件。</p>
+      <p v-else-if="scope === 'RECENT'">还没有可显示的预览或下载记录。</p>
       <p v-else>暂无可访问的文件。</p>
       <PaginationControls :page="files.page" :size="files.size" :total="files.total" :busy="filesBusy" @change="findFiles" />
     </template>
   </section>
 
-  <section v-show="!uploadOpen && tab === 'requests'" class="panel workflow-panel" aria-label="我的申请">
-    <div class="panel-heading">
-      <h2 id="mine-title" tabindex="-1">申请记录</h2>
-      <select class="status-filter" v-model="status" aria-label="按申请状态筛选" @change="filterRequests(status)">
-        <option value="">全部状态</option>
-        <option v-for="state in requestStates" :key="state" :value="state">{{ requestStateText(state) }}</option>
-      </select>
-    </div>
-    <section v-if="requestId" class="record-detail" aria-label="申请进度">
-      <div class="panel-heading">
-        <h3 id="request-progress" tabindex="-1">申请进度</h3>
-        <div class="workflow-actions">
-          <button class="secondary-button" :disabled="recordBusy" @click="findRecord">刷新进度</button>
-          <button class="secondary-button" @click="closeProgress">收起进度</button>
-        </div>
-      </div>
-      <p v-if="recordBusy" role="status">正在读取申请进度…</p>
-      <p v-else-if="recordError" class="notice" role="alert">{{ recordError }}</p>
-      <template v-else-if="record">
-        <strong>{{ record.fileName ?? '文件申请' }}</strong>
-        <dl>
-          <dt>申请状态</dt><dd>{{ requestStateText(record.status) }}</dd>
-          <dt>申请权限</dt><dd>{{ permissionText(record.permissions) }}</dd>
-          <dt>申请理由</dt><dd>{{ record.reason }}</dd>
-          <template v-if="record.createdAt"><dt>提交时间</dt><dd>{{ displayTime(record.createdAt) }}</dd></template>
-          <template v-if="record.decisionReason"><dt>{{ record.status === 'REJECTED' ? '驳回理由' : '处理说明' }}</dt><dd>{{ record.decisionReason }}</dd></template>
-          <template v-if="record.decidedBy"><dt>审批人</dt><dd>{{ record.decidedBy.name }}</dd></template>
-          <template v-if="record.decidedAt"><dt>决定时间</dt><dd>{{ displayTime(record.decidedAt) }}</dd></template>
-          <template v-if="record.grantStatus"><dt>此项授权</dt><dd>{{ grantStateText(record.grantStatus) }}</dd></template>
-          <template v-if="record.expiresAt"><dt>授权截止</dt><dd>{{ displayTime(record.expiresAt) }}</dd></template>
-        </dl>
-        <p v-if="withdrawProblem" class="notice" role="alert">{{ withdrawProblem }}</p>
-        <div v-if="record.status === 'PENDING'" class="workflow-actions">
-          <template v-if="withdrawFor === record.id">
-            <p>撤回这笔申请后将停止审批，已有授权不受影响。</p>
-            <button class="secondary-button" :disabled="withdrawing" @click="withdrawFor = ''">取消</button>
-            <button class="secondary-button" :disabled="withdrawing" @click="withdraw">确认撤回</button>
-          </template>
-          <button v-else class="secondary-button" @click="withdrawFor = record.id">撤回申请</button>
-        </div>
-        <RouterLink v-if="record.fileName || record.status !== 'CLOSED'" :id="'record-file-' + record.id" :to="{ name: 'file', params: { fileId: record.fileId } }" @click="rememberLink">{{
-          canRequestAccess && (record.status === 'REJECTED' || ['REVOKED', 'EXPIRED'].includes(record.grantStatus ?? '')) ? '前往文件查看能否重新申请' : '前往文件'
-        }}</RouterLink>
-      </template>
-    </section>
-    <p v-if="requestsBusy" role="status">正在读取申请…</p>
-    <div v-else-if="requestsError">
-      <p class="notice" role="alert">无法读取申请列表。{{ requestsError }}</p>
-      <button class="secondary-button" @click="findRequests()">重试申请列表</button>
-    </div>
-    <template v-else-if="requests">
-      <ul v-if="requests.items.length" class="workflow-list request-list">
-        <li v-for="item in requests.items" :key="item.id">
-          <div :id="'progress-label-' + item.id"><strong>{{ item.fileName ?? '文件申请' }}</strong>
-            <small class="request-summary">{{ permissionText(item.permissions) }}<template v-if="item.createdAt"> · {{ displayTime(item.createdAt) }} 提交</template></small>
-          </div>
-          <div><span :data-status="item.status">{{ requestStateText(item.status) }}</span>
-            <small v-if="item.status === 'CLOSED' || item.status === 'WITHDRAWN'" class="request-summary">{{ item.decisionReason }}</small>
-            <small v-if="item.grantStatus" class="request-summary">此项授权{{ grantStateText(item.grantStatus) }}<template v-if="item.expiresAt && item.grantStatus === 'ACTIVE'"> · 至 {{ displayTime(item.expiresAt) }}</template></small>
-          </div>
-          <div class="workflow-actions">
-            <RouterLink v-if="item.status === 'APPROVED' && item.grantStatus === 'ACTIVE'" class="primary-button"
-              :aria-label="requestLabel('打开文件', item)" :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">打开文件</RouterLink>
-            <RouterLink v-else-if="item.grantStatus === 'EXPIRED' || item.grantStatus === 'REVOKED'" class="secondary-button"
-              :aria-label="requestLabel('核对当前权限', item)" :id="'approved-file-' + item.id" :to="{ name: 'file', params: { fileId: item.fileId } }" @click="rememberLink">核对当前权限</RouterLink>
-            <button class="secondary-button" :id="'progress-' + item.id" :aria-label="requestLabel('查看进度', item)" @click="openProgress(item.id)">查看进度</button>
-          </div>
-        </li>
-      </ul>
-      <p v-else-if="status">没有{{ requestStateText(status) }}的申请。<button class="secondary-button" @click="filterRequests('')">查看全部申请</button></p>
-      <p v-else>暂无申请。</p>
-      <PaginationControls :page="requests.page" :size="requests.size" :total="requests.total" :busy="requestsBusy" @change="findRequests" />
-    </template>
-  </section>
+  <!-- 交接先于已提交记录。上传期间仅隐藏表单，切换账号、失去资格或查看单笔详情时卸载。 -->
+  <RequestNotices v-if="showNotices" v-show="!uploadOpen" ref="notices" :profile="profile" :notice-count="props.noticeCount"
+    @session-expired="sessionExpired" @submitted="openProgress" @changed="emit('noticesChanged')" />
+  <RequestHistory v-if="tab === 'requests'" v-show="!uploadOpen" ref="requestHistory" :account-id="profile.id"
+    :can-request-access="canRequestAccess" :request-id="requestId" :initial-page="position.requestPage" :initial-status="position.status"
+    :initial-expanded="position.requestChartOpen" @toggle="position.requestChartOpen = $event"
+    @session-expired="sessionExpired" @position="rememberRequests" @remember="rememberLink" @ready="restorePosition"
+    @open="openProgress($event, false)" @close="closeProgress" @lookup="focusEntry" />
 </template>
 
 <style scoped>
 .upload-lookup { overflow-wrap: anywhere; }
 .files-headline { display: flex; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; align-items: center; }
 .files-headline .files-heading { margin-bottom: 0; }
+.files-headline > :deep(.search-trigger) { margin-inline-start: auto; }
 .workspace-tasks, .panel-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workspace-tasks .primary-button { margin-inline-start: auto; }
 .task-switcher { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--sidebar); border: 1px solid var(--border); border-radius: 10px; }
@@ -694,24 +619,18 @@ onBeforeUnmount(() => { active = false })
 .task-switcher [aria-pressed="true"] { border-color: var(--control-border); box-shadow: var(--edge); }
 .file-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; padding: 18px 24px 20px; }
 .file-overview > section + section { padding: 0 0 0 28px; border-left: 1px solid var(--border); min-width: 0; }
-.recent-requests { display: grid; gap: 0; grid-template-rows: auto repeat(3, 1fr); grid-template-columns: minmax(0, 1fr); }
-.recent-requests h2, .request-lookup h2 { font-size: .98rem; font-weight: 590; line-height: 32px; }
-.recent-requests p { grid-row: 2 / -1; align-self: center; font-size: .86rem; color: var(--muted); line-height: 1.75; }
+.recent-requests { min-width: 0; }
+.recent-requests h2 { font-size: .98rem; font-weight: 590; line-height: 32px; }
+.recent-requests p { margin-top: 14px; font-size: .86rem; color: var(--muted); line-height: 1.75; }
 .recent-requests button { background: none; text-align: start; border: 0; padding: 0; cursor: pointer; }
 .recent-requests .panel-heading button, .recent-requests p button { color: var(--link); display: inline-flex; align-items: center; font-size: .81rem; min-height: 32px; }
-.recent-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: .88rem; min-height: 44px; }
+.recent-requests .panel-heading .recent-toggle { min-height: 44px; gap: 8px; font-size: .91rem; color: var(--text); font-weight: 570; }
+.recent-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.recent-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); font-size: .88rem; min-height: 44px; }
 .recent-item + .recent-item { border-top: 1px solid var(--border); }
 .recent-item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .recent-item small { flex: none; font-size: .81rem; }
 .recent-requests button:hover { color: var(--accent); }
-/* 空申请区承接实际入口，键盘提交仍经过同一编号校验。 */
-.file-overview .request-lookup { align-content: center; gap: 0; }
-.request-lookup #lookup-body { display: grid; gap: 10px; }
-.request-lookup h2 { display: flex; align-items: center; gap: 8px; }
-.request-lookup h2 svg { color: var(--accent); }
-.request-lookup p { font-size: .85rem; color: var(--muted); }
-.request-lookup .notice { color: var(--danger); }
-.lookup-toggle { display: none; }
 .file-row .changed-at { color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (min-width: 1200px) {
   .file-row.column-labels, .file-list .file-row { grid-template-columns: minmax(0, 1fr) 12% 5rem 9.5rem 5rem 9.75rem; }
@@ -722,15 +641,21 @@ onBeforeUnmount(() => { active = false })
 [data-status="REJECTED"], .file-row [data-level="RESTRICTED"] { color: var(--danger); }
 .file-row [data-level="PUBLIC"] { color: var(--blue); }
 .list-count, .column-labels { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
-.files-tools { display: grid; grid-template-columns: minmax(0,1fr) auto 8rem 8rem; align-items: center; gap: 10px; }
+/* 搜索按钮只参与第一组宽度分配。第二组始终等宽，为两侧内边距和原生下拉箭头留出空间。 */
+.files-tools, .search-row, .filter-row { display: grid; align-items: center; min-width: 0; gap: 10px; }
+.files-tools { grid-template-columns: minmax(0,1fr) 16.625rem; }
+.search-row { grid-template-columns: minmax(0, 1fr) auto; }
+.filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .files-tools .text-search { position: relative; min-width: 0; }
 .files-tools .workspace-glyph { position: absolute; left: 12px; color: var(--quiet); pointer-events: none; }
 .files-tools .text-search input { padding-left: 38px; }
-.workflow-panel .status-filter { width: auto; min-width: 8rem; }
+
 .file-row, .file-list li { display: grid; grid-template-columns: minmax(0, 1fr) 14% 4.8rem 5.3rem 10rem; gap: 14px; align-items: center; overflow-wrap: anywhere; }
 .column-labels { margin: 2px 0 -8px; }
 .column-labels span:nth-last-child(-n+2), .file-row .bytes { text-align: end; }
-.file-list .file-name { display: inline-flex; align-items: center; gap: 10px; min-width: 0; width: fit-content; max-width: 100%; color: var(--text); text-decoration: none; }
+.file-list .file-name { display: inline-flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; width: fit-content; max-width: 100%; color: var(--text); text-decoration: none; }
+.file-list .file-name > span { min-width: 0; }
+.file-list .file-name:focus-visible { border-radius: 6px; color: var(--link); }
 .file-name .workspace-glyph { color: var(--muted); }
 .file-tools-buttons, .row-actions, .folder-path { display: flex; align-items: center; gap: 6px; }
 .file-tools-buttons { margin-inline-start: auto; }
@@ -751,73 +676,76 @@ onBeforeUnmount(() => { active = false })
 .file-name [data-type=slide] { color: var(--amber); }
 .file-name [data-type=document] { color: var(--blue); }
 .file-list .file-name:hover span { color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
-.file-list .file-share-link { justify-self: end; font-size: .82rem; text-decoration: none; }
+/* 文件操作以整块文字区域响应点击。桌面和收藏图标同高，手机交由下方规则增至 44px。 */
+.file-list .file-share-link {
+  display: inline-flex; align-items: center; min-height: 36px; justify-self: end;
+  font-size: .82rem; text-decoration: none;
+}
 .file-list .file-share-link:hover { text-decoration: underline; }
-.file-list li { min-height: 52px; padding-block: 8px; }
+.file-list li { min-height: 52px; padding-block: 4px; }
 .file-list li:is(:hover,:focus-within) { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .file-row .level { display: flex; gap: 6px; align-items: center; }
 .file-row .level::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .file-name .workspace-glyph { width: 19px; height: 19px; }
 .file-row .bytes { font-variant-numeric: tabular-nums; }
-.request-list li { display: grid; grid-template-columns: minmax(0,1fr) minmax(110px, 30%) auto; gap: 12px; }
-.request-list strong { font-weight: 550; }
-.request-list small { margin-top: 4px; }
+.panel-heading { justify-content: space-between; }
+/* 先给完整图例预留已经用到的高度。文件列表响应更快时，返回定位不会被随后到达的统计顶走。 */
+@media (min-width: 1031px) and (min-height: 761px) {
+  .file-overview:has(.distribution [role="status"]) { min-height: 214px; }
+}
+@media (max-height: 760px) {
+  .file-overview { padding-block: 4px; }
+  .recent-requests p[role="status"] { margin: 0; min-height: 132px; }
+}
 @media (max-width: 1030px) {
   .files-headline .workspace-tasks { flex: 1 1 22rem; }
   .file-overview { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 16px; }
-  .file-overview > section + section { padding: 14px 0; border: 0; border-top: 1px solid var(--border); }
-  .file-overview .recent-requests { display: none; }
-  .file-overview.compact-lookup .request-lookup { padding: 0; }
-  .compact-lookup .lookup-toggle { display: flex; align-items: center; gap: 8px; padding: 0; text-align: start; min-height: 44px;
-    font-size: .875rem; color: var(--link); background: transparent; border: 0; cursor: pointer; }
-  .compact-lookup .request-lookup h2, .compact-lookup .request-lookup:not(.entry-expanded) #lookup-body { display: none; }
-  .compact-lookup #lookup-body { padding-bottom: 12px; }
   .files-headline .files-heading p { margin-top: 4px; }
   .file-row, .file-list li { grid-template-columns: minmax(0, 1fr) 14% 4.5rem 4.5rem 9rem; gap: 8px; }
 }
 @media (max-width: 930px) {
-  .files-tools { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-  .text-search { grid-column: 1 / 3; }
-  .files-tools select:last-child { grid-column: 2 / 4; }
-  .file-list li { grid-template-columns: auto auto 1fr auto; row-gap: 6px; }
+  .files-tools { grid-template-columns: minmax(0, 1fr); }
+  /* 长姓名先在自己的列内换行。保留数字和单位的宽度，避免文件大小被挤成逐字竖排。 */
+  .file-list li { grid-template-columns: minmax(0, auto) auto minmax(4.5rem, 1fr) auto; row-gap: 2px; }
   .file-row.column-labels { display: none; }
-  .file-list .file-name { grid-column: 1 / -1; }
+  .file-list .file-name { grid-column: 1 / -1; width: 100%; }
   .file-row .bytes { text-align: start; }
   .file-row .owner { padding-left: 28px; }
   .file-list .row-actions { grid-column: 4; }
-  .request-list li { grid-template-columns: minmax(0, 1fr) auto; }
-  .request-list li > div:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 730px) {
-  .file-overview { padding: 4px 16px; }
-  .files-headline .files-heading p { display: none; }
+  /* 窄屏省略辅助说明，仍给收件人留下一个可直接点击的站内入口。 */
+  .files-headline .files-heading p:not(.received-hint), .received-hint span { display: none; }
+  .files-headline .files-heading:has(.received-hint) { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+  .files-headline .files-heading .received-hint { margin: 0; }
+  .received-hint a { display: inline-flex; align-items: center; min-height: 44px; }
+  .files-headline { gap: 8px; }
+  .files-headline .workspace-tasks { flex-basis: 100%; }
+  .files-panel.workflow-panel { gap: 10px; }
   .file-list .icon-action, .file-tools-buttons .icon-action { min-width: 44px; min-height: 44px; }
-  .task-switcher .secondary-button { padding-inline: 10px; }
+  .task-switcher .secondary-button { padding-inline: 10px; min-height: 44px; }
   .workspace-tasks .primary-button { padding-inline: 10px; }
-  .file-overview .recent-requests { display: none; }
   .file-row .owner { padding-left: 0; }
-  .file-list .file-share-link { min-height: 44px; display: inline-flex; align-items: center; }
-  .file-list .file-row { padding-block: 12px 4px; }
+  .file-list .file-share-link, .folder-path a { min-height: 44px; display: inline-flex; align-items: center; }
+  .file-list .file-row { padding-block: 4px; }
 }
 @media (max-width: 430px) {
-  .file-list li { grid-template-columns: auto 1fr auto; }
+  .file-list li { grid-template-columns: minmax(0, 1fr) auto auto; }
   .file-list .row-actions { grid-column: 3; gap: 3px; }
   .file-list .row-actions a { font-size: .8rem; }
-  .file-list .file-name { align-items: start; }
   .file-row .level::before { display: none; }
-  .file-list .file-name svg { margin-top: 2px; }
   .file-list .file-row { column-gap: 7px; }
   .file-row .bytes { display: none; }
 }
-.panel-heading { justify-content: space-between; }
-summary { cursor: pointer; color: var(--link); }
-.lookup-form { margin-block-start: 10px; }
-.record-detail { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
-.record-detail h3 { margin: 0; font-size: 16px; }
-.record-detail dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 6px 14px; margin: 0; }
-.record-detail dt { color: var(--muted); }
-.record-detail dd { margin: 0; }
-.record-detail a { color: var(--link); text-decoration: underline; }
-.request-summary { display: block; }
-.workflow-list li > div { overflow-wrap: anywhere; }
+@media (max-width: 374px) {
+  .workspace-tasks, .file-tools-buttons, .files-panel .panel-heading { gap: 4px; }
+  .workspace-tasks .primary-button, .task-switcher .secondary-button, .file-tools-buttons .secondary-button {
+    padding-inline: 6px; font-size: .81rem;
+  }
+  .file-tools-buttons .secondary-button svg { display: none; }
+  /* 标题和总数共享左栏，给右侧目录操作预留整行高度。 */
+  .files-panel .panel-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
+  .files-panel .panel-heading h2 { font-size: .95rem; }
+  .files-panel .file-tools-buttons { grid-area: 1 / 2 / 3 / 3; }
+}
 </style>

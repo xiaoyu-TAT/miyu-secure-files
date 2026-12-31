@@ -56,8 +56,22 @@ public class ApprovalController {
         RequestContext call = LocalWebConfiguration.call(request);
         if (!approve && input.has("confirmDownloadUntil")) throw invalid();
         Instant confirmed = optionalInstant(input, "confirmDownloadUntil");
-        approvals.decide(call, requestId, approve, expiry, reason == null ? null : reason.asString(), confirmed);
+        // 驳回不建立授权。批准缺少确认值时拒绝旧表单，不推断审批人的意图。
+        if (!approve && input.has("expectedGrantPermissions")) throw invalid();
+        var expected = approve ? selectedActions(input.get("expectedGrantPermissions")) : java.util.Set.<String>of();
+        approvals.decide(call, requestId, approve, expiry, reason == null ? null : reason.asString(), confirmed, expected);
         return requests.detail(call, requestId);
+    }
+
+    /** 先校验每个原始元素再转成集合，避免重复动作被静默合并。补批时允许只增加下载。 */
+    private static java.util.Set<String> selectedActions(JsonNode actions) {
+        if (actions == null || !actions.isArray() || actions.isEmpty()) throw invalid();
+        var selected = new java.util.HashSet<String>();
+        for (JsonNode action : actions) {
+            if (!action.isString() || !List.of("VIEW", "DOWNLOAD").contains(action.asString())
+                    || !selected.add(action.asString())) throw invalid();
+        }
+        return java.util.Set.copyOf(selected);
     }
 
     /** 区分字段省略与显式空值。授权默认期限由服务端计算。 */
@@ -80,11 +94,7 @@ public class ApprovalController {
                 || (input.has("inheritable") && (!input.get("inheritable").isBoolean() || input.get("inheritable").asBoolean()))) {
             throw invalid();
         }
-        var selected = new java.util.HashSet<String>();
-        for (JsonNode action : input.get("permissions")) {
-            if (!action.isString() || !selected.add(action.asString())
-                    || !List.of("VIEW", "DOWNLOAD").contains(action.asString())) throw invalid();
-        }
+        var selected = selectedActions(input.get("permissions"));
         if (!selected.contains("VIEW")) throw invalid();
         UUID subject;
         try {

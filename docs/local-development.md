@@ -2,6 +2,8 @@
 
 [macOS](#macos) · [Windows](#windows) · [启动工作台](#启动工作台) · [账号与权限](#账号与权限) · [隔离验证](#隔离验证)
 
+已选择企业演示库的 Mac 可以使用[企业演示入口](enterprise-start.md)。首次配置私有桶后，直接双击 `启动密屿.command` 或运行 `./start.sh enterprise`。需要本机 Dify 编排时按文档另行启用。未启用时所有文件仍可按权限使用本机检索。
+
 ## 启动前
 
 准备 Git、Python 3.12、JDK 21、[Maven](https://maven.apache.org/install.html)、[Node.js](https://nodejs.org/en/download) 和 npm、OpenSSL、Perl、Docker Desktop 及其自带的 Compose。[前端](../frontend/package.json)要求 Node.js 20.19 以上的 20.x 或 22.12 及以上版本，建议使用 LTS。启动脚本通过 Docker 运行 MySQL 8.4 和 ClamAV。首次启动需要联网下载镜像、签名库和构建依赖。请给 Docker 留出同时运行两项服务的内存，检测容器的内存上限为 3 GiB。
@@ -51,41 +53,57 @@ docker info
 ./start.sh https
 ```
 
-启动时会初始化或升级本机数据库、检查本机检测服务、生成证书、构建前后端并运行测试。保留此终端窗口。工作台默认使用 8443，MySQL 使用 13306。源码更新后，先停止旧进程再重新启动。
+启动时会初始化或升级本机数据库、检查本机检测服务、生成证书、构建前后端并运行测试。保留此终端窗口。工作台默认使用 8443，全新安装的 MySQL 使用 13306。源码更新后，先停止旧进程再重新启动。
 
 macOS 也可在 Finder 双击 `启动密屿.command`。若缺少执行权限，先运行 `chmod +x 启动密屿.command`。双击入口会复用已就绪的服务，必要时尝试用独立的 Firefox 配置打开页面。
+
+### 已保留企业演示库的电脑
+
+本机只保留一套演示库。已有的 `backend/.local/enterprise.primary` 标记让双击入口、`./start.sh enterprise`、`./start.sh gateway`、`./start.sh https` 和 `./start.sh mysql` 复用原企业卷 `miyu-enterprise_mysql-data`、端口 15406 和 `backend/.local/enterprise/` 下的配套文件。浏览器统一打开 [最新版工作台](https://localhost:8443/)。全新克隆没有该标记，仍按首次安装流程初始化。不要在空机器上手工创建标记。
+
+企业实例保留五个原账号、原岗位和文件授权；登录名见下表。旧团队资料现在从文件工作台按原权限访问。原团队目录和成员关系保存在升级前的离线备份中。此实例未开启校园知识库。独立验证仍创建用完即删的临时库，不能把验收脚本直接指向保留库。
 
 ### 首次访问
 
 在另一个终端进入项目根目录，执行以下命令。返回 `{"status":"UP"}` 后打开[密屿工作台](https://localhost:8443/)。[Windows 浏览器也可以通过 localhost 访问 WSL 服务](https://learn.microsoft.com/zh-cn/windows/wsl/networking)。
 
 ```sh
-curl --fail --cacert backend/.local/https/ca.pem https://localhost:8443/actuator/health
+state=backend/.local
+if [ -f "$state/enterprise.primary" ]; then state="$state/enterprise"; fi
+curl --fail --cacert "$state/https/ca.pem" https://localhost:8443/actuator/health
 ```
 
-如果浏览器提示证书不受信任，建议在 Firefox 的 `about:profiles` 中创建并打开[独立配置](https://support.mozilla.org/en-US/kb/profile-manager-create-remove-switch-firefox-profiles)。在「设置 → 隐私与安全 → 查看证书 → 证书颁发机构」导入本机本次生成的 `backend/.local/https/ca.pem`，选择信任该机构标识网站。Windows 可在 Ubuntu 的项目根目录执行 `explorer.exe .` 查找此文件。只导入公开证书，不复制私钥或关闭证书校验。
+如果浏览器提示证书不受信任，建议在 Firefox 的 `about:profiles` 中创建并打开[独立配置](https://support.mozilla.org/en-US/kb/profile-manager-create-remove-switch-firefox-profiles)。在「设置 → 隐私与安全 → 查看证书 → 证书颁发机构」导入上一步选定目录中的 `https/ca.pem`，选择信任该机构标识网站。Windows 可在 Ubuntu 的项目根目录执行 `explorer.exe .` 查找此文件。只导入公开证书，不复制私钥或关闭证书校验。
 
 ### 账号与权限
 
-首次启动生成五个合成账号。用本机文本编辑器打开 `backend/.local/https/demo.env`，按下表查找对应变量等号后的初始口令。口令请勿截图或分享。重启后已设密码与权限保持不变。切换身份前先退出当前账号。
+原有企业实例使用 `backend/.local/enterprise/https/demo.env`。全新安装的本机实例使用 `backend/.local/https/demo.env`。只有第一次初始化会选择演示账号。从空库用 `./start.sh enterprise` 创建企业岗位，从普通 HTTPS 直连或独立网关初始化则创建校园岗位。以后改用其他入口仍用原来的账号，不会同时创建两组。在本机私下查看对应变量的初始口令。改密后继续使用新口令，重启不会重置。请勿截图或分享。切换身份前先退出当前账号。
 
-| 登录名 | 岗位 | 初始口令变量 |
-|---|---|---|
-| `jw` | 教务资料员 | `MIYU_DEMO_OWNER` |
-| `js` | 商科任课教师 | `MIYU_DEMO_APPLICANT` |
-| `sp` | 学院审批员 | `MIYU_DEMO_ADMIN` |
-| `sj` | 校务审计员 | `MIYU_DEMO_AUDITOR` |
-| `gl` | 校园平台管理员 | `MIYU_DEMO_SUPERADMIN` |
+| 企业登录名 | 企业岗位 | 校园登录名 | 校园岗位 | 初始口令变量 |
+|---|---|---|---|---|
+| `owner` | 资料专员 | `jw` | 教务资料员 | `MIYU_DEMO_OWNER` |
+| `applicant` | 协作成员 | `js` | 商科任课教师 | `MIYU_DEMO_APPLICANT` |
+| `admin` | 授权主管 | `sp` | 学院审批员 | `MIYU_DEMO_ADMIN` |
+| `auditor` | 审计分析员 | `sj` | 校务审计员 | `MIYU_DEMO_AUDITOR` |
+| `superadmin` | 平台管理员 | `gl` | 校园平台管理员 | `MIYU_DEMO_SUPERADMIN` |
 
-[湖南工商大学知识库](local-knowledge-retrieval.md#同步与发布)同步时默认从 `~/Desktop/hutb` 读取校方资料。使用其他目录时，在启动前设置 `MIYU_HUTB_CORPUS_ROOT`。WSL 下使用 Linux 路径。首次使用时，`sp` 或 `gl` 在库内同步、发布并添加阅读成员。普通上传文件不会进入知识库。没有联网密钥也可查询本地已发布的资料。
+校园模式中的[湖南工商大学知识库](local-knowledge-retrieval.md#同步与发布)同步时默认从 `~/Desktop/hutb` 读取校方资料。使用其他目录时，在启动前设置 `MIYU_HUTB_CORPUS_ROOT`。WSL 下使用 Linux 路径。首次使用时，`sp` 或 `gl` 在库内同步、发布并添加阅读成员。普通上传文件不会进入知识库。没有联网密钥也可查询本地已发布的资料。
 
 ### 停止服务
 
 在运行工作台的终端按 **Ctrl+C**。如需一并停止数据库，在项目根目录执行以下命令。数据卷会保留，下一次启动时复用。
 
 ```sh
-docker compose --project-name miyu-local --env-file backend/.local/mysql.env -f backend/local/mysql/compose.yaml stop
+state=backend/.local
+project=miyu-local
+if [ -f "$state/enterprise.primary" ]; then
+    state="$state/enterprise"
+    project=miyu-enterprise
+fi
+docker compose --project-name "$project" --env-file "$state/mysql.env" -f backend/local/mysql/compose.yaml stop
 ```
+
+企业库升级前的离线备份位于 `backend/.local/enterprise/upgrades/pre-v22.*/`。同批次的数据库冷备、原件和配套私有配置必须一起恢复到隔离环境，先校验 `SHA256SUMS` 并核实兼容版本。备份包含私有配置，请勿上传或在共享屏幕打开。
 
 保留 `backend/.local/` 内的数据库凭据、服务密钥与加密原件。升级前将它们与数据库一起备份，避免丢失密钥后无法读取已有文件。私有目录不要提交到仓库。
 

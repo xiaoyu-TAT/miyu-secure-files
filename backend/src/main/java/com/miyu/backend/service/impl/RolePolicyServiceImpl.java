@@ -6,6 +6,7 @@ import com.miyu.backend.repository.RolePolicyRepository;
 import com.miyu.backend.repository.ShareRepository;
 import com.miyu.backend.utils.BusinessTime;
 import com.miyu.backend.repository.RolePolicyRepository.RoleRow;
+import com.miyu.backend.search.SearchLifecycle;
 import com.miyu.backend.service.RolePolicyService;
 import com.miyu.backend.service.ShareService;
 
@@ -40,8 +41,11 @@ public class RolePolicyServiceImpl implements RolePolicyService {
     private final ShareService shares;
     private final ShareRepository shareRows;
     private final BusinessTime time;
+    private final SearchLifecycle search;
 
-    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares, ShareRepository shareRows, BusinessTime time) {
+    RolePolicyServiceImpl(RolePolicyRepository policies, ShareService shares, ShareRepository shareRows,
+                          BusinessTime time, SearchLifecycle search) {
+        this.search = search;
         this.shareRows = shareRows;
         this.time = time;
         this.policies = policies;
@@ -67,10 +71,18 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         return impact(actor, view(row), update).summary();
     }
 
+    private static boolean removesFiles(Role previous, Update next) {
+        return previous.permissions().contains("MANAGE_FILES") && !next.permissions().contains("MANAGE_FILES");
+    }
+
     private RoleImpact impact(UUID actor, Role previous, Update next) {
-        var ending = previous.permissions().contains("MANAGE_FILES") && !next.permissions().contains("MANAGE_FILES")
-                ? policies.endingShares(previous.code(), time.now()) : Set.<UUID>of();
-        return RoleImpact.compute(actor, previous, next, policies.otherRoles(previous.code()), ending);
+        var now = time.now();
+        var ending = removesFiles(previous,next)
+                ? new ShareService.RoleClosure(policies.endingShares(previous.code(), now),
+                        policies.endingShareReviews(previous.code(), now))
+                : new ShareService.RoleClosure(Set.of(), Set.of());
+        return RoleImpact.compute(actor, previous, next, policies.otherRoles(previous.code()), ending,
+                removesFiles(previous,next) ? policies.endingAi(previous.code(), now) : List.of());
     }
 
     private void validateTarget(RoleRow row, Update update) {
@@ -93,20 +105,36 @@ public class RolePolicyServiceImpl implements RolePolicyService {
         if (new HashSet<>(previous.permissions()).equals(new HashSet<>(update.permissions()))
                 && new HashSet<>(previous.menus()).equals(new HashSet<>(update.menus()))) return previous;
 
-        // 与创建分享及其他角色变更使用同一批账号锁。复算后还要核对实际终止集合以覆盖并发撤销。
+        // 创建分享、发起及批准云端处理都经过账号锁。先固定所有受影响的文件，再复算管理员核对的范围。
         shareRows.lockMembers(code);
         requireManager(call.actorId());
+        if (removesFiles(previous,update)) policies.lockAffectedFiles(code,time.now());
         var checked = impact(call.actorId(), previous, update);
         if (!checked.summary().impactKey().equals(update.impactKey())) throw impactChanged();
         long version = row.version() + 1;
         policies.replace(code, update.permissions(), update.menus(), version);
-        if (previous.permissions().contains("MANAGE_FILES") && !update.permissions().contains("MANAGE_FILES")) {
+        if (removesFiles(previous,update)) {
             // 一个账号可能持有多个角色。交给分享服务按账号复核所有角色，避免误撤仍有资格的分享。
             if (!shares.terminateAfterRoleChange(call, code).equals(checked.ending())) throw impactChanged();
+            closeAi(call,code,checked);
         }
         // 审计保留当时已生效的完整选择，即使后续多次改动，仍能查明该版本授予了哪些能力。
         policies.audit(call, code, version);
         return view(new RoleRow(code, row.name(), version));
+    }
+
+    /**
+     * 逐份重建本机索引时不复制旧向量及许可。重新取得岗位也只能重新申请。
+     * 分享收尾可能耗时，执行前先剔除期间已过期的许可并核对，再逐单确认确实因撤岗而关闭。
+     * 如实际范围已变，角色、分享、许可、索引及审计全部回滚，内存清理只在提交后生效。
+     */
+    private void closeAi(RequestContext call, String code, RoleImpact checked) {
+        if (!policies.endingAi(code,time.now()).equals(checked.ai())) throw impactChanged();
+        for (var review : checked.ai()) {
+            search.invalidate(call,review.file(),"CREATOR_PERMISSION_LOST");
+            var current = policies.closedAiIndex(review.id(),time.now()).orElseThrow(RolePolicyServiceImpl::impactChanged);
+            if (current.eligible()) search.queue(review.file(),current.version(),current.level());
+        }
     }
 
     private static FileWorkflowException impactChanged() {

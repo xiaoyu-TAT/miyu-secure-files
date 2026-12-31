@@ -18,6 +18,9 @@ public interface AccessRequestService {
      */
     UUID request(RequestContext call, UUID fileId, boolean view, boolean download, String reason);
 
+    /** 交接页绑定所见版本。普通文件入口保留原来的实时资格校验和重新申请能力。 */
+    UUID request(RequestContext call, UUID fileId, boolean view, boolean download, String reason, UUID noticeVersionId);
+
     /** 按当前账号权限选择本人或审批队列。 */
     Page<RequestView> requests(RequestContext call, AccessScope scope, String status, UUID file,
             ReviewFilter filter, int page, int size);

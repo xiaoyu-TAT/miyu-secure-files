@@ -15,6 +15,45 @@ from check_contract import ROOT, SUMMARY, require, routes, without_comments
 # 二进制交付、审计导出、成员汇总和知识库引用均须逐条登记。动作参数区分预览与下载。
 # 带会话的分享读取通过私有 content 统一转发，不能把临时凭证误作直接权限。
 ENTRY_POINTS = {
+    "GET /workspace/archives/{fileId}/download":
+        ("ArchiveController.java", "downloads.download(LocalWebConfiguration.call(request),fileId,versionId)"),
+    "POST /files/{fileId}/destruction-reviews":
+        ("ArchiveController.java", "reviews.submit(LocalWebConfiguration.call(request),fileId,id(body,\"operationId\"),scope(body),reason(body))"),
+    "GET /destruction-reviews":
+        ("ArchiveController.java", "reviews.list(LocalWebConfiguration.call(request),scope,fileId,operationId,reviewId,page,size)"),
+    "POST /destruction-reviews/{id}/decisions":
+        ("ArchiveController.java", "reviews.decide(call,id,true,scope(body),null)"),
+    "POST /destruction-reviews/{id}/retries":
+        ("ArchiveController.java", "reviews.retry(LocalWebConfiguration.call(request),id,"),
+    "POST /enterprise-search/query":
+        ("EnterpriseSearchController.java", "search.query(LocalWebConfiguration.call(request),input)"),
+    "POST /enterprise-search/sources/resolve":
+        ("EnterpriseSearchController.java", "search.resolve(LocalWebConfiguration.call(request),input)"),
+    "GET /files/{fileId}/index-status":
+        ("EnterpriseSearchController.java", "processing.state(LocalWebConfiguration.call(request),fileId)"),
+    "POST /files/{fileId}/index-rebuilds":
+        ("EnterpriseSearchController.java", "processing.rebuild(LocalWebConfiguration.call(request),fileId,input)"),
+    "POST /files/{fileId}/ai-reviews":
+        ("EnterpriseSearchController.java", "processing.propose(LocalWebConfiguration.call(request),fileId,input)"),
+    "GET /ai-reviews":
+        ("EnterpriseSearchController.java", "processing.list(LocalWebConfiguration.call(request),scope,reviewId,operationId,page,size)"),
+    "POST /ai-reviews/{id}/decisions":
+        ("EnterpriseSearchController.java", "processing.decide(LocalWebConfiguration.call(request),id,input)"),
+    "DELETE /ai-reviews/{id}":
+        ("EnterpriseSearchController.java", "processing.withdraw(LocalWebConfiguration.call(request),id)"),
+    "POST /file-level-advice": ("ClassificationController.java", "classification.assess(LocalWebConfiguration.call(request),"),
+    "POST /share-reviews": ("FileReviewController.java", "service.propose(LocalWebConfiguration.call(request),input)"),
+    "POST /files/{fileId}/classification-reviews":
+        ("FileReviewController.java", "service.lower(LocalWebConfiguration.call(request),fileId,input)"),
+    "GET /file-reviews": ("FileReviewController.java", "service.list(LocalWebConfiguration.call(request),scope,operationId,reviewId,page,size)"),
+    "POST /file-reviews/{reviewId}/decisions":
+        ("FileReviewController.java", "service.decide(LocalWebConfiguration.call(request),reviewId,input)"),
+    "DELETE /file-reviews/{reviewId}":
+        ("FileReviewController.java", "service.withdraw(LocalWebConfiguration.call(request),reviewId)"),
+    "GET /workspace/invitations": ("WorkspaceController.java", "service.invitations(LocalWebConfiguration.call(request),page,size)"),
+    "GET /files/{fileId}/retention": ("RetentionController.java", "plans.current(LocalWebConfiguration.call(request),fileId)"),
+    "PUT /files/{fileId}/retention": ("RetentionController.java", "plans.set(LocalWebConfiguration.call(request),fileId,version,"),
+    "GET /workspace/archives": ("RetentionController.java", "plans.archives(LocalWebConfiguration.call(request),page,size)"),
     "GET /files/{fileId}/preview": ("FileController.java", "files.readContent(LocalWebConfiguration.call(request),fileId,false,"),
     "GET /files/{fileId}/download": ("FileController.java", "files.readContent(LocalWebConfiguration.call(request),fileId,true,"),
     "GET /files/{fileId}/versions/{versionId}/download": ("LifecycleController.java", "service.download(LocalWebConfiguration.call(request),fileId,versionId)"),
@@ -29,12 +68,69 @@ ENTRY_POINTS = {
 
 # 同一方法内按序出现的必要调用。恢复版本也是读取原件的入口，须单独验证所有权和版本归属。
 STEPS = {
+    ("service/ArchiveDownloadService.java", "download"):
+        ("users.lockForAuthorization(", "archives.lock(", "archive.version().equals(", "archives.blocksReading(",
+         "integrity.read(", "access.auditRead("),
+    ("repository/DestructionRepository.java", "blocksReading"):
+        ("outstanding(file)", '!"PENDING".equals(status)', ".isPresent()"),
+    ("service/DestructionService.java", "lock"):
+        ("access.requirePermission(", "owner", "people.lockPeople(", "access.requirePermission(",
+         "reviews.lock(", "reviews.locked("),
+    ("service/DestructionService.java", "decide"):
+        ("lock(", "confirmation.require(", "reviews.decide(", "receipt("),
+    ("search/SearchWorker.java", "load"):
+        ("files.findLockedFile(", "catalog.current(", "row.approved()", "integrity.read("),
+    ("search/SearchWorker.java", "vectorize"):
+        ("load(file,true)", "eligible(", "Redaction.maskParts(", "stillApproved(", "transport.embed(",
+         "archive.seal(", "locked(", "permitted(", "install("),
+    ("search/AiProcessing.java", "decide"):
+        ("users.actor(", "old.applicantId()", "users.lockForAuthorization(", "check(", "files.findLockedFile(",
+         "catalog.current(", "matches(", "life.record("),
+    ("search/AiProcessing.java", "withdraw"):
+        ("check(", "old.applicantId()", "lock(", "life.invalidate(", "life.queue("),
+    ("search/EnterpriseSearch.java", "query"):
+        ("validate(", "snapshot(", "route(", "assisted(", "match(", "finish("),
+    ("search/EnterpriseSearch.java", "assisted"):
+        ("Redaction.mask(", "gate.getAsBoolean()", "model.embed(", "match(", "gate.getAsBoolean()",
+         "model.select(", "finish("),
+    ("search/EnterpriseSearch.java", "finish"):
+        ("users.lockForAuthorization(", "files.findLockedFile(", "catalog.scope(", "route(", "snippet(", "life.record("),
+    ("search/EnterpriseSearch.java", "resolve"):
+        ("users.lockForAuthorization(", "files.findLockedFile(", "catalog.one(", "input.versionId().equals(",
+         "input.generation().equals(", "snippet(", "life.record("),
+    ("search/ProviderExchange.java", "post"):
+        ("configured()", "authorized.getAsBoolean()", "client.sendAsync("),
+    ("service/impl/FileServiceImpl.java", "upload"):
+        ("access.requireUploadActor(", "uploadPolicy.check(", "users.lockOwner(", "access.requireUploadActor(",
+         "files.usedBytes(", "levels.check(", "storage.writeInTransaction(", "files.insert(", "levels.record("),
+    ("service/ShareIssuance.java", "validate"):
+        ("shares.lockPeople(", "shares.findFile(", "authority.continuous(", "requireUnused(", "input.expectedCurrentVersionId()",
+         "target.allowed(", "review!=confidential", "credentials.encode(", "target.allowed(checked)", "authority.continuous("),
+    ("service/ShareIssuance.java", "approve"):
+        ("review.invitees()", "recipients.contains(call.actorId())", "authority.continuous(", "review.expiresAt()", "register("),
+    ("service/FileReviewService.java", "lock"):
+        ("shares.lockPeople(", "access.requirePermission(", "shares.findFile(", "reviews.read(id,true,",
+         "applicant.equals(call.actorId())", "current.invitees()", '"SELF_APPROVAL_FORBIDDEN"', '"REQUEST_DECIDED"'),
+    ("service/FileReviewService.java", "decide"):
+        ("lock(call,id,false)", "request.versionId().equals(input.expectedCurrentVersionId())",
+         "request.securityLevel().equals(", "users.active(", "issuance.approve(", "reviews.setLevel("),
+    ("service/FileReviewService.java", "lower"):
+        ("users.lockOwner(", "access.requirePermission(", "access.lockedFile(", "file.info().owner()",
+         "input.expectedSecurityLevel().equals(", "reviews.proposeLevel("),
+    ("service/RetentionService.java", "set"):
+        ("users.lockOwner(", "access.requirePermission(", "plans.read(", "existing.revision()", "plans.set("),
+    ("service/RetentionService.java", "archive"):
+        ("users.lockOwner(", "plans.read(", "retentionUntil()", "checks.supersedeOnArchive(", "closure.end(", "plans.archive("),
+    ("service/impl/ShareServiceImpl.java", "redeem"):
+        ("linked(", "checkRecipient(", "credentials.passwordMatches(", "time.now()", "checkRecipient(",
+         "locked.file().retentionUntil()", "shares.issueTicket("),
     ("service/impl/FileServiceImpl.java", "readContent"):
-        ("access.lockedFile(", "access.checkRead(", "requireCurrent(", "integrity.read("),
+        ("users.lockForAuthorization(", "access.lockedFile(", "access.checkRead(", "requireCurrent(", "integrity.read("),
     ("service/impl/LifecycleServiceImpl.java", "download"):
-        ("access.lockedFile(", "access.checkRead(", "history.belongs(", "integrity.read("),
+        ("users.lockForAuthorization(", "access.lockedFile(", "access.checkRead(", "history.belongs(", "integrity.read("),
     ("service/impl/LifecycleServiceImpl.java", "write"):
-        ("access.requireUploadActor(", "workspace.owned(", "history.belongs(", "integrity.read("),
+        ("access.requireUploadActor(", "users.lockOwner(", "access.requireUploadActor(", "workspace.owned(",
+         "expectedLevel.equals(file.level())", "history.belongs(", "integrity.read(", "levels.check(", "closure.end("),
     ("controller/ShareController.java", "content"):
         ("shares.content(LocalWebConfiguration.call(request),LocalWebConfiguration.identity(request).session(),",),
     ("service/impl/ShareServiceImpl.java", "content"):
@@ -50,7 +146,16 @@ STEPS = {
     ("ai/campus/HutbKnowledgeStore.java", "detail"):
         ("requireRead(", "currentPublished(", "lockSession(", "returnnewDetail("),
     ("service/impl/IntegrityServiceImpl.java", "read"): ("content.integrity()", "storage.read("),
-    ("service/impl/IntegrityServiceImpl.java", "process"): ("files.findLockedFile(", "tasks.lockIfDue(", "storage.read("),
+    # 普通与归档任务各走各的持锁前置检查，最终共用实测方法。三段分别登记，不能互相替代。
+    ("service/impl/IntegrityServiceImpl.java", "process"):
+        ("tasks.assignment(", "first.archiveSnapshot()!=null", "processArchive(", "files.findLockedFile(",
+         "tasks.lockIfDue(", "pending.get().historical()", "measure(task,actor,now)"),
+    ("service/impl/IntegrityServiceImpl.java", "processArchive"):
+        ("users.lockOwner(", "archives.lock(", "tasks.lockIfDue(", "users.active(", "users.canReceiveGrant(",
+         "snapshot.equals(archive.get().archivedAt())", "snapshot.equals(task.archiveSnapshot())",
+         "archive.get().version().equals(task.version())", "archives.blocksReading(", "measure(tasks.get("),
+    ("service/impl/IntegrityServiceImpl.java", "measure"):
+        ("files.contentVersion(", "storage.read(", "metadata,measurement)", "tasks.finish(", "measurement.actualSha256()", "tasks.audit("),
 }
 
 
@@ -93,6 +198,9 @@ def controllers(source, files):
         if route in ENTRY_POINTS:
             owner, call = ENTRY_POINTS[route]
             require(filename == owner and call in body(method), "delivery_binding_" + Path(owner).stem)
+            if route == "POST /destruction-reviews/{id}/decisions":
+                require("reviews.decide(call,id,false,null,reason(body))" in body(method)
+                        and "call=LocalWebConfiguration.call(request)" in body(method), "destruction_decision_binding")
             registered.add(route)
     require(registered == ENTRY_POINTS.keys(), "missing_delivery")
     return len(registered)

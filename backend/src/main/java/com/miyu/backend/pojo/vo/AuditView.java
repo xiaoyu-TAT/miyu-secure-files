@@ -35,6 +35,9 @@ public record AuditView(
         UUID alertId,                               // 处置记录编号
         UUID viewAclId,                             // 与主动作同时命中的查看授权
         UUID viewAccessRequestId,                   // 查看授权对应的申请
+        UUID aiReviewId,                             // 独立云端处理单，不能当作分享权限
+        UUID destructionReviewId,                    // 归档销毁单，串联审批、进度与最终清理
+        UUID fileReviewId,                           // 机密分享或降低密级审批单号，不是访问申请号或分享凭证
         UUID shareId,                                // 分享记录的内部编号，不包含可访问文件的凭证
         UUID subjectId,                              // 受操作影响的账号 ID，例如审批中的申请人或被撤销邀请的收件人
         String reasonCode,                           // 判定原因代码，例如 ACL_EXPIRED 表示直接授权已过期

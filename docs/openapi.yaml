@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: 密屿 · 企业安全文件管理系统 API
-  version: 0.2.27
+  version: 0.4.0
   description: 密屿企业文件共享接口契约。规则见 business-analysis.md，联调及状态见 api-contract.md。
 servers:
 - url: https://localhost:8443/api/v1
@@ -9,6 +9,7 @@ servers:
 security:
 - bearerAuth: []
 tags:
+- name: 企业检索与处置
 - name: 认证与个人中心
 - name: 工作台
 - name: 文件与目录
@@ -371,11 +372,39 @@ paths:
           default: SUMMARY
       responses:
         '200':
-          description: 同一次观察的待审总数、到期文件和近期结果
+          description: 同一次观察的待办交接、待审总数、到期文件和近期结果
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Dashboard'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /workspace/request-notices:
+    get:
+      tags: [工作台]
+      operationId: listRequestNotices
+      summary: 分页查询当前成员可申请的新交接
+      description: 仅当前账号具备文件和申请功能、可见文件菜单且仍是指定申请人时可见。无文件名、正文或存储地址。
+      parameters:
+      - in: query
+        name: page
+        schema: { type: integer, minimum: 1, default: 1 }
+      - in: query
+        name: size
+        schema: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '200':
+          description: 本人可申请的交接，按创建时间倒序，同一时刻按文件编号升序
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestNoticePage'
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -1043,8 +1072,8 @@ paths:
       tags:
       - 版本与完整性
       operationId: startIntegrityCheck
-      summary: 提交当前版本校验
-      description: 文件所有者或具备本文件管理授权的在职成员可提交。已在等待的同版本任务会被复用。
+      summary: 校验当前或指定历史版本
+      description: 文件所有者或具备本文件管理授权的在职成员可提交。复用同目标同类型的待处理任务。回收终止全部待处理任务，换版仅使原当前版本任务失效。仅仍具管理岗位的原所有者可指定确切归档当前版重新检查。销毁获批后不得复检，复检通过仍保持归档。
       responses:
         '202':
           description: 已受理
@@ -1069,13 +1098,17 @@ paths:
         in: path
         required: true
         schema: *id004
+      - name: versionId
+        in: query
+        description: 省略或为当前版时校验当前版本。明确指定本文件旧版时仅复检该版。归档须显式提供当前版，禁止复检归档历史版本。
+        schema: { type: string, format: uuid }
   /integrity-checks/{checkId}:
     get:
       tags:
       - 版本与完整性
       operationId: getIntegrityCheck
       summary: 读取校验结果
-      description: 访问范围为当前文件管理者或有审计权限的成员。
+      description: 访问范围为当前文件管理者或有审计权限的成员。归档复检只向仍有管理岗位的原所有者和审计岗位展示，同次归档、版本或销毁状态不再符合时普通账号查询返回 404。
       responses:
         '200':
           description: 操作成功
@@ -1321,7 +1354,7 @@ paths:
       operationId: requestAccess
       summary: 提交文件访问申请
       description: 按当前身份和文件重新核验申请资格，基础查看申请仅限指定的在职账号。有有效查看权可另申请 DOWNLOAD。已具备申请动作返回 409 ALREADY_AUTHORIZED。
-        同账号同文件同动作重复待审返回 409 REQUEST_PENDING。重新申请不设冷却期，获批后建立新的 ACL。
+        同账号同文件同动作重复待审返回 409 REQUEST_PENDING。重新申请不设冷却期，获批后建立新的 ACL。站内交接另传 noticeVersionId，在文件锁内核对版本和待办。
       responses:
         '201':
           description: 已创建
@@ -1477,7 +1510,7 @@ paths:
       operationId: decideAccessRequest
       summary: 批准或驳回权限
       description: 有权限的管理员可处理其他人的待审申请。本人批准或驳回返回 403 SELF_APPROVAL_FORBIDDEN，保留申请和 ACL 状态。 批准原子写入直接 ACL，下载升级仅授予 DOWNLOAD 且审批时仍需有效查看权。省略期限为
-        7 天，最长 30 天。驳回需理由且不生成 ACL。已处理返回 409 REQUEST_DECIDED。
+        7 天，最长 30 天。驳回需理由且不生成 ACL。已处理返回 409 REQUEST_DECIDED。批准必传 expectedGrantPermissions，拟新增动作变化返回 409 GRANT_SCOPE_CHANGED。恢复下载须另行确认，否则返回 409 DOWNLOAD_CONFIRMATION_REQUIRED。
       responses:
         '200':
           description: 操作成功
@@ -1545,7 +1578,7 @@ paths:
       - 安全分享
       operationId: listShares
       summary: 查看我的分享
-      description: 访问范围为已登录。
+      description: 仅限本人创建的分享。按创建操作编号核对时也不返回链接。
       responses:
         '200':
           description: 操作成功
@@ -1569,6 +1602,9 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/ShareStatus'
+      - name: operationId
+        in: query
+        schema: { type: string, format: uuid }
     post:
       tags:
       - 安全分享
@@ -1576,7 +1612,10 @@ paths:
       summary: 创建受控分享
       description: 访问范围为具备 SHARE、VIEW 和所授动作权限的用户。本机仅开放 INVITED，收件人须为有效的企业员工账号。高度机密文件禁止分享。仅附件格式只能选择 DOWNLOAD。
         保持分享也需 VIEW、SHARE 及所授动作权限。对全部独立有效来源求并集，出现所需权限缺口时持久终止旧分享。
+        必须核对版本。换版返回 VERSION_CHANGED，同创建人同操作重复返回 SHARE_ALREADY_CREATED，details.shareId 为已有分享编号，不返回链接。
       responses:
+        '409':
+          $ref: '#/components/responses/Error409'
         '201':
           description: 已创建
           content:
@@ -1682,6 +1721,7 @@ paths:
           $ref: '#/components/responses/Error500'
       parameters:
       - name: linkToken
+        description: 一次性交付的链接参数，或站内邀请 inbox. 后接分享 UUID。两种都要求当前身份受邀。
         in: path
         required: true
         schema: *id004
@@ -1719,6 +1759,7 @@ paths:
           $ref: '#/components/responses/Error500'
       parameters:
       - name: linkToken
+        description: 一次性交付的链接参数，或站内邀请 inbox. 后接分享 UUID。两种都要求当前身份受邀。
         in: path
         required: true
         schema: *id004
@@ -1781,6 +1822,7 @@ paths:
           $ref: '#/components/responses/Error500'
       parameters:
       - name: linkToken
+        description: 一次性交付的链接参数，或站内邀请 inbox. 后接分享 UUID。两种都要求当前身份受邀。
         in: path
         required: true
         schema: *id004
@@ -1839,6 +1881,7 @@ paths:
           $ref: '#/components/responses/Error500'
       parameters:
       - name: linkToken
+        description: 一次性交付的链接参数，或站内邀请 inbox. 后接分享 UUID。两种都要求当前身份受邀。
         in: path
         required: true
         schema: *id004
@@ -3312,6 +3355,686 @@ paths:
           $ref: '#/components/responses/Error404'
         '500':
           $ref: '#/components/responses/Error500'
+  /file-level-advice:
+    post:
+      tags: [文件与目录]
+      operationId: assessFileLevel
+      summary: 检查上传内容并给出本机分级建议，不保存原件
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/LevelAdviceUpload' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LevelAdvice' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/FileScan503'
+  /share-reviews:
+    post:
+      tags: [安全分享]
+      operationId: requestShareReview
+      summary: 申请机密文件分享，待审时无邀请或凭证
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShareReviewInput' }
+      responses:
+        '201':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileReview' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /files/{fileId}/classification-reviews:
+    post:
+      tags: [权限与申请]
+      operationId: requestLevelReview
+      summary: 申请降低当前版本的密级
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LevelReviewInput' }
+      responses:
+        '201':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileReview' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /file-reviews:
+    get:
+      tags: [权限与申请]
+      operationId: listFileReviews
+      summary: 本人申请、近期结果、可审批的待办或本人决定的单笔回执
+      description: RECENT 与本人近七天提醒共用同一范围。DECIDED 只返回本人已作出决定的指定申请，无符合记录时返回空页。
+      parameters:
+      - name: scope
+        in: query
+        required: true
+        schema: { type: string, enum: [MINE, RECENT, PENDING, DECIDED] }
+      - name: reviewId
+        in: query
+        description: DECIDED 必填，只可核对本人作出的决定，其他范围不得填写。
+        required: false
+        schema: { type: string, format: uuid }
+      - name: operationId
+        in: query
+        description: 仅 MINE 可传本人提交的操作标识。
+        required: false
+        schema: { type: string, format: uuid }
+      - name: page
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, default: 1 }
+      - name: size
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileReviewPage' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /file-reviews/{reviewId}/decisions:
+    post:
+      tags: [权限与申请]
+      operationId: decideFileReview
+      summary: 决定机密分享或密级调整，禁止自审
+      parameters:
+      - name: reviewId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FileReviewDecision' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileReview' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /file-reviews/{reviewId}:
+    delete:
+      tags: [权限与申请]
+      operationId: withdrawFileReview
+      summary: 撤回本人待审单
+      parameters:
+      - name: reviewId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: 操作完成
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /workspace/invitations:
+    get:
+      tags: [安全分享]
+      operationId: listReceivedInvitations
+      summary: 查询本人仍可领取的指定邀请
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, default: 1 }
+      - name: size
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationNoticePage' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /files/{fileId}/retention:
+    get:
+      tags: [文件与目录]
+      operationId: getFileRetention
+      summary: 读取本人文件的保留截止时间
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Retention' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+    put:
+      tags: [文件与目录]
+      operationId: setFileRetention
+      summary: 按版本及修订号设置或取消到期归档
+      description: 新截止时间早于云端申请或许可截止时，结束该申请或许可，清除向量并重建本机索引。延长不恢复旧许可。
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetentionInput' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Retention' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /workspace/archives:
+    get:
+      tags: [文件与目录]
+      operationId: listArchives
+      summary: 查看本人归档的只读目录
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, default: 1 }
+      - name: size
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArchivedFilePage' }
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /enterprise-search/query:
+    post:
+      tags: [企业检索与处置]
+      operationId: queryEnterpriseFiles
+      summary: 只在当前有权读取的版本内查找依据
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnterpriseQuestion' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnterpriseResult' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /enterprise-search/sources/resolve:
+    post:
+      tags: [企业检索与处置]
+      operationId: resolveEnterpriseSource
+      summary: 打开来源前复核当前版本和片段
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchReference' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnterpriseSource' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /files/{fileId}/index-status:
+    get:
+      tags: [企业检索与处置]
+      operationId: getIndexStatus
+      summary: 查询本机处理和外发许可状态
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchState' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /files/{fileId}/index-rebuilds:
+    post:
+      tags: [企业检索与处置]
+      operationId: rebuildIndex
+      summary: 由所有者停止旧处理并重新建立本机索引
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RebuildIndex' }
+      responses:
+        '202':
+          description: 已排队
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchState' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /files/{fileId}/ai-reviews:
+    post:
+      tags: [企业检索与处置]
+      operationId: requestAiProcessing
+      summary: 申请向量及问答处理当前版本
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiProposal' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiReview' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /ai-reviews:
+    get:
+      tags: [企业检索与处置]
+      operationId: listAiReviews
+      summary: 本人记录、负责人待办或本人的审批回执
+      parameters:
+      - name: scope
+        in: query
+        required: true
+        schema: { type: string, enum: [MINE, SUBMITTED, PENDING, DECIDED] }
+      - name: reviewId
+        in: query
+        description: DECIDED 必填，仅查本人已办的这一单。MINE 可选，仅查本人申请。
+        schema: { type: string, format: uuid }
+      - name: operationId
+        in: query
+        description: 仅 SUBMITTED 使用且必填。本人核对提交结果，不能查看他人的申请。
+        schema: { type: string, format: uuid }
+      - name: page
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1 }
+      - name: size
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiReviewPage' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /ai-reviews/{id}/decisions:
+    post:
+      tags: [企业检索与处置]
+      operationId: decideAiReview
+      summary: 核对版本及外发策略后由其他负责人决定
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiDecision' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiReview' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /ai-reviews/{id}:
+    delete:
+      tags: [企业检索与处置]
+      operationId: withdrawAiReview
+      summary: 由本人停止处理当前版本
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: 操作完成
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /workspace/archives/{fileId}/download:
+    get:
+      tags: [企业检索与处置]
+      operationId: downloadArchive
+      summary: 由原所有者按确切归档版本取件
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: versionId
+        in: query
+        required: true
+        schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '422': { $ref: '#/components/responses/Error422' }
+        '423': { $ref: '#/components/responses/Error423' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /files/{fileId}/destruction-reviews:
+    post:
+      tags: [企业检索与处置]
+      operationId: requestDestruction
+      summary: 本人核对全部归档版本后申请销毁
+      parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DestructionProposal' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DestructionReview' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /destruction-reviews:
+    get:
+      tags: [企业检索与处置]
+      operationId: listDestructionReviews
+      summary: 本人销毁记录、负责人待办或按本人的原操作核对结果
+      description: 只接受声明的参数。重复、空值、非标准 UUID 或组合不符返回 400。精确核对无权限范围内的记录时返回空页。
+      parameters:
+      - name: fileId
+        in: query
+        description: 仅限 MINE 在本人历史记录中筛选。
+        required: false
+        schema: { type: string, format: uuid }
+      - name: operationId
+        in: query
+        description: 仅 SUBMITTED 必填，查询本人申请。其他范围不得传入。
+        required: false
+        schema: { type: string, format: uuid }
+      - name: reviewId
+        in: query
+        description: 仅 DECIDED 必填，查询本人作出的决定。其他范围不得传入。
+        required: false
+        schema: { type: string, format: uuid }
+      - name: scope
+        in: query
+        required: true
+        schema: { type: string, enum: [MINE, PENDING, SUBMITTED, DECIDED] }
+      - name: page
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, default: 1 }
+      - name: size
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1, maximum: 100, default: 5 }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DestructionPage' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /destruction-reviews/{id}/decisions:
+    post:
+      tags: [企业检索与处置]
+      operationId: decideDestruction
+      summary: 负责人核对全部归档版本并决定
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DestructionDecision' }
+      responses:
+        '200':
+          description: 操作完成
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DestructionReview' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
+  /destruction-reviews/{id}/retries:
+    post:
+      tags: [企业检索与处置]
+      operationId: retryDestruction
+      summary: 由本人重试未清理的对象
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DestructionRetry' }
+      responses:
+        '202':
+          description: 已排队
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DestructionReview' }
+        '400': { $ref: '#/components/responses/Error400' }
+        '401': { $ref: '#/components/responses/Error401' }
+        '403': { $ref: '#/components/responses/Error403' }
+        '404': { $ref: '#/components/responses/Error404' }
+        '409': { $ref: '#/components/responses/Error409' }
+        '500': { $ref: '#/components/responses/Error500' }
 components:
   securitySchemes:
     bearerAuth:
@@ -3592,7 +4315,7 @@ components:
                 requestId: trace-example
                 details: {}
     AccessRequest409:
-      description: 待审重复或所申请权限已存在。
+      description: 待审重复、已具备权限或交接已变更（VERSION_CHANGED、STATE_CONFLICT）。
       content:
         application/json:
           schema:
@@ -3614,12 +4337,18 @@ components:
                 details:
                   reasonCode: ALREADY_AUTHORIZED
     AccessDecision409:
-      description: 审批已处理，或目标状态已变化。
+      description: 审批已处理，或目标状态、待补动作、原下载资格已变化。
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           examples:
+            GRANT_SCOPE_CHANGED:
+              value:
+                code: GRANT_SCOPE_CHANGED
+                message: 待新增的权限已变化，请核对最新动作后重新批准
+                requestId: trace-example
+                details: {}
             REQUEST_DECIDED:
               value:
                 code: REQUEST_DECIDED
@@ -3707,6 +4436,308 @@ components:
                 requestId: trace-example
                 details: {}
   schemas:
+    EnterpriseQuestion:
+      type: object
+      additionalProperties: false
+      description: 单一文件或本人目录必须带目标编号，目录仅包含直属文件。仅明确选择云端且全部条件通过才允许处理。
+      required: [question, scope]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 512 }
+        scope: { type: string, enum: [READABLE, MINE, FOLDER, FILE] }
+        targetId: { type: string, format: uuid }
+        level: { $ref: '#/components/schemas/SecurityLevel' }
+        format: { type: string, enum: [txt, pdf, docx, xlsx, pptx] }
+        cloud: { type: boolean }
+    SearchReference:
+      type: object
+      required: [fileId, versionId, generation, number]
+      properties:
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        generation: { type: string, format: uuid }
+        number: { type: integer, minimum: 1 }
+    EnterpriseSource:
+      type: object
+      required: [fileId, versionId, generation, number, name, securityLevel, versionNumber, location, excerpt]
+      properties:
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        generation: { type: string, format: uuid }
+        number: { type: integer, minimum: 1 }
+        name: { type: string }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        versionNumber: { type: integer, minimum: 1 }
+        location: { type: string }
+        excerpt: { type: string }
+    EnterpriseResult:
+      type: object
+      description: 引用从 1 起对应本次来源列表，不能将其当作原文件片段号。
+      required: [route, reason, attempt, scopeCount, searchableCount, sources, citations]
+      properties:
+        route: { type: string, enum: [LOCAL, HYBRID] }
+        reason: { type: string }
+        scopeCount: { type: integer, minimum: 0 }
+        searchableCount: { type: integer, minimum: 0 }
+        attempt: { type: string, enum: [NONE, QUESTION, CONTEXT], description: 本次最远出站尝试阶段，不证明对方收到 }
+        sources: { type: array, items: { $ref: '#/components/schemas/EnterpriseSource' } }
+        answer: { type: string, nullable: true }
+        citations: { type: array, items: { type: integer, minimum: 1 } }
+    SearchState:
+      type: object
+      required: [fileId, versionId, securityLevel, policy, state, count, cloudState, reason, canRequest, canRebuild]
+      properties:
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        generation: { type: string, format: uuid, nullable: true }
+        policy: { type: string }
+        state: { type: string, enum: [QUEUED, READY, NO_TEXT, FAILED] }
+        count: { type: integer, minimum: 0 }
+        cloudState: { type: string, enum: [LOCAL_ONLY, AVAILABLE, PENDING, WAITING, RUNNING, READY, FAILED, DISABLED] }
+        reason: { type: string, description: 已到期而后台尚未结束原批次时所有者收到 REVIEW_ENDING }
+        canRequest: { type: boolean, description: 仅当前批次可提交新申请时为 true }
+        canRebuild: { type: boolean }
+        reviewId: { type: string, format: uuid, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+    RebuildIndex:
+      type: object
+      description: 重建会关闭尚在办理或生效中的云端处理依据。
+      required: [expectedCurrentVersionId, expectedGeneration]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        expectedGeneration: { type: string, format: uuid }
+    AiProposal:
+      type: object
+      required: [expectedCurrentVersionId, expectedGeneration, expectedSecurityLevel, expectedPolicy, operationId, reason, expiresAt]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        expectedGeneration: { type: string, format: uuid }
+        expectedSecurityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        expectedPolicy: { type: string }
+        operationId: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+        expiresAt: { type: string, format: date-time }
+    AiDecision:
+      type: object
+      description: 驳回时须填写原因。
+      required: [expectedCurrentVersionId, expectedGeneration, expectedSecurityLevel, expectedPolicy, decision]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        expectedGeneration: { type: string, format: uuid }
+        expectedSecurityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        expectedPolicy: { type: string }
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+    AiReview:
+      type: object
+      required: [id, fileId, versionId, generation, policy, securityLevel, name, versionNumber, applicantId, applicantName, reason, status, requestedAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        generation: { type: string, format: uuid }
+        policy: { type: string }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        name: { type: string }
+        versionNumber: { type: integer, minimum: 1 }
+        applicantId: { type: string, format: uuid }
+        applicantName: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, EXPIRED, REJECTED, WITHDRAWN, CLOSED] }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        rejectionReason: { type: string, nullable: true }
+    AiReviewPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AiReview' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1 }
+        total: { type: integer, format: int64, minimum: 0 }
+    DestructionProposal:
+      type: object
+      required: [expectedCurrentVersionId, expectedVersionCount, expectedTotalBytes, operationId, reason]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        expectedVersionCount: { type: integer, minimum: 1 }
+        expectedTotalBytes: { type: integer, format: int64, minimum: 0 }
+        operationId: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+    DestructionDecision:
+      type: object
+      description: 批准必须提供三个期望字段，驳回必须填写理由。
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        expectedCurrentVersionId: { type: string, format: uuid }
+        expectedVersionCount: { type: integer, minimum: 1 }
+        expectedTotalBytes: { type: integer, format: int64, minimum: 0 }
+        reason: { type: string, minLength: 1, maxLength: 300 }
+    DestructionRetry:
+      type: object
+      required: [expectedAttempt]
+      properties:
+        expectedAttempt: { type: integer, minimum: 1 }
+    DestructionReview:
+      type: object
+      required: [id, fileId, versionId, name, securityLevel, versionNumber, versionCount, totalBytes, archivedAt, applicantId, applicantName, reason, status, requestedAt, attempt, clearedCount, operationId, decidedBy]
+      properties:
+        id: { type: string, format: uuid }
+        operationId: { type: string, format: uuid, nullable: true, description: 仅申请人本人核对操作时返回 }
+        decidedBy: { type: string, format: uuid, nullable: true, description: 仅审批人核对本人决定时返回 }
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        name: { type: string }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        versionNumber: { type: integer, minimum: 1 }
+        versionCount: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, format: int64, minimum: 0 }
+        archivedAt: { type: string, format: date-time }
+        applicantId: { type: string, format: uuid }
+        applicantName: { type: string }
+        reason: { type: string }
+        status: { type: string, enum: [PENDING, QUEUED, REJECTED, FAILED, COMPLETED] }
+        requestedAt: { type: string, format: date-time }
+        attempt: { type: integer, minimum: 0 }
+        clearedCount: { type: integer, minimum: 0 }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        rejectionReason: { type: string, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+    DestructionPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DestructionReview' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1 }
+        total: { type: integer, format: int64, minimum: 0 }
+    LevelAdviceUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary }
+    LevelAdvice:
+      type: object
+      required: [status, suggestedSecurityLevel, reasonCodes, confidence, modelVersion]
+      properties:
+        status: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+        suggestedSecurityLevel: { type: string, enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, null], nullable: true }
+        reasonCodes: { type: array, items: { type: string, enum: [MOBILE_PATTERN, ID_CARD_PATTERN, PUBLIC_NOTICE, INTERNAL_GUIDE, BUSINESS_RECORD, PAYROLL_DETAIL, BID_FLOOR, SECRET_CUSTODY, UNSUPPORTED_MEDIA, TEXT_TOO_LARGE, INVALID_TEXT, LOW_CONFIDENCE, MODEL_UNAVAILABLE] } }
+        confidence: { type: integer, minimum: 0, maximum: 100, description: 模型相似度，非正确率。规则单独判定时为空, nullable: true }
+        modelVersion: { type: string }
+    ShareReviewInput:
+      type: object
+      required: [share, reason]
+      properties:
+        share: { $ref: '#/components/schemas/ShareInput' }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    LevelReviewInput:
+      type: object
+      required: [expectedCurrentVersionId, expectedSecurityLevel, operationId, targetLevel, reason]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        operationId: { type: string, format: uuid }
+        expectedSecurityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        targetLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    FileReviewDecision:
+      type: object
+      required: [expectedCurrentVersionId, decision]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        comment: { type: string, maxLength: 500, description: 驳回必填 }
+    FileReview:
+      type: object
+      required: [id, kind, status, fileId, fileName, versionId, versionNumber, applicant, reason, securityLevel, targetLevel, permission, invitees, expiresAt, maxAccessCount, watermark, passwordRequired, createdAt, decidedAt, comment, shareId]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [SHARE, DOWNGRADE] }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, WITHDRAWN, CLOSED, EXPIRED] }
+        fileId: { type: string, format: uuid }
+        fileName: { type: string }
+        versionId: { type: string, format: uuid }
+        versionNumber: { type: integer, minimum: 1 }
+        applicant: { $ref: '#/components/schemas/UserSummary' }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        targetLevel: { type: string, enum: [PUBLIC, INTERNAL, CONFIDENTIAL, null], nullable: true }
+        permission: { type: string, enum: [PREVIEW, DOWNLOAD, null], nullable: true }
+        invitees: { type: array, items: { $ref: '#/components/schemas/UserSummary' } }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        maxAccessCount: { type: integer, nullable: true }
+        watermark: { type: boolean }
+        passwordRequired: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        comment: { type: string, nullable: true }
+        shareId: { type: string, format: uuid, nullable: true }
+    InvitationNotice:
+      type: object
+      required: [shareId, senderName, senderCode, createdAt, expiresAt, permission, passwordRequired]
+      properties:
+        shareId: { type: string, format: uuid }
+        senderName: { type: string }
+        senderCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, description: 可领取的截止时间，不超过文件保留期限 }
+        permission: { type: string, enum: [PREVIEW, DOWNLOAD] }
+        passwordRequired: { type: boolean }
+    RetentionInput:
+      type: object
+      required: [expectedCurrentVersionId, revision, retentionUntil]
+      properties:
+        expectedCurrentVersionId: { type: string, format: uuid }
+        revision: { type: integer, minimum: 0 }
+        retentionUntil: { type: string, format: date-time, nullable: true }
+    Retention:
+      type: object
+      required: [fileId, versionId, revision, retentionUntil]
+      properties:
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        revision: { type: integer, minimum: 0 }
+        retentionUntil: { type: string, format: date-time, nullable: true }
+    ArchivedFile:
+      type: object
+      required: [fileId, name, securityLevel, versionNumber, retentionUntil, archivedAt, versionId, versionCount, totalBytes, destructionStatus]
+      properties:
+        versionId: { type: string, format: uuid }
+        versionCount: { type: integer, minimum: 1 }
+        totalBytes: { type: integer, format: int64, minimum: 0 }
+        destructionStatus: { type: string, nullable: true, enum: [PENDING, QUEUED, FAILED] }
+        fileId: { type: string, format: uuid }
+        name: { type: string }
+        securityLevel: { $ref: '#/components/schemas/SecurityLevel' }
+        versionNumber: { type: integer, minimum: 1 }
+        retentionUntil: { type: string, format: date-time }
+        archivedAt: { type: string, format: date-time }
+    FileReviewPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/FileReview' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+    InvitationNoticePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/InvitationNotice' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
+    ArchivedFilePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ArchivedFile' } }
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
     FilePermission:
       type: string
       enum:
@@ -3732,7 +4763,7 @@ components:
       enum: [FILES, SHARES, APPROVALS, AUDIT_OVERVIEW, AUDIT_EVENTS, AUDIT_DENIED, CAMPUS_KNOWLEDGE, ROLE_SETTINGS]
     WorkspacePolicyImpact:
       type: object
-      required: [accounts, changedAccounts, menuChanges, gained, lost, endingShares, impactKey]
+      required: [accounts, changedAccounts, menuChanges, gained, lost, endingShares, endingShareReviews, endingAiRequests, endingAiApprovals, impactKey]
       properties:
         accounts: {type: integer, minimum: 0}
         changedAccounts: {type: integer, minimum: 0}
@@ -3744,6 +4775,9 @@ components:
           type: object
           additionalProperties: {type: integer, minimum: 0}
         endingShares: {type: integer, minimum: 0}
+        endingAiRequests: {type: integer, minimum: 0, description: 失去最后一个文件岗位时将关闭的待审云端申请数}
+        endingAiApprovals: {type: integer, minimum: 0, description: 将停止的已生效云端处理许可数}
+        endingShareReviews: {type: integer, minimum: 0, description: 将关闭的未过期待审分享申请数}
         impactKey: {type: string, pattern: '^[a-f0-9]{64}$'}
     WorkspacePolicyInput:
       type: object
@@ -4029,13 +5063,45 @@ components:
           type: string
           writeOnly: true
         newPassword: *id016
+    RequestNotice:
+      type: object
+      additionalProperties: false
+      required: [fileId, versionId, ownerName, ownerCode, createdAt, previewAvailable]
+      properties:
+        fileId: { type: string, format: uuid }
+        versionId: { type: string, format: uuid }
+        ownerName: { type: string }
+        ownerCode: { type: string }
+        createdAt: { type: string, format: date-time }
+        previewAvailable: { type: boolean }
+    RequestNoticePage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestNotice'
+        page: { type: integer, minimum: 1 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, format: int64, minimum: 0 }
     Dashboard:
       type: object
-      required: [asOf, pendingReviews, expiringFiles, recentUpdates, expiring, updates]
+      required: [asOf, availableRequests, pendingReviews, pendingFileReviews, pendingAiReviews, pendingDestructions, reviewUpdates, receivedShares, expiringFiles, recentUpdates, expiring, updates]
       properties:
         asOf:
           type: string
           format: date-time
+        pendingAiReviews: { type: integer, format: int64, minimum: 0 }
+        pendingDestructions: { type: integer, format: int64, minimum: 0 }
+        pendingFileReviews: { type: integer, format: int64, minimum: 0 }
+        reviewUpdates: { type: integer, format: int64, minimum: 0 }
+        receivedShares: { type: integer, format: int64, minimum: 0 }
+        availableRequests:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 本人可申请的交接总数，不含历史申请和他人的任务
         pendingReviews:
           type: integer
           format: int64
@@ -4139,12 +5205,12 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: 当前账号有效查看授权中最晚的截止时间，不含该瞬间。所有者及目录为空。
+          description: 当前账号有效查看授权中最晚的截止时间与文件保留期限取早，不含该瞬间。所有者及目录为空。
         downloadUntil:
           type: string
           format: date-time
           nullable: true
-          description: 当前查看与下载授权同时有效的截止时间。缺任一动作、所有者或目录为空。邀请凭证另计。
+          description: 当前查看与下载授权同时有效且未超过文件保留期限的截止时间。缺任一动作、所有者或目录为空。邀请凭证另计。
         permissions:
           type: array
           items:
@@ -4348,6 +5414,11 @@ components:
       - file
       - expectedCurrentVersionId
       properties:
+        expectedSecurityLevel:
+          allOf:
+          - $ref: '#/components/schemas/SecurityLevel'
+          description: 确认本版密级时必须携带操作人核对过的原密级。原密级已改变返回 VERSION_CHANGED。
+        confirmedSecurityLevel: { $ref: '#/components/schemas/SecurityLevel' }
         file:
           type: string
           format: binary
@@ -4358,6 +5429,11 @@ components:
       required:
       - expectedCurrentVersionId
       properties:
+        expectedSecurityLevel:
+          allOf:
+          - $ref: '#/components/schemas/SecurityLevel'
+          description: 确认本版密级时必须携带操作人核对过的原密级。原密级已改变返回 VERSION_CHANGED。
+        confirmedSecurityLevel: { $ref: '#/components/schemas/SecurityLevel' }
         expectedCurrentVersionId: *id004
         note: *id017
     IntegrityCheck:
@@ -4389,6 +5465,7 @@ components:
         alertId: { type: string, nullable: true }
         expectedSha256: *id018
         actualSha256:
+          description: 本次认证后明文的计算结果。旧记录或未取得可信明文时为空。
           type: string
           pattern: ^[a-f0-9]{64}$
           nullable: true
@@ -4510,6 +5587,10 @@ components:
       properties:
         permissions:
           $ref: '#/components/schemas/AccessPermissions'
+        noticeVersionId:
+          type: string
+          format: uuid
+          description: 仅站内待办发起申请时提交该项所示版本。普通文件入口省略。显式 null、空字符串或非法 UUID 均拒绝。
         reason: &id019
           type: string
           minLength: 1
@@ -4531,6 +5612,8 @@ components:
       - decidedBy
       - aclId
       - grantStatus
+      - proposedPermissions
+      - grantedPermissions
       properties:
         id: *id004
         fileId: *id004
@@ -4545,6 +5628,14 @@ components:
           type: string
           format: date-time
           nullable: true
+        proposedPermissions:
+          type: array
+          description: 待审时申请动作中仍需新增的部分，其余为空数组。
+          items: { type: string, enum: [VIEW, DOWNLOAD] }
+        grantedPermissions:
+          type: array
+          description: 本次批准写入的实际动作，未生成授权时为空数组。
+          items: { type: string, enum: [VIEW, DOWNLOAD] }
         coveredPermissions:
           type: array
           items:
@@ -4598,9 +5689,23 @@ components:
           description: 当前申请对应那一条授权的状态。待审或驳回时为 null，与历史审批状态独立。
     DecisionInput:
       type: object
+      oneOf:
+      - required: [expectedGrantPermissions]
+        properties:
+          decision: { type: string, enum: [APPROVE] }
+      - required: [reason]
+        properties:
+          decision: { type: string, enum: [REJECT] }
+        not:
+          anyOf:
+          - required: [expectedGrantPermissions]
+          - required: [confirmDownloadUntil]
+          - required: [expiresAt]
       required:
       - decision
       properties:
+        expectedGrantPermissions:
+          $ref: '#/components/schemas/AccessPermissions'
         confirmDownloadUntil:
           type: string
           format: date-time
@@ -4623,12 +5728,16 @@ components:
       type: object
       required:
       - fileId
+      - expectedCurrentVersionId
+      - operationId
       - audience
       - inviteeIds
       - permission
       - expiresAt
       properties:
         fileId: *id004
+        expectedCurrentVersionId: { type: string, format: uuid }
+        operationId: { type: string, format: uuid }
         audience:
           type: string
           enum:
@@ -4750,6 +5859,7 @@ components:
         expiresAt:
           type: string
           format: date-time
+          description: 当前可领取截止，不超过文件保留截止。成功领取后的凭证另有更短的有效期。
         remainingClaims:
           type: integer
           nullable: true
@@ -5191,6 +6301,9 @@ components:
       - accessRequestId
       - aclId
       - shareId
+      - fileReviewId
+      - aiReviewId
+      - destructionReviewId
       - subjectId
       - reasonCode
       - permissions
@@ -5308,6 +6421,7 @@ components:
           - BASE_ACCESS
           - REQUEST_PENDING
           - REQUEST_DECIDED
+          - GRANT_SCOPE_CHANGED
           - ALREADY_AUTHORIZED
           - SHARE_EXPIRED
           - SHARE_REVOKED
@@ -5363,6 +6477,9 @@ components:
           type: string
           format: date-time
           nullable: true
+        aiReviewId: { type: string, format: uuid, nullable: true }
+        destructionReviewId: { type: string, format: uuid, nullable: true }
+        fileReviewId: { type: string, format: uuid, nullable: true }
         shareId:
           type: string
           nullable: true
@@ -5406,6 +6523,16 @@ components:
     Alert:
       type: object
       required:
+      - fileId
+      - versionId
+      - checkId
+      - downloadActorId
+      - windowSeconds
+      - downloadCount
+      - reasonCode
+      - latestAt
+      - occurrences
+      - revision
       - id
       - type
       - title
@@ -5438,6 +6565,9 @@ components:
         fileId: *id004
         versionId: *id004
         checkId: { type: string, nullable: true }
+        downloadActorId: { type: string, format: uuid, nullable: true }
+        windowSeconds: { type: integer, nullable: true }
+        downloadCount: { type: integer, nullable: true }
         reasonCode: { type: string }
         latestAt: { type: string, format: date-time }
         occurrences: { type: integer, minimum: 1 }
@@ -5722,6 +6852,7 @@ components:
       - BASE_ACCESS
       - REQUEST_PENDING
       - REQUEST_DECIDED
+      - GRANT_SCOPE_CHANGED
       - ALREADY_AUTHORIZED
       - SHARE_EXPIRED
       - SHARE_REVOKED

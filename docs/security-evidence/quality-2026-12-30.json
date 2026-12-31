@@ -1,0 +1,1292 @@
+{
+  "mode": "full",
+  "startedAt": "2026-12-30T15:40:18+00:00",
+  "backendSha256": "764a4fc722f9bad75990a15eae93f08e705afc7e24a36def64b2655fef22338c",
+  "python": "3.12.12",
+  "steps": [
+    {
+      "name": "contract",
+      "status": "passed",
+      "evidence": {
+        "version": "0.2.28",
+        "total": 93,
+        "implemented": 67,
+        "planned": 26,
+        "refs": 635,
+        "summarySchema": "FileAccessSummary"
+      },
+      "seconds": 0.17
+    },
+    {
+      "name": "architecture",
+      "status": "passed",
+      "evidence": {
+        "permissionEntries": 9,
+        "serviceMethods": 15,
+        "javaSources": 132
+      },
+      "seconds": 0.12
+    },
+    {
+      "name": "unittest-security",
+      "status": "passed",
+      "evidence": {
+        "tests": 8
+      },
+      "seconds": 0.6
+    },
+    {
+      "name": "unittest-runner",
+      "status": "passed",
+      "evidence": {
+        "tests": 10
+      },
+      "seconds": 0.12
+    },
+    {
+      "name": "unittest-scope",
+      "status": "passed",
+      "evidence": {
+        "tests": 7
+      },
+      "seconds": 0.1
+    },
+    {
+      "name": "unittest-observer",
+      "status": "passed",
+      "evidence": {
+        "tests": 6
+      },
+      "seconds": 0.85
+    },
+    {
+      "name": "unittest-guards",
+      "status": "passed",
+      "evidence": {
+        "tests": 21
+      },
+      "seconds": 2.34
+    },
+    {
+      "name": "unittest-antivirus",
+      "status": "passed",
+      "evidence": {
+        "tests": 6
+      },
+      "seconds": 0.09
+    },
+    {
+      "name": "unittest-online",
+      "status": "passed",
+      "evidence": {
+        "tests": 4
+      },
+      "seconds": 0.11
+    },
+    {
+      "name": "unittest-ledger",
+      "status": "passed",
+      "evidence": {
+        "tests": 15
+      },
+      "seconds": 0.23
+    },
+    {
+      "name": "light-java",
+      "status": "passed",
+      "evidence": {
+        "suites": {
+          "ApiEventFilterTests": 4,
+          "HutbKnowledgeServiceTests": 36,
+          "FileAccessSummaryTests": 4,
+          "RolePolicyRulesTests": 4,
+          "FileErrorResponseTests": 7,
+          "HutbKnowledgeStoreTests": 2,
+          "ShareAuthorityTests": 3,
+          "IntervalCoverageTest": 1
+        },
+        "tests": 61
+      },
+      "seconds": 8.88
+    },
+    {
+      "name": "build",
+      "status": "passed",
+      "evidence": {
+        "bundle": "assets/index-B8pXCsb8.js",
+        "sha256": "e34438a3c390bfa71e5edde44c5da76c5ba2f5dc91a6d8d26ee15387ca82feba"
+      },
+      "seconds": 4.22
+    },
+    {
+      "name": "clamav",
+      "status": "passed",
+      "evidence": {
+        "checks": 4,
+        "daily": 28225
+      },
+      "seconds": 2.14
+    },
+    {
+      "name": "upgrade",
+      "status": "passed",
+      "evidence": {
+        "before": 19,
+        "after": 22,
+        "preservedShares": 2,
+        "legacyChecks": [
+          "PENDING",
+          "VERIFIED"
+        ],
+        "retiredChecks": 1,
+        "completionEvents": 1,
+        "retiredReason": "FILE_TRASHED",
+        "cleaned": true
+      },
+      "seconds": 32.44
+    },
+    {
+      "name": "backend",
+      "status": "passed",
+      "evidence": {
+        "mysql": "8.4.13",
+        "apiEventsByStatus": {
+          "200": 10,
+          "400": 3,
+          "401": 2,
+          "403": 4
+        },
+        "regression": {
+          "tests": 301,
+          "requiredMethods": 55,
+          "requiredRuns": 63,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials": 1,
+            "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier": 1,
+            "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs": 1,
+            "RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials": 1,
+            "ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles": 1,
+            "FileWorkflowTests.remainingAccessShowsOnlyMyInvitations": 1,
+            "ContentSecurityTests.enforcesMemberAccessSummaryContract": 1,
+            "ContentSecurityTests.verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges": 1,
+            "ContentSecurityTests.followsOneApplicationFromUploadThroughRevocationAndAudit": 1,
+            "ContentSecurityTests.tracksExactPagesAndVersionForBothReadPaths": 1,
+            "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent": 3,
+            "ContentSecurityTests.restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources": 1,
+            "FileWorkflowTests.verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles": 1,
+            "FileWorkflowTests.concurrentApproversCanIssueOnlyOneGrant": 1,
+            "FileWorkflowTests.approvalWaitsForCommittedReviewerChange": 1,
+            "ContentSecurityTests.approvalReconfirmsChangedScope": 3,
+            "ContentSecurityTests.approvalRequiresExplicitValidScopeButRejectionDoesNot": 1,
+            "IntegrityLifecycleTests.trashEndsPendingChecksBeforeRestore": 1,
+            "IntegrityLifecycleTests.historicalRecheckRepairsOnlyBoundVersion": 1,
+            "IntegrityLifecycleTests.measuresDigestWithoutBackfillingLegacyTasks": 1,
+            "FileWorkflowTests.concurrentUploadsCannotReserveTheSameQuota": 1,
+            "FileWorkflowTests.slowScanDoesNotBlockReplacementOrOverwriteWinner": 1,
+            "FileWorkflowTests.trashUsesOneInstantForGrantExpiry": 1,
+            "FileWorkflowTests.serializesWritersAndCleansUpRollback": 1,
+            "MySqlFoundationTests.versionsStorageEngineAndAuditPrivilegesMatchLocalDesign": 1,
+            "MySqlFoundationTests.writesApprovalAndAuditWithinOneRollbackableTransaction": 1,
+            "ContentSecurityTests.exportsOnlyPermittedAuditColumnsWithAnIndependentCapability": 1,
+            "ContentSecurityTests.limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure": 1,
+            "ApiEventFilterTests.switchesDayAtMidnightAndLimitsColumns": 1,
+            "WorkflowQueriesTests.bindsPunctuationAsTextAndRestrictsQueryOptions": 1,
+            "RevocationRaceTests.exhaustedTicketOnlyEndsWithCommittedReplacement": 1,
+            "RevocationRaceTests.revokeFirstDeniesWaitingDownload": 1,
+            "RevocationRaceTests.downloadFirstRetainsItsAuditedGrant": 1,
+            "RevocationRaceTests.slowPreviewDoesNotBlockAnotherFile": 1,
+            "RevocationRaceTests.independentInvitationSurvivesDirectRevoke": 1,
+            "FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads": 1,
+            "ShareAuthorityTests.contiguousGrantsPreserveEarlierInvitations": 1,
+            "ShareAuthorityTests.interruptedGrantsEndEarlierInvitations": 1,
+            "IntervalCoverageTest.exhaustiveHistoriesMatchPointwiseReference": 1,
+            "ContentSecurityTests.shareConfirmationAndReceiptUseOnlyOwnOperation": 1,
+            "ShareCreationTests.shareChecksAuthorityAndVersionBeforeWriting": 1,
+            "ShareCreationTests.sameOperationCreatesOnlyOneInvitationAndNeverReplaysLink": 1,
+            "ShareCreationTests.filteredPagesMatchListingsAcrossOwnershipChanges": 1,
+            "FileWorkflowTests.creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap": 1,
+            "FileWorkflowTests.roleGrantChangesTakeEffectAndDoNotReviveOldShares": 1,
+            "ContentSecurityTests.versionsKeepDirectRightsButRetireInvitationsAndPendingWork": 1,
+            "ContentSecurityTests.independentGrantClosesOriginalAndKeepsInvitationIndependent": 1,
+            "FileWorkflowTests.removedMemberCannotReceiveInFlightAnswer": 1,
+            "FileWorkflowTests.unpublishedSourceDiscardsInFlightCitations": 1,
+            "HutbKnowledgeServiceTests.cannotReturnASourceOutsideTheReadableSnapshots": 1,
+            "HutbKnowledgeServiceTests.changedSourceStopsTheModelBeforePublicationRecheck": 1,
+            "FileWorkflowTests.clamAvBlocksTestMarkerWithoutChangingStorageOrVersion": 1,
+            "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused": 2,
+            "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples": 4,
+            "LocalTextClassificationTests.acceptsOnlyOneCompleteBoundedLabel": 1
+          }
+        },
+        "https": {
+          "tests": 5,
+          "requiredMethods": 5,
+          "requiredRuns": 5,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SecurityTransportDrill.deliversOnlyThroughTrustedHttps": 1,
+            "SecurityTransportDrill.demoAccountsAndSessionsKeepOnlyProtectedValues": 1,
+            "SecurityTransportDrill.matchesDownloadResultsToBusinessAuditAcrossRevocation": 1,
+            "SecurityTransportDrill.onlyConfiguredFixtureIdentifiersAreAccepted": 1,
+            "SecurityTransportDrill.peopleProjectionExposesOnlyThreeRequiredFields": 1
+          }
+        }
+      },
+      "seconds": 79.86
+    },
+    {
+      "name": "scan-examples",
+      "status": "passed",
+      "evidence": {
+        "methods": 2,
+        "cleaned": true
+      },
+      "seconds": 28.95
+    },
+    {
+      "name": "scan-transport",
+      "status": "passed",
+      "evidence": {
+        "methods": 1,
+        "cleaned": true
+      },
+      "seconds": 26.68
+    },
+    {
+      "name": "examples",
+      "status": "passed",
+      "evidence": {
+        "methods": 6,
+        "cleaned": true,
+        "operations": {
+          "changeHutbReadMembership": {
+            "200": 2,
+            "403": 1
+          },
+          "changePassword": {
+            "204": 1,
+            "400": 1,
+            "401": 1
+          },
+          "createAcl": {
+            "201": 1
+          },
+          "createFolder": {
+            "403": 1
+          },
+          "createShare": {
+            "201": 1,
+            "403": 1
+          },
+          "decideAccessRequest": {
+            "403": 1
+          },
+          "deleteAcl": {
+            "204": 1,
+            "403": 1
+          },
+          "getAccessRequest": {
+            "200": 2,
+            "404": 1
+          },
+          "getAlert": {
+            "403": 1
+          },
+          "getAuditSummary": {
+            "200": 1,
+            "403": 1
+          },
+          "getFileCapabilities": {
+            "200": 1,
+            "401": 1
+          },
+          "getProfile": {
+            "200": 3
+          },
+          "getShare": {
+            "200": 2,
+            "404": 1
+          },
+          "inspectShareLink": {
+            "200": 1,
+            "410": 1
+          },
+          "listAcl": {
+            "200": 1,
+            "403": 1
+          },
+          "listDirectoryUsers": {
+            "403": 1
+          },
+          "listHutbManagement": {
+            "200": 1
+          },
+          "listKnowledgeBases": {
+            "200": 1,
+            "401": 1
+          },
+          "listReadableKnowledgeTopics": {
+            "200": 1
+          },
+          "listShares": {
+            "200": 1,
+            "403": 1
+          },
+          "listTrash": {
+            "403": 1
+          },
+          "loadLocalClassificationFixture": {
+            "404": 1
+          },
+          "publishHutbSourceVersion": {
+            "200": 1,
+            "403": 1
+          },
+          "redeemShareLink": {
+            "403": 1,
+            "410": 1
+          },
+          "requestAccess": {
+            "201": 1,
+            "404": 1
+          },
+          "revokeShare": {
+            "204": 1,
+            "404": 1
+          },
+          "revokeShareInvitation": {
+            "204": 1,
+            "404": 1
+          },
+          "searchCampusWebPages": {
+            "200": 1,
+            "404": 1
+          },
+          "setFavorite": {
+            "204": 1,
+            "403": 2
+          },
+          "suggestFileClassification": {
+            "404": 1
+          },
+          "summarizeCampusWebPages": {
+            "200": 1,
+            "404": 1
+          },
+          "syncHutbCorpus": {
+            "200": 2,
+            "403": 1
+          },
+          "trashFile": {
+            "204": 1
+          },
+          "uploadFile": {
+            "201": 2
+          }
+        }
+      },
+      "seconds": 30.75
+    },
+    {
+      "name": "privacy",
+      "status": "passed",
+      "evidence": {
+        "tests": 12
+      },
+      "seconds": 0.05
+    },
+    {
+      "name": "operations",
+      "status": "passed",
+      "evidence": {
+        "tests": 19
+      },
+      "seconds": 0.55
+    },
+    {
+      "name": "mock-file-workspace",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 5
+      },
+      "seconds": 17.67
+    },
+    {
+      "name": "mock-sharing-knowledge",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 4
+      },
+      "seconds": 7.06
+    },
+    {
+      "name": "mock-workspace-boundaries",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 4.94
+    },
+    {
+      "name": "mock-role-workspaces",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 6
+      },
+      "seconds": 8.04
+    },
+    {
+      "name": "mock-homepage",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 3.41
+    },
+    {
+      "name": "mock-upload-classification",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "tests": 47
+      },
+      "seconds": 20.54
+    },
+    {
+      "name": "mock-xlsx-comparison",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 3.86
+    },
+    {
+      "name": "mock-share-confirmation",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 19.42
+    },
+    {
+      "name": "mock-history-check",
+      "status": "passed",
+      "evidence": {
+        "controlled": true,
+        "markers": 1
+      },
+      "seconds": 4.27
+    },
+    {
+      "name": "workspace",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "prepare",
+          "verify"
+        ]
+      },
+      "seconds": 59.54
+    },
+    {
+      "name": "catalog",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "catalog",
+          "knowledge"
+        ]
+      },
+      "seconds": 31.73
+    },
+    {
+      "name": "model",
+      "status": "passed",
+      "evidence": {
+        "mysql": "8.4.13",
+        "apiEventsByStatus": {
+          "200": 10,
+          "400": 3,
+          "401": 2,
+          "403": 4
+        },
+        "regression": {
+          "tests": 301,
+          "requiredMethods": 55,
+          "requiredRuns": 63,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "RolePolicyHttpTests.requiresSameOriginChallengeAndConsumesItBeforeCheckingCredentials": 1,
+            "RolePolicyHttpTests.usernameAndEmailResolveTheSameAccountAndRequireOneIdentifier": 1,
+            "LoginCaptchasTests.expiryIncludesTheDeadlineAndRefreshesRemainIndependentAcrossTabs": 1,
+            "RolePolicyHttpTests.protectsCookieOperationsAndRotatesRefreshCredentials": 1,
+            "ContentSecurityTests.managesPersonalFoldersWithoutLeakingParentsOrNeighboringFiles": 1,
+            "FileWorkflowTests.remainingAccessShowsOnlyMyInvitations": 1,
+            "ContentSecurityTests.enforcesMemberAccessSummaryContract": 1,
+            "ContentSecurityTests.verifiesEachContentRouteAndItsAuditBeforeAndAfterPermissionChanges": 1,
+            "ContentSecurityTests.followsOneApplicationFromUploadThroughRevocationAndAudit": 1,
+            "ContentSecurityTests.tracksExactPagesAndVersionForBothReadPaths": 1,
+            "ContentSecurityTests.staleIdentityCannotReadEvenOwnedContent": 3,
+            "ContentSecurityTests.restoresOnlyMissingViewAfterSeparateApprovalAndTracksBothSources": 1,
+            "FileWorkflowTests.verifiesAuthorizationExpiryRevocationAndAuditWithSyntheticFiles": 1,
+            "FileWorkflowTests.concurrentApproversCanIssueOnlyOneGrant": 1,
+            "FileWorkflowTests.approvalWaitsForCommittedReviewerChange": 1,
+            "ContentSecurityTests.approvalReconfirmsChangedScope": 3,
+            "ContentSecurityTests.approvalRequiresExplicitValidScopeButRejectionDoesNot": 1,
+            "IntegrityLifecycleTests.trashEndsPendingChecksBeforeRestore": 1,
+            "IntegrityLifecycleTests.historicalRecheckRepairsOnlyBoundVersion": 1,
+            "IntegrityLifecycleTests.measuresDigestWithoutBackfillingLegacyTasks": 1,
+            "FileWorkflowTests.concurrentUploadsCannotReserveTheSameQuota": 1,
+            "FileWorkflowTests.slowScanDoesNotBlockReplacementOrOverwriteWinner": 1,
+            "FileWorkflowTests.trashUsesOneInstantForGrantExpiry": 1,
+            "FileWorkflowTests.serializesWritersAndCleansUpRollback": 1,
+            "MySqlFoundationTests.versionsStorageEngineAndAuditPrivilegesMatchLocalDesign": 1,
+            "MySqlFoundationTests.writesApprovalAndAuditWithinOneRollbackableTransaction": 1,
+            "ContentSecurityTests.exportsOnlyPermittedAuditColumnsWithAnIndependentCapability": 1,
+            "ContentSecurityTests.limitsAuditExportWithoutSilentlyTruncatingOrReturningAttachmentsOnFailure": 1,
+            "ApiEventFilterTests.switchesDayAtMidnightAndLimitsColumns": 1,
+            "WorkflowQueriesTests.bindsPunctuationAsTextAndRestrictsQueryOptions": 1,
+            "RevocationRaceTests.exhaustedTicketOnlyEndsWithCommittedReplacement": 1,
+            "RevocationRaceTests.revokeFirstDeniesWaitingDownload": 1,
+            "RevocationRaceTests.downloadFirstRetainsItsAuditedGrant": 1,
+            "RevocationRaceTests.slowPreviewDoesNotBlockAnotherFile": 1,
+            "RevocationRaceTests.independentInvitationSurvivesDirectRevoke": 1,
+            "FileWorkflowTests.measuresCommittedRevocationsAndComparesHistoryReads": 1,
+            "ShareAuthorityTests.contiguousGrantsPreserveEarlierInvitations": 1,
+            "ShareAuthorityTests.interruptedGrantsEndEarlierInvitations": 1,
+            "IntervalCoverageTest.exhaustiveHistoriesMatchPointwiseReference": 1,
+            "ContentSecurityTests.shareConfirmationAndReceiptUseOnlyOwnOperation": 1,
+            "ShareCreationTests.shareChecksAuthorityAndVersionBeforeWriting": 1,
+            "ShareCreationTests.sameOperationCreatesOnlyOneInvitationAndNeverReplaysLink": 1,
+            "ShareCreationTests.filteredPagesMatchListingsAcrossOwnershipChanges": 1,
+            "FileWorkflowTests.creatorKeepsOverlappingPermissionsButCannotRestoreSharesAfterAnAuthorityGap": 1,
+            "FileWorkflowTests.roleGrantChangesTakeEffectAndDoNotReviveOldShares": 1,
+            "ContentSecurityTests.versionsKeepDirectRightsButRetireInvitationsAndPendingWork": 1,
+            "ContentSecurityTests.independentGrantClosesOriginalAndKeepsInvitationIndependent": 1,
+            "FileWorkflowTests.removedMemberCannotReceiveInFlightAnswer": 1,
+            "FileWorkflowTests.unpublishedSourceDiscardsInFlightCitations": 1,
+            "HutbKnowledgeServiceTests.cannotReturnASourceOutsideTheReadableSnapshots": 1,
+            "HutbKnowledgeServiceTests.changedSourceStopsTheModelBeforePublicationRecheck": 1,
+            "FileWorkflowTests.clamAvBlocksTestMarkerWithoutChangingStorageOrVersion": 1,
+            "EncryptedStorageCoverageTests.emptyAndOversizedTextAreRefused": 2,
+            "ClassificationPolicyTests.recordsOnlyTheConfirmedLevelAcrossFourSamples": 4,
+            "LocalTextClassificationTests.acceptsOnlyOneCompleteBoundedLabel": 1
+          }
+        },
+        "https": {
+          "tests": 5,
+          "requiredMethods": 5,
+          "requiredRuns": 5,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "executed": {
+            "SecurityTransportDrill.deliversOnlyThroughTrustedHttps": 1,
+            "SecurityTransportDrill.demoAccountsAndSessionsKeepOnlyProtectedValues": 1,
+            "SecurityTransportDrill.matchesDownloadResultsToBusinessAuditAcrossRevocation": 1,
+            "SecurityTransportDrill.onlyConfiguredFixtureIdentifiersAreAccepted": 1,
+            "SecurityTransportDrill.peopleProjectionExposesOnlyThreeRequiredFields": 1
+          }
+        }
+      },
+      "seconds": 73.62
+    },
+    {
+      "name": "classification",
+      "status": "passed",
+      "evidence": {
+        "phases": [
+          "prepare",
+          "verify"
+        ]
+      },
+      "seconds": 37.44
+    },
+    {
+      "name": "flow",
+      "status": "passed",
+      "evidence": {
+        "logout": 5,
+        "audit": 22,
+        "approvals": 2
+      },
+      "seconds": 43.6
+    },
+    {
+      "name": "restore",
+      "status": "passed",
+      "evidence": {
+        "cleaned": true
+      },
+      "seconds": 37.48
+    },
+    {
+      "name": "online",
+      "status": "passed",
+      "evidence": {
+        "restoredVersions": 13,
+        "historicalEvents": 17,
+        "excludedLaterVersions": 34,
+        "revokedDownload": "403 ACL_REVOKED"
+      },
+      "seconds": 32.46
+    },
+    {
+      "name": "journey",
+      "status": "passed",
+      "evidence": {
+        "steps": 26,
+        "routes": 5,
+        "audit": 68,
+        "cleaned": true,
+        "operations": {
+          "loadLocalClassificationFixture": {
+            "200": 1
+          },
+          "suggestFileClassification": {
+            "200": 1
+          }
+        }
+      },
+      "seconds": 71.47
+    },
+    {
+      "name": "observer",
+      "status": "passed",
+      "evidence": {
+        "accessSummary": {
+          "200": 3,
+          "400": 2,
+          "401": 1,
+          "403": 1,
+          "404": 1
+        },
+        "playwright": "1.65.2",
+        "cleaned": true,
+        "operations": {
+          "createLoginCaptcha": {
+            "200": 15,
+            "403": 2
+          },
+          "getProfile": {
+            "200": 73,
+            "401": 5
+          },
+          "listAuditEvents": {
+            "200": 32,
+            "403": 2
+          },
+          "listWorkspaceRolePolicies": {
+            "200": 3,
+            "401": 1,
+            "403": 1
+          },
+          "login": {
+            "200": 12,
+            "400": 4,
+            "401": 1
+          },
+          "logout": {
+            "204": 1,
+            "403": 2
+          },
+          "previewWorkspaceRolePolicy": {
+            "200": 14,
+            "400": 1,
+            "403": 2,
+            "409": 1
+          },
+          "refreshSession": {
+            "200": 26,
+            "401": 2,
+            "403": 2
+          },
+          "saveWorkspaceRolePolicy": {
+            "200": 11,
+            "400": 3,
+            "403": 2,
+            "409": 4
+          },
+          "createAcl": {
+            "201": 8,
+            "400": 2,
+            "403": 1,
+            "409": 2,
+            "422": 1
+          },
+          "createFolder": {
+            "201": 6,
+            "409": 1
+          },
+          "createShare": {
+            "201": 4,
+            "400": 2,
+            "403": 1,
+            "409": 2
+          },
+          "decideAccessRequest": {
+            "200": 9,
+            "400": 6,
+            "409": 6,
+            "422": 1
+          },
+          "downloadFile": {
+            "400": 1,
+            "403": 7,
+            "404": 8,
+            "409": 1,
+            "200": 3
+          },
+          "downloadVersion": {
+            "403": 2,
+            "404": 1,
+            "200": 3
+          },
+          "exportAuditEvents": {
+            "400": 2,
+            "403": 2,
+            "200": 1
+          },
+          "folderPath": {
+            "200": 6,
+            "404": 1
+          },
+          "getAccessRequest": {
+            "200": 13
+          },
+          "getAlert": {
+            "200": 1
+          },
+          "getDashboard": {
+            "200": 47,
+            "400": 1,
+            "403": 1
+          },
+          "getFile": {
+            "200": 40,
+            "400": 1,
+            "403": 7,
+            "404": 8,
+            "409": 1
+          },
+          "getFileAccessSummary": {
+            "200": 8,
+            "400": 2,
+            "401": 1,
+            "403": 1,
+            "404": 1
+          },
+          "getFileCapabilities": {
+            "200": 19
+          },
+          "getIntegrityCheck": {
+            "200": 4,
+            "404": 1
+          },
+          "getWorkspaceSummary": {
+            "200": 17,
+            "400": 1,
+            "403": 2
+          },
+          "listAccessRequests": {
+            "200": 37,
+            "400": 8,
+            "403": 2
+          },
+          "listAcl": {
+            "200": 21
+          },
+          "listAlerts": {
+            "200": 1,
+            "403": 1
+          },
+          "listDirectoryUsers": {
+            "200": 15
+          },
+          "listFiles": {
+            "200": 29,
+            "404": 1
+          },
+          "listShares": {
+            "200": 6,
+            "400": 1
+          },
+          "listTrash": {
+            "200": 4
+          },
+          "listVersions": {
+            "200": 5,
+            "403": 1,
+            "404": 1
+          },
+          "previewFile": {
+            "400": 1,
+            "403": 2,
+            "404": 2,
+            "409": 1,
+            "503": 2,
+            "200": 11
+          },
+          "previewSharedFile": {
+            "503": 1,
+            "200": 6,
+            "403": 1,
+            "410": 1
+          },
+          "requestAccess": {
+            "201": 7,
+            "409": 1
+          },
+          "restoreTrash": {
+            "200": 2,
+            "404": 1,
+            "409": 2
+          },
+          "restoreVersion": {
+            "201": 2,
+            "404": 1
+          },
+          "startIntegrityCheck": {
+            "202": 5,
+            "403": 2
+          },
+          "trashFile": {
+            "404": 1,
+            "409": 1,
+            "204": 1
+          },
+          "updateAlert": {
+            "200": 1,
+            "403": 1,
+            "409": 2
+          },
+          "updateFile": {
+            "200": 2,
+            "400": 1,
+            "404": 1,
+            "409": 3,
+            "422": 1
+          },
+          "uploadFile": {
+            "201": 9,
+            "404": 1,
+            "409": 1
+          },
+          "uploadVersion": {
+            "201": 4,
+            "404": 1,
+            "409": 1
+          },
+          "withdrawAccessRequest": {
+            "200": 1,
+            "404": 1,
+            "409": 1
+          },
+          "deleteAcl": {
+            "204": 3
+          },
+          "downloadSharedFile": {
+            "200": 1,
+            "410": 1
+          },
+          "getAuditSummary": {
+            "200": 1
+          },
+          "getShare": {
+            "200": 4
+          },
+          "inspectShareLink": {
+            "200": 4,
+            "403": 2,
+            "410": 1
+          },
+          "listKnowledgeBases": {
+            "200": 57
+          },
+          "redeemShareLink": {
+            "201": 4
+          },
+          "revokeShare": {
+            "204": 1
+          },
+          "revokeShareInvitation": {
+            "204": 2
+          },
+          "setFavorite": {
+            "204": 1
+          },
+          "listReadableKnowledgeTopics": {
+            "200": 4,
+            "404": 5
+          },
+          "askKnowledgeQuestion": {
+            "200": 1,
+            "404": 1
+          },
+          "changeHutbReadMembership": {
+            "200": 1
+          },
+          "getHutbKnowledgeSource": {
+            "200": 1,
+            "404": 3
+          },
+          "listHutbManagement": {
+            "200": 2,
+            "403": 3
+          }
+        }
+      },
+      "seconds": 137.57
+    }
+  ],
+  "inputsSha256": "dd7cd1abd95d595b117be7457be29151a36ae5ca85dcc6effaa9f8f6ead3328d",
+  "operationCoverage": {
+    "implemented": 67,
+    "both": 67
+  },
+  "status": "passed",
+  "completedAt": "2026-12-30T15:48:13+00:00",
+  "additionalEvidence": {
+    "lifecycleMeasurement": {
+      "backendSha256": "764a4fc722f9bad75990a15eae93f08e705afc7e24a36def64b2655fef22338c",
+      "mysql": "8.4.13",
+      "LifecycleScaleDrill": {
+        "LifecycleScaleDrill.measuresReplacementAndChecksRetirement": 1
+      },
+      "RevocationRaceTests": {
+        "RevocationRaceTests.slowPreviewDoesNotBlockAnotherFile": 1,
+        "RevocationRaceTests.revokeFirstDeniesWaitingDownload": 1,
+        "RevocationRaceTests.independentInvitationSurvivesDirectRevoke": 1,
+        "RevocationRaceTests.downloadFirstRetainsItsAuditedGrant": 1,
+        "RevocationRaceTests.exhaustedTicketOnlyEndsWithCommittedReplacement": 1
+      },
+      "scale": {
+        "100": {
+          "upload": {
+            "medianMs": 18.353,
+            "p95Ms": 27.185,
+            "samplesNs": [
+              21776625,
+              16060750,
+              19050083,
+              18808125,
+              21031250,
+              20224709,
+              25209333,
+              14688625,
+              16452917,
+              31765084,
+              17702917,
+              24580917,
+              23316458,
+              27184708,
+              17225500,
+              17898625,
+              14576917,
+              17774583,
+              16725625,
+              15272541
+            ]
+          },
+          "activeLastPage": {
+            "medianMs": 5.441,
+            "p95Ms": 10.216,
+            "samplesNs": [
+              5928458,
+              5320166,
+              6327875,
+              5408292,
+              5305042,
+              5500666,
+              5656750,
+              4967541,
+              4596042,
+              30261542,
+              4576791,
+              10216125,
+              4216250,
+              10110666,
+              6072375,
+              5473584,
+              5184792,
+              4737125,
+              5606583,
+              5156416
+            ]
+          },
+          "uploadQuestions": 18,
+          "trashQuestions": 14,
+          "revokeElapsedMs": 20.63,
+          "innodbRowLockMs": 14
+        },
+        "1000": {
+          "upload": {
+            "medianMs": 35.562,
+            "p95Ms": 40.2,
+            "samplesNs": [
+              33453209,
+              33178792,
+              36186958,
+              34459625,
+              35060083,
+              34247625,
+              40051500,
+              34231250,
+              36859250,
+              40130041,
+              40929125,
+              35293750,
+              36637584,
+              35717542,
+              34191167,
+              40199958,
+              37682416,
+              39852750,
+              35405584,
+              35121125
+            ]
+          },
+          "activeLastPage": {
+            "medianMs": 5.881,
+            "p95Ms": 7.551,
+            "samplesNs": [
+              6137250,
+              6946666,
+              6110625,
+              5837750,
+              6651542,
+              5617875,
+              5431000,
+              5389375,
+              8189250,
+              6503000,
+              6777625,
+              5924417,
+              5751458,
+              6658875,
+              5592125,
+              5772291,
+              7550750,
+              5663000,
+              5560750,
+              5585292
+            ]
+          },
+          "uploadQuestions": 18,
+          "trashQuestions": 14,
+          "revokeElapsedMs": 36.339,
+          "innodbRowLockMs": 32
+        },
+        "10000": {
+          "upload": {
+            "medianMs": 258.164,
+            "p95Ms": 338.002,
+            "samplesNs": [
+              271499291,
+              226357750,
+              230258833,
+              236107416,
+              246083500,
+              254229375,
+              257868792,
+              244325875,
+              324253958,
+              242937667,
+              258459833,
+              246013041,
+              261087459,
+              360356125,
+              270169333,
+              338002208,
+              257334417,
+              261034459,
+              293487959,
+              269362791
+            ]
+          },
+          "activeLastPage": {
+            "medianMs": 28.132,
+            "p95Ms": 30.247,
+            "samplesNs": [
+              29508334,
+              28383209,
+              29036834,
+              27967125,
+              27145333,
+              28702667,
+              28209000,
+              26645875,
+              28055125,
+              30247500,
+              27763042,
+              26570958,
+              26053583,
+              25357917,
+              29407208,
+              28675292,
+              29226000,
+              27084167,
+              32692458,
+              26669959
+            ]
+          },
+          "uploadQuestions": 18,
+          "trashQuestions": 14,
+          "revokeElapsedMs": 258.492,
+          "innodbRowLockMs": 251
+        }
+      },
+      "race": {
+        "REVOKE_FIRST": {
+          "innodbRowLockMs": 5
+        },
+        "READ_FIRST": {
+          "innodbRowLockMs": 6
+        },
+        "SLOW_PREVIEW": {
+          "innodbRowLockMs": 217,
+          "otherFileRevokeMs": 11.715
+        }
+      }
+    },
+    "quickRun": {
+      "mode": "quick",
+      "startedAt": "2026-12-30T15:46:29+00:00",
+      "backendSha256": "764a4fc722f9bad75990a15eae93f08e705afc7e24a36def64b2655fef22338c",
+      "python": "3.12.12",
+      "steps": [
+        {
+          "name": "contract",
+          "status": "passed",
+          "evidence": {
+            "version": "0.2.28",
+            "total": 93,
+            "implemented": 67,
+            "planned": 26,
+            "refs": 635,
+            "summarySchema": "FileAccessSummary"
+          },
+          "seconds": 0.14
+        },
+        {
+          "name": "architecture",
+          "status": "passed",
+          "evidence": {
+            "permissionEntries": 9,
+            "serviceMethods": 15,
+            "javaSources": 132
+          },
+          "seconds": 0.11
+        },
+        {
+          "name": "unittest-security",
+          "status": "passed",
+          "evidence": {
+            "tests": 8
+          },
+          "seconds": 0.42
+        },
+        {
+          "name": "unittest-runner",
+          "status": "passed",
+          "evidence": {
+            "tests": 10
+          },
+          "seconds": 0.09
+        },
+        {
+          "name": "unittest-scope",
+          "status": "passed",
+          "evidence": {
+            "tests": 7
+          },
+          "seconds": 0.09
+        },
+        {
+          "name": "unittest-observer",
+          "status": "passed",
+          "evidence": {
+            "tests": 6
+          },
+          "seconds": 0.8
+        },
+        {
+          "name": "unittest-guards",
+          "status": "passed",
+          "evidence": {
+            "tests": 21
+          },
+          "seconds": 2.12
+        },
+        {
+          "name": "unittest-antivirus",
+          "status": "passed",
+          "evidence": {
+            "tests": 6
+          },
+          "seconds": 0.08
+        },
+        {
+          "name": "unittest-online",
+          "status": "passed",
+          "evidence": {
+            "tests": 4
+          },
+          "seconds": 0.1
+        },
+        {
+          "name": "unittest-ledger",
+          "status": "passed",
+          "evidence": {
+            "tests": 15
+          },
+          "seconds": 0.2
+        },
+        {
+          "name": "light-java",
+          "status": "passed",
+          "evidence": {
+            "suites": {
+              "ApiEventFilterTests": 4,
+              "HutbKnowledgeServiceTests": 36,
+              "FileAccessSummaryTests": 4,
+              "RolePolicyRulesTests": 4,
+              "FileErrorResponseTests": 7,
+              "HutbKnowledgeStoreTests": 2,
+              "ShareAuthorityTests": 3,
+              "IntervalCoverageTest": 1
+            },
+            "tests": 61
+          },
+          "seconds": 5.91
+        },
+        {
+          "name": "build",
+          "status": "passed",
+          "evidence": {
+            "bundle": "assets/index-B8pXCsb8.js",
+            "sha256": "e34438a3c390bfa71e5edde44c5da76c5ba2f5dc91a6d8d26ee15387ca82feba"
+          },
+          "seconds": 3.09
+        }
+      ],
+      "inputsSha256": "b69d1b016731780a00ad9f30507bba47ca209c37c9bd7f7622b49037e053c232",
+      "status": "passed",
+      "completedAt": "2026-12-30T15:46:42+00:00"
+    }
+  }
+}

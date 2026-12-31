@@ -30,9 +30,10 @@ public interface RolePolicyService {
             String impactKey          // 只在确认时提交，预览时为空
     ) {}
 
-    /** 只向管理者提供去重人数和影响汇总，不披露成员身份、分享编号或文件元数据。 */
+    /** 只向管理者提供去重人数和影响汇总。云端待审申请、已生效许可与站内分享分别计数，不披露成员或文件清单。 */
     record Impact(int accounts, int changedAccounts, int menuChanges, Map<String,Integer> gained,
-                  Map<String,Integer> lost, int endingShares, String impactKey) {}
+                  Map<String,Integer> lost, int endingShares, int endingShareReviews,
+                  int endingAiRequests, int endingAiApprovals, String impactKey) {}
 
     /** 一个角色当前生效的配置，用于表单回显和保存后刷新。 */
     record Role(

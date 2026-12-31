@@ -74,11 +74,18 @@ public final class ShareAuthority {
     public void afterAuthorityChange(RequestContext call, UUID file, UUID owner, UUID subject,
                                      UUID changedAcl, LocalDateTime now) {
         var shares = grants.activeShares(file, subject, now);
-        if (shares.isEmpty()) return;
+        var proposals=grants.proposals(file,subject,now);
+        if (shares.isEmpty() && proposals.isEmpty()) return;
         // 文件锁内，这批分享属于同一创建人。终止分享不改变直接授权，只在本次调用复用历史。
         boolean enabled = canWorkWithFiles(subject);
         boolean isOwner = subject.equals(owner);
         List<ShareInterval> history = enabled && !isOwner ? grants.history(file, subject) : List.of();
+        // 未批准的机密分享同样依赖提交后的连续权限，但终止审批单不会误记为撤回了一条正式分享。
+        for (var proposal:proposals) {
+            if (!enabled || (!isOwner && !covered(history,proposal.download(),proposal.created(),now))) {
+                grants.closeProposal(call,proposal.id(),now);
+            }
+        }
         for (var share : shares) {
             // 不能复用判定本身。创建时间可能位于中断的两侧，下载还要多核对一项权限。
             if (!enabled || (!isOwner && !covered(history, share.download(), share.created(), now))) {

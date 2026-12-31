@@ -1,10 +1,50 @@
 """统一入口负例。直接构造子进程返回值，不访问数据库或依赖网络。"""
 import json
+from pathlib import Path
+import shutil
+import tempfile
 import subprocess
 import unittest
 from unittest.mock import patch
 
 import verify
+
+
+class InstanceSelectionTests(unittest.TestCase):
+    """只在临时目录放入占位文件，检查普通入口、既有企业实例与隔离验证的选择顺序。"""
+
+    def test_primary_does_not_capture_an_ephemeral_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            script = root / "backend/local/mysql/instance.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(Path(__file__).parent / "mysql/instance.sh", script)
+            state = root / "backend/.local/enterprise"
+            (state / "https").mkdir(parents=True)
+            (state / "files").mkdir()
+            command = ('set -eu; source "$1"; '
+                       'echo "${MIYU_COMPOSE_PROJECT:-default}|${MIYU_DB_PORT:-default}|'
+                       '${MIYU_FILE_STORAGE_DIRECTORY:-default}|${MIYU_SEED_DEMO_ACCOUNTS:-default}"')
+
+            def select(**env):
+                return subprocess.run(["/bin/bash", "-c", command, "probe", str(script)],
+                                      env=dict(PATH="/bin:/usr/bin", **env), text=True, capture_output=True)
+
+            self.assertEqual(select().stdout.strip(), "default|default|default|default")
+            (state.parent / "enterprise.primary").touch()
+            self.assertNotEqual(select().returncode, 0)
+            # 即使主库需要修复，也不能改变合成演练的随机库名和端口。
+            isolated = select(MIYU_COMPOSE_PROJECT="miyu-recovery-probe", MIYU_DB_PORT="0",
+                              MIYU_LOCAL_STATE_DIRECTORY=str(root / "independent"))
+            self.assertEqual(isolated.stdout.strip(), "miyu-recovery-probe|0|default|default")
+            for name in ["mysql.env", "https/runtime.env", "https/demo.env", "https/ca.pem",
+                         "https/server.pem", "https/server.key"]:
+                (state / name).write_text("placeholder")
+            self.assertEqual(select().stdout.strip(), f"miyu-enterprise|15406|{state}/files|false")
+            self.assertNotEqual(select(MIYU_DB_PORT="13306").returncode, 0)
+            self.assertNotEqual(select(MIYU_COMPOSE_PROJECT="miyu-local").returncode, 0)
+            (state / "https/runtime.env").unlink()
+            self.assertNotEqual(select().returncode, 0)
 
 
 class RunnerTests(unittest.TestCase):
@@ -45,7 +85,26 @@ class RunnerTests(unittest.TestCase):
         for group in verify.MODES:
             self.assertTrue({s.name for s in verify.plan(group)}.issubset(names))
         self.assertTrue({"backend", "workspace", "catalog", "model", "flow", "journey", "online",
-                         "observer", "scan-transport", "mock-xlsx-comparison"}.issubset(names))
+                         "observer", "scan-transport", "mock-xlsx-comparison",
+                         "mock-share-confirmation", "mock-history-check", "mock-request-notices", "upgrade",
+                         "mock-level-advice", "mock-audit-reviews", "mock-file-reviews", "mock-governance",
+                         "mock-invitations", "level-evaluation", "minio", "gateway", "gateway-minio",
+                         "enterprise-browser", "unittest-launch", "unittest-enterprise", "hybrid",
+                         "dify-lifecycle", "enterprise-cold", "mock-enterprise-search", "mock-disposal", "mock-ai-reviews"}.issubset(names))
+
+    def test_cold_start_must_enable_the_second_workflow_and_clean_it(self):
+        def prove(dify, cleaned, accounts=5):
+            obj = dict(phases=[dict(dify=value, asset=True, guest=401, health="UP", store=True)
+                               for value in (False, dify)], reused=True, enterpriseAccounts=accounts, cleaned=cleaned,
+                       repeatedEntry=verify.sys.platform == "darwin")
+            return verify.proof("enterprise-cold", subprocess.CompletedProcess([], 0, json.dumps(obj).encode(), b""))
+
+        self.assertTrue(prove(True, True)["cleaned"])
+        with self.assertRaises(ValueError):
+            prove(True, True, 4)
+        for dify, cleaned in [(False, True), (True, False), (1, True)]:
+            with self.assertRaises(ValueError):
+                prove(dify, cleaned)
 
     def test_quick_has_no_service_dependency(self):
         self.assertFalse(any(set(s.needs) & {"docker", "clam", "model", "firefox"}
@@ -77,9 +136,12 @@ class RunnerTests(unittest.TestCase):
         # 子脚本异常地以零退出时，失败文案、首个子场景或空统计都不能替代整轮证据。
         for name, output in (
                 ("mock-homepage", "未通过"),
+                ("mock-request-notices", "站内交接分页与输入核对通过"),
                 ("mock-sharing-knowledge", "分享控件通过：第一项"),
                 ("mock-role-workspaces", "HTTP 五岗位预览、图表切换和健康检查通过"),
                 ("workspace", "失败 prepare\n失败 verify"),
+                ("enterprise-browser", "企业协作演练未通过 enterprise"),
+                ("mock-invitations", "未通过站内邀请与机密审批通过"),
                 ("architecture", '{"javaSources":0,"serviceMethods":0,"permissionEntries":0}')):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 verify.proof(name, subprocess.CompletedProcess([], 0, output.encode(), b""))
@@ -87,6 +149,7 @@ class RunnerTests(unittest.TestCase):
     def test_expected_markers(self):
         for name, output in (("catalog", "校园目录通过 catalog\n校园目录通过 knowledge"),
                              ("workspace", "工作台演练通过 prepare\n工作台演练通过 verify"),
+                             ("mock-request-notices", "站内交接分页与输入核对通过\n站内交接冲突与结果核对通过"),
                              ("mock-xlsx-comparison", "Firefox 表格核对通过。")):
             with self.subTest(name=name):
                 self.assertTrue(verify.proof(name, subprocess.CompletedProcess([], 0, output.encode(), b"")))

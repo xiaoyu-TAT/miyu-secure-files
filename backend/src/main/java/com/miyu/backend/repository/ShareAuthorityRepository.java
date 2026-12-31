@@ -22,9 +22,17 @@ import org.springframework.stereotype.Repository;
 @Profile("mysql")
 public class ShareAuthorityRepository {
     private final JdbcClient db;
+    private final DownloadMonitor downloads;
 
-    ShareAuthorityRepository(JdbcClient db) {
+    private final FileReviewRepository reviews;
+
+    private final ShareRepository shares;
+
+    ShareAuthorityRepository(JdbcClient db, DownloadMonitor downloads, FileReviewRepository reviews, ShareRepository shares) {
+        this.shares = shares;
+        this.reviews=reviews;
         this.db = db;
+        this.downloads = downloads;
     }
 
     /** 查询当前角色是否仍授予文件功能，停用账号和失去该功能的账号均返回 false。 */
@@ -78,12 +86,34 @@ public class ShareAuthorityRepository {
                                 row.getObject("created_at", LocalDateTime.class))).list();
     }
 
-    /** 只有首次终止返回成功，调用方据此避免重复追加撤权审计。 */
-    public boolean terminate(UUID share, LocalDateTime now) {
+    /** 撤权时按申请提交时刻复核，保证同一时刻撤销又补授权时也无法继续办理旧单。 */
+    public List<ActiveShare> proposals(UUID file, UUID creator, LocalDateTime now) {
         return db.sql("""
+                SELECT id,permission,created_at FROM file_reviews
+                WHERE file_id=? AND applicant_id=? AND status='PENDING' AND kind='SHARE' AND expires_at>?
+                ORDER BY id FOR UPDATE
+                """).params(text(file),text(creator),now).query((r,n) -> new ActiveShare(UUID.fromString(r.getString("id")),
+                        "DOWNLOAD".equals(r.getString("permission")),r.getObject("created_at",LocalDateTime.class))).list();
+    }
+
+    public void closeProposal(RequestContext call, UUID review, LocalDateTime now) {
+        var row=reviews.read(review,true,now).orElseThrow().view();
+        reviews.finish(review,"CLOSED",null,"CREATOR_PERMISSION_LOST",null,now);
+        reviews.audit(call,"FILE_REVIEW_CLOSED","SUCCESS",row.fileId(),row.versionId(),review,row.applicant().id(),
+                null,"CREATOR_PERMISSION_LOST",now);
+    }
+
+    /**
+     * 手工撤权、岗位失权和使用时识别出的权限中断都在这里终止分享。
+     * 只在首次终止时清掉全部领取凭证，和撤销、审计共用事务，回滚后原有资格仍可用。
+     */
+    public boolean terminate(UUID share, LocalDateTime now) {
+        boolean first = db.sql("""
                 UPDATE file_shares SET revoked_at = ?, revocation_reason = 'CREATOR_PERMISSION_LOST'
                 WHERE id = ? AND revoked_at IS NULL
                 """).params(now, share.toString()).update() > 0;
+        if (first) shares.invalidateTickets(share, null);
+        return first;
     }
 
     /** 写审计只传业务编号与结构化判定。URL、口令、摘要和访问凭证都不进入此入口。 */
@@ -96,14 +126,16 @@ public class ShareAuthorityRepository {
     public void audit(RequestContext call, String action, String outcome, UUID file, UUID share, UUID subject,
                       UUID acl, String reason, Boolean download, LocalDateTime expiry, LocalDateTime now,
                       UUID version, Integer deliveredPage) {
+        var sample = DownloadMonitor.tracks(action,outcome) ? downloads.observe(call,file,version) : null;
         db.sql("""
                 INSERT INTO audit_events (id, request_id, category, action, outcome, actor_id, target_id, subject_id,
-                    acl_id, share_id, reason_code, source_ip, permissions, expires_at, occurred_at, version_id, preview_page)
-                VALUES (?, ?, 'SHARE', ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?)
+                    acl_id, share_id, reason_code, source_ip, permissions, expires_at, occurred_at, version_id, preview_page, download_level)
+                VALUES (?, ?, 'SHARE', ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?)
                 """).params(UUID.randomUUID().toString(), call.requestId().toString(), action, outcome, text(call.actorId()),
                         text(file), text(subject), text(acl), text(share), reason, call.sourceIp(),
                         download == null ? "[]" : download ? "[\"VIEW\",\"DOWNLOAD\"]" : "[\"VIEW\"]",
-                        expiry, now, text(version), deliveredPage).update();
+                        expiry, sample == null ? now : sample.at(), text(version), deliveredPage,
+                        sample == null ? null : sample.level()).update();
     }
 
     private static String text(UUID id) { return id == null ? null : id.toString(); }

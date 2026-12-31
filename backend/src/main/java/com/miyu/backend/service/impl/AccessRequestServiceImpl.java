@@ -49,12 +49,24 @@ public class AccessRequestServiceImpl implements AccessRequestService {
     /** 首次查看来自指定员工。已有查看权可另申请下载；唯一索引按单项权限处理并发待审。 */
     @Override
     public UUID request(RequestContext call, UUID fileId, boolean view, boolean download, String reason) {
+        return request(call, fileId, view, download, reason, null);
+    }
+
+    /** 交接与审批、角色配置统一先锁账号再锁文件，防止等待文件锁期间仍沿用被撤销的申请资格。 */
+    @Override
+    public UUID request(RequestContext call, UUID fileId, boolean view, boolean download, String reason, UUID noticeVersionId) {
         if (!view && !download) throw new FileWorkflowException(400, "INVALID_INPUT");
-        Account caller = users.actor(call.actorId());
+        boolean fromNotice = noticeVersionId != null;
+        // 手动输入文件编号和从提醒进入，只有入口校验不同，岗位都按取得账号锁后的结果判定。
+        Account caller = users.lockForAuthorization(call.actorId());
         if (!caller.mayWorkWithFiles()) throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(),
                 null, null, 404, "NOT_FOUND", "NOT_FOUND");
         if (!caller.permissions().contains("REQUEST_ACCESS")) throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(),
                 null, null, 403, "FORBIDDEN", "NO_GRANT");
+        // 暂停展示提醒不撤销独立的文件功能。此处只限制从交接列表提交，手动入口仍按原规则判断。
+        if (fromNotice && !users.menus(caller.id()).contains("FILES")) {
+            throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 403, "FORBIDDEN", "NO_GRANT");
+        }
         FileRow file = access.lockedFile(call, fileId, "ACCESS_REQUEST_SUBMITTED");
         LocalDateTime observedAt = time.now();
         var current = GrantCoverage.at(approvals.grants(fileId, caller.id()), observedAt);
@@ -62,8 +74,13 @@ public class AccessRequestServiceImpl implements AccessRequestService {
         boolean hasView = owns || current.view() != null;
         boolean hasDownload = owns || current.download() != null;
         // 尚无查看权时，只有文件指定的申请人可以发现该文件。对其他账号隐藏文件是否存在。
-        if (!hasView && !FileAccessPolicy.isDesignated(caller, file)) {
+        if ((!hasView || fromNotice) && !FileAccessPolicy.isDesignated(caller, file)) {
             throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 404, "NOT_FOUND", "NOT_FOUND");
+        }
+        // 必须先确认这份文件可以被当前成员发现。其他人即使传入旧版编号也只看到相同的 404。
+        if (fromNotice && !noticeVersionId.equals(file.info().versionId())) {
+            throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 409,
+                    "VERSION_CHANGED", "VERSION_CHANGED");
         }
         // 申请人可一次申请查看和下载。只申请下载时，则必须已经能查看该文件。
         if (!view && !hasView) {
@@ -79,9 +96,16 @@ public class AccessRequestServiceImpl implements AccessRequestService {
             throw access.deny(call, "ACCESS_REQUEST_DUPLICATE", fileId, caller.id(), UUID.fromString(pending.get()),
                     null, 409, "REQUEST_PENDING", "REQUEST_PENDING");
         }
+        // 已授权和重复待审优先保留原有的响应。撤回、驳回、另授后又撤权的旧页，不能代替本人重新发起。
+        if (fromNotice && !file.noticePending()) {
+            throw access.deny(call, "ACCESS_REQUEST_SUBMITTED", fileId, caller.id(), null, null, 409,
+                    "STATE_CONFLICT", "STATE_CONFLICT");
+        }
         AccessInput.validateReason(reason, true);
         UUID request = UUID.randomUUID();
         requests.insert(request, fileId, caller.id(), view, download, reason, observedAt);
+        // 从备用入口办理也要同步移除同一交接。出错时与申请和审计一起回滚。
+        requests.finishNotice(file, caller.id());
         access.audit(call, "ACCESS_REQUEST_SUBMITTED", "SUCCESS", fileId, caller.id(), request, null, null);
         return request;
     }

@@ -25,5 +25,7 @@ public record RequestView(
         Boolean previewAvailable, // 当前身份可获知的文件格式能力
         Instant downloadRestoresUntil, // 补查看后可能恢复的原下载截止时间
         List<String> coveredPermissions, // 待审时其他独立来源已提供的动作
+        List<String> proposedPermissions, // 待审时需要补齐的动作，提交时作为确认条件
+        List<String> grantedPermissions,  // 此申请产生的 ACL 原始动作，与是否仍有效分开
         String grantStatus        // 授权现状，ACTIVE 有效、EXPIRED 已过期、REVOKED 已撤销，无授权时为空
 ) {}

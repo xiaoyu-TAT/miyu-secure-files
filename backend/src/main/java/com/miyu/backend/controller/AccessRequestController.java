@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /** 从请求中解析申请动作及筛选范围。申请资格和队列可见范围由服务校验。 */
 @RestController
@@ -40,14 +41,16 @@ public class AccessRequestController {
      * 动作列表只允许 VIEW 和 DOWNLOAD，空列表、重复动作或其他动作均返回 400。
      */
     @PostMapping("/files/{fileId}/access-requests")
-    ResponseEntity<RequestView> submit(@PathVariable UUID fileId, @RequestBody AccessInput input,
-                                                       HttpServletRequest request) {
+    ResponseEntity<RequestView> submit(@PathVariable UUID fileId, @RequestBody JsonNode body,
+                                       HttpServletRequest request) {
+        AccessInput input = AccessInput.parse(body);
         List<String> actions = input.permissions();
         if (actions == null || actions.isEmpty() || actions.stream().anyMatch(action -> !"VIEW".equals(action) && !"DOWNLOAD".equals(action))
                 || actions.size() != new HashSet<>(actions).size()) throw invalid();
         RequestContext call = LocalWebConfiguration.call(request);
         // 一张申请可同时包含查看和下载，拆成两个标志供服务逐项检查已有授权和待审冲突。
-        UUID submitted = requests.request(call, fileId, actions.contains("VIEW"), actions.contains("DOWNLOAD"), input.reason());
+        UUID submitted = requests.request(call, fileId, actions.contains("VIEW"), actions.contains("DOWNLOAD"),
+                input.reason(), input.noticeVersionId());
         return ResponseEntity.status(201).body(requests.submitted(call, submitted));
     }
 

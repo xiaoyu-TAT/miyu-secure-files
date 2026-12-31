@@ -24,6 +24,14 @@ public final class DemoAccountRepository {
         db.sql("UPDATE roles SET name = ? WHERE id = ? AND name = ?").params(newName, role, originalName).update();
     }
 
+    /**
+     * 仅初始化时判断是否已有固定的资料专员。工作台的入口可以切换，原有库的演示模板却不能跟着切换。
+     * 查不到记录时由首次启动方式决定。只用于选择演示资料，不能参与权限判断。
+     */
+    public java.util.Optional<String> initializedLogin(String id) {
+        return db.sql("SELECT username FROM accounts WHERE id = ?").params(id).query(String.class).optional();
+    }
+
     /** 按预设账号编号检查是否已初始化，避免重复创建或覆盖本机已有账号。 */
     public boolean exists(String id) {
         return db.sql("SELECT id FROM accounts WHERE id = ?").param(id).query(String.class).optional().isPresent();

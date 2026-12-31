@@ -4,6 +4,8 @@ import com.miyu.backend.ai.campus.AppleKnowledgeEmbedding;
 import com.miyu.backend.ai.campus.HutbKnowledge;
 import com.miyu.backend.ai.campus.HutbKnowledgeService;
 import com.miyu.backend.repository.CampusKnowledgeRepository;
+import com.miyu.backend.repository.LifecycleRepository;
+import com.miyu.backend.storage.ClamAvScanner;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.exception.FileWorkflowException;
@@ -25,6 +27,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Executors;
@@ -46,7 +49,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -70,6 +75,7 @@ class FileWorkflowTests {
     @Autowired private com.miyu.backend.service.LifecycleService lifecycle;
     @Autowired private org.springframework.transaction.support.TransactionTemplate transaction;
     @Autowired private AccessRequestService accessRequests;
+    @Autowired private WorkspaceService workspaceService;
     @Autowired private ApprovalService approvalService;
     @Autowired private AuditService auditService;
     @Autowired private ClassificationService classificationService;
@@ -80,6 +86,8 @@ class FileWorkflowTests {
     @Autowired private HutbKnowledgeService knowledge;
     @Autowired private CampusKnowledgeRepository catalog;
     @MockitoBean private AppleKnowledgeEmbedding embedding;
+    @MockitoSpyBean private ClamAvScanner scanner;
+    @MockitoSpyBean private LifecycleRepository history;
 
     @Autowired
     private Environment environment;
@@ -180,7 +188,7 @@ class FileWorkflowTests {
             var last = START.plus(Duration.ofDays(30));
             // 允许恰好 30 天，多一微秒即拒绝，拒绝后仍须可以批复同一申请。
             for (var invalid : List.of(START.minusSeconds(1), START, last.plusNanos(1000))) {
-                rejected(() -> approvalService.decide(call(first), request, true, invalid, null), 422, "ACL_EXPIRY_INVALID");
+                rejected(() -> approvalService.decide(call(first), request, true, invalid, null, null, Set.of("VIEW", "DOWNLOAD")), 422, "ACL_EXPIRY_INVALID");
             }
             assertThat(fixtures.sql("SELECT status FROM access_requests WHERE id=?")
                     .param(request.toString()).query(String.class).single()).isEqualTo("PENDING");
@@ -190,7 +198,7 @@ class FileWorkflowTests {
                 gate.countDown();
                 assertThat(gate.await(5, TimeUnit.SECONDS)).isTrue();
                 try {
-                    var decision = approvalService.decide(call(actor), request, true, last, null);
+                    var decision = approvalService.decide(call(actor), request, true, last, null, null, Set.of("VIEW", "DOWNLOAD"));
                     assertThat(decision.expiresAt()).isEqualTo(last);
                     return decision.grantId();
                 } catch (FileWorkflowException conflict) {
@@ -223,6 +231,122 @@ class FileWorkflowTests {
                     List.of(loser, "ACCESS_DECISION_DUPLICATE", "DENIED"));
             assertThat(fileService.download(call(applicant), file.id())).isEqualTo(contents);
         } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
+    /**
+     * 在独立事务中先锁定审批人并撤销岗位，模拟成员资格调整先于批复。
+     * 确认第二个连接实际等待 InnoDB 行锁，再提交变更。该断言不能由顺序调用替代。
+     */
+    @Test
+    void approvalWaitsForCommittedReviewerChange() throws Exception {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), applicant = UUID.randomUUID();
+        UUID reviewer = UUID.randomUUID();
+        var source = new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password"));
+        var fixtures = JdbcClient.create(source);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            seed(fixtures, department, owner, applicant, reviewer, UUID.randomUUID());
+            var file = fileService.upload(call(owner), "合成岗位调整.txt", new byte[]{65}, "INTERNAL", applicant);
+            var request = accessRequests.request(call(applicant), file.id(), true, false, "合成复核");
+            try (var change = source.getConnection()) {
+                change.setAutoCommit(false);
+                try (var lock = change.prepareStatement("SELECT id FROM accounts WHERE id=? FOR UPDATE");
+                     var remove = change.prepareStatement("DELETE FROM account_roles WHERE account_id=? AND role_id='ADMIN'")) {
+                    lock.setString(1, reviewer.toString());
+                    try (var row = lock.executeQuery()) { assertThat(row.next()).isTrue(); }
+                    remove.setString(1, reviewer.toString());
+                    assertThat(remove.executeUpdate()).isOne();
+                }
+                var decision = pool.submit(() -> rejected(() -> approvalService.decide(
+                        call(reviewer), request, true, null, null, null, Set.of("VIEW")), 403, "FORBIDDEN"));
+                long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (fixtures.sql("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_current_waits'")
+                        .query((row, i) -> row.getLong(2)).single() == 0) {
+                    assertThat(decision.isDone()).isFalse();
+                    assertThat(System.nanoTime()).isLessThan(limit);
+                    Thread.sleep(5);
+                }
+                change.commit();
+                decision.get(5, TimeUnit.SECONDS);
+            }
+            rejected(() -> approvalService.decide(call(reviewer), request, false, null, "合成驳回",
+                    null, Set.of()), 403, "FORBIDDEN");
+            assertThat(fixtures.sql("SELECT status FROM access_requests WHERE id=?")
+                    .param(request.toString()).query(String.class).single()).isEqualTo("PENDING");
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM file_acl WHERE source_access_request_id=?")
+                    .param(request.toString()).query(Integer.class).single()).isZero();
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM audit_events WHERE actor_id=? AND outcome='SUCCESS'")
+                    .param(reviewer.toString()).query(Integer.class).single()).isZero();
+        } finally {
+            fixtures.sql("DELETE FROM audit_events WHERE actor_id=?").param(reviewer.toString()).update();
+            cleanup(fixtures, department, owner);
+        }
+    }
+
+    /** 暂停一份新上传的扫描，另一份同文件换版仍能提交。放行真实扫描后，旧表单必须重新比对版本。 */
+    @Test
+    void slowScanDoesNotBlockReplacementOrOverwriteWinner() throws Exception {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            seed(fixtures, department, owner, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            var file = fileService.upload(call(owner), "合成检测顺序.txt", new byte[]{65}, "INTERNAL", null);
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            byte[] delayed = {66}, winner = {67};
+            doAnswer(invocation -> {
+                entered.countDown();
+                assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+                return invocation.callRealMethod();
+            }).when(scanner).inspect(delayed);
+            var first = pool.submit(() -> rejected(() -> lifecycle.upload(call(owner), file.id(),
+                    file.versionId(), file.name(), delayed, ""), 409, "VERSION_CHANGED"));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                var next = pool.submit(() -> lifecycle.upload(call(owner), file.id(),
+                        file.versionId(), file.name(), winner, ""));
+                assertThat(next.get(5, TimeUnit.SECONDS).id()).isNotEqualTo(file.versionId());
+            } finally {
+                release.countDown();
+            }
+            first.get(5, TimeUnit.SECONDS);
+            assertThat(fileService.download(call(owner), file.id())).isEqualTo(winner);
+            assertThat(lifecycle.versions(call(owner), file.id())).hasSize(2);
+        } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
+    /** 回收必须使用同一观察时间。即使处理分享期间越过另一笔 ACL 的截止时刻，也不应漏掉撤销审计。 */
+    @Test
+    void trashUsesOneInstantForGrantExpiry() {
+        UUID department = UUID.randomUUID(), owner = UUID.randomUUID(), member = UUID.randomUUID();
+        var fixtures = JdbcClient.create(new DriverManagerDataSource(environment.getRequiredProperty("spring.flyway.url"),
+                environment.getRequiredProperty("spring.flyway.user"), environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            seed(fixtures, department, owner, member, UUID.randomUUID(), UUID.randomUUID());
+            var file = fileService.upload(call(owner), "合成截止.txt", new byte[]{65}, "INTERNAL", null);
+            var pending = insertGrant(fixtures, file.id(), owner, member, "VIEW", START.minusSeconds(1), START.plusSeconds(1));
+            insertGrant(fixtures, file.id(), owner, member, "DOWNLOAD", START.minusSeconds(1), START);
+            var call = call(owner);
+            doAnswer(invocation -> {
+                invocation.callRealMethod();
+                TIME.set(START.plusSeconds(2));
+                return null;
+            }).when(history).retireShares(call, file.id(), "FILE_TRASHED", LocalDateTime.ofInstant(START, ZoneOffset.UTC));
+            lifecycle.trash(call, file.id(), null);
+            assertThat(TIME.get()).isEqualTo(START.plusSeconds(2));
+            assertThat(fixtures.sql("SELECT id FROM file_acl WHERE file_id=? AND revoked_at IS NOT NULL")
+                    .param(file.id().toString()).query(String.class).list()).containsExactly(pending.toString());
+            assertThat(fixtures.sql("""
+                    SELECT acl_id FROM audit_events WHERE target_id=? AND action='ACL_REVOKED'
+                    AND outcome='SUCCESS' AND reason_code='FILE_TRASHED'
+                    """).param(file.id().toString()).query(String.class).list()).containsExactly(pending.toString());
+        } finally {
+            TIME.set(START);
             cleanup(fixtures, department, owner);
         }
     }
@@ -289,7 +413,7 @@ class FileWorkflowTests {
             byte[] body = "合成正文".getBytes(StandardCharsets.UTF_8);
             var file = fileService.upload(call(owner), "合成存储故障.txt", body, "INTERNAL", recipient);
             var share = sharing.create(call(owner), new ShareService.Input(file.id(), "INVITED", List.of(recipient),
-                    "DOWNLOAD", START.plus(Duration.ofHours(1)), null, true, null));
+                    "DOWNLOAD", START.plus(Duration.ofHours(1)), null, true, null, file.versionId(), UUID.randomUUID()));
             UUID session = UUID.randomUUID();
             var ticket = sharing.redeem(call(recipient), session, share.linkToken(), null);
             Path object = files.resolve(fixtures.sql("SELECT storage_key FROM file_versions WHERE id = ?")
@@ -381,9 +505,9 @@ class FileWorkflowTests {
 
             UUID request = accessRequests.request(call(applicant), file.id(), true, true, "合成理由");
             rejected(() -> accessRequests.request(call(applicant), file.id(), true, true, "重复合成理由"), 409, "REQUEST_PENDING");
-            Decision approved = approvalService.decide(call(admin), request, true, null, null);
+            Decision approved = approvalService.decide(call(admin), request, true, null, null, null, Set.of("VIEW", "DOWNLOAD"));
             assertThat(approved.expiresAt()).isEqualTo(START.plus(Duration.ofDays(7)));
-            rejected(() -> approvalService.decide(call(admin), request, true, null, null), 409, "REQUEST_DECIDED");
+            rejected(() -> approvalService.decide(call(admin), request, true, null, null, null, Set.of("VIEW", "DOWNLOAD")), 409, "REQUEST_DECIDED");
             assertThat(fileService.download(call(applicant), file.id())).containsExactly(body);
             rejected(() -> approvalService.revoke(call(admin), file.id(), approved.grantId()), 403, "FORBIDDEN");
             approvalService.revoke(call(owner), file.id(), approved.grantId());
@@ -406,13 +530,13 @@ class FileWorkflowTests {
 
             // 撤权后的新申请可立即提交，重新审批产生独立凭证，旧授权仍保留撤销记录。
             UUID freshRequest = accessRequests.request(call(applicant), file.id(), true, false, "合成重申");
-            Decision viewOnly = approvalService.decide(call(admin), freshRequest, true, null, null);
+            Decision viewOnly = approvalService.decide(call(admin), freshRequest, true, null, null, null, Set.of("VIEW"));
             assertThat(viewOnly.grantId()).isNotEqualTo(approved.grantId());
             assertThat(fileService.readContent(call(applicant), file.id(), false).body()).containsExactly(body);
             rejected(() -> fileService.download(call(applicant), file.id()), 403, "ACL_REVOKED");
             UUID upgrade = accessRequests.request(call(applicant), file.id(), false, true, "单独申请下载");
             rejected(() -> accessRequests.request(call(applicant), file.id(), false, true, "重复升级"), 409, "REQUEST_PENDING");
-            approvalService.decide(call(admin), upgrade, true, null, null);
+            approvalService.decide(call(admin), upgrade, true, null, null, null, Set.of("DOWNLOAD"));
             assertThat(fileService.download(call(applicant), file.id())).containsExactly(body);
             approvalService.revoke(call(owner), file.id(), viewOnly.grantId());
             rejected(() -> fileService.download(call(applicant), file.id()), 403, "ACL_REVOKED");
@@ -421,7 +545,7 @@ class FileWorkflowTests {
             FileInfo expiring = fileService.upload(call(owner), "合成到期.txt", body, "INTERNAL", applicant);
             UUID secondRequest = accessRequests.request(call(applicant), expiring.id(), true, true, "另一份合成文件");
             Instant expiry = START.plus(Duration.ofHours(1));
-            approvalService.decide(call(admin), secondRequest, true, expiry, null);
+            approvalService.decide(call(admin), secondRequest, true, expiry, null, null, Set.of("VIEW", "DOWNLOAD"));
             TIME.set(expiry.minus(1, java.time.temporal.ChronoUnit.MICROS));
             assertThat(fileService.download(call(applicant), expiring.id())).containsExactly(body);
             TIME.set(expiry);
@@ -429,9 +553,9 @@ class FileWorkflowTests {
 
             FileInfo self = fileService.upload(call(owner), "合成自审.txt", body, "INTERNAL", admin);
             UUID ownRequest = accessRequests.request(call(admin), self.id(), true, false, "申请查看合成文件");
-            rejected(() -> approvalService.decide(call(admin), ownRequest, true, null, null), 403, "SELF_APPROVAL_FORBIDDEN");
+            rejected(() -> approvalService.decide(call(admin), ownRequest, true, null, null, null, Set.of("VIEW")), 403, "SELF_APPROVAL_FORBIDDEN");
             // 自审限制同时覆盖驳回。未经独立审批，不能让本人终结待审单或生成文件权限。
-            rejected(() -> approvalService.decide(call(admin), ownRequest, false, null, "合成驳回理由"),
+            rejected(() -> approvalService.decide(call(admin), ownRequest, false, null, "合成驳回理由", null, Set.of()),
                     403, "SELF_APPROVAL_FORBIDDEN");
             assertThat(fixtures.sql("SELECT status FROM access_requests WHERE id = ?")
                     .param(ownRequest.toString()).query(String.class).single()).isEqualTo("PENDING");
@@ -442,8 +566,9 @@ class FileWorkflowTests {
                     AND action='ACCESS_SELF_APPROVAL_DENIED' AND outcome='DENIED' AND reason_code='SELF_APPROVAL_FORBIDDEN'
                     """).params(ownRequest.toString(),admin.toString()).query(Integer.class).single()).isEqualTo(2);
         } finally {
-            cleanup(fixtures, department, owner);
+            // 当前时钟供同一测试类中的用例共享。即使数据库清理异常，也不能让后续用例沿用到期时刻。
             TIME.set(START);
+            cleanup(fixtures, department, owner);
         }
     }
 
@@ -483,7 +608,7 @@ class FileWorkflowTests {
                     while (active.size() > count) sharing.revoke(call(creator), active.removeLast());
                     while (active.size() < count) {
                         var input = new ShareService.Input(file, "INVITED", List.of(recipient),
-                                active.size() % 2 == 0 ? "DOWNLOAD" : "PREVIEW", end, null, true, null);
+                                active.size() % 2 == 0 ? "DOWNLOAD" : "PREVIEW", end, null, true, null, fileService.file(call(owner), file).currentVersionId(), UUID.randomUUID());
                         active.add(sharing.create(call(creator), input).share().id());
                     }
                     timing.measure(rows, count, targets.subList(offset, offset + 6));
@@ -495,7 +620,47 @@ class FileWorkflowTests {
         }
     }
 
-    private static void seed(JdbcClient fixtures, UUID department, UUID owner, UUID applicant, UUID admin, UUID auditor) {
+    /** 在真实提交边界前主动回滚。交接、申请、授权和审计必须一起恢复，不能只恢复列表。 */
+    @Test
+    void noticeConsumptionAndAuditRollbackTogether() {
+        var department = UUID.randomUUID();
+        var owner = UUID.randomUUID();
+        var member = UUID.randomUUID();
+        JdbcClient fixtures = JdbcClient.create(new DriverManagerDataSource(
+                environment.getRequiredProperty("spring.flyway.url"), environment.getRequiredProperty("spring.flyway.user"),
+                environment.getRequiredProperty("spring.flyway.password")));
+        try {
+            seed(fixtures, department, owner, member, UUID.randomUUID(), UUID.randomUUID());
+            var actor = call(member);
+            var saved = fileService.upload(call(owner), "合成交接.txt", new byte[] { 'A' }, "INTERNAL", member);
+            transaction.executeWithoutResult(tx -> {
+                accessRequests.request(actor, saved.id(), true, false, "合成核对", saved.versionId());
+                assertThat(workspaceService.requestNotices(actor, 1, 5).total()).isZero();
+                tx.setRollbackOnly();
+            });
+            assertThat(workspaceService.dashboard(actor, "SUMMARY").availableRequests()).isOne();
+            transaction.executeWithoutResult(tx -> {
+                approvalService.grant(call(owner), saved.id(), member, false, START.plusSeconds(300), null);
+                assertThat(workspaceService.requestNotices(actor, 1, 5).total()).isZero();
+                tx.setRollbackOnly();
+            });
+            assertThat(workspaceService.requestNotices(actor, 1, 5).items()).singleElement()
+                    .satisfies(item -> assertThat(item.fileId()).isEqualTo(saved.id()));
+            assertThat(fixtures.sql("""
+                    SELECT COUNT(*) FROM audit_events WHERE target_id=? AND action IN ('ACL_GRANTED','ACCESS_REQUEST_SUBMITTED')
+                    """).param(saved.id().toString()).query(Long.class).single()).isZero();
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM access_requests WHERE file_id=?").param(saved.id().toString())
+                    .query(Long.class).single()).isZero();
+            assertThat(fixtures.sql("SELECT COUNT(*) FROM file_acl WHERE file_id=?").param(saved.id().toString())
+                    .query(Long.class).single()).isZero();
+            accessRequests.request(actor, saved.id(), true, true, "回滚后首次提交", saved.versionId());
+            assertThat(workspaceService.dashboard(actor, "DETAIL").availableRequests()).isZero();
+        } finally {
+            cleanup(fixtures, department, owner);
+        }
+    }
+
+    static void seed(JdbcClient fixtures, UUID department, UUID owner, UUID applicant, UUID admin, UUID auditor) {
         fixtures.sql("INSERT INTO departments (id, name) VALUES (?, '合成授权部')").param(department.toString()).update();
         addAccount(fixtures, department, owner, "EMPLOYEE");
         addAccount(fixtures, department, applicant, "EMPLOYEE");
@@ -516,15 +681,16 @@ class FileWorkflowTests {
                 environment.getRequiredProperty("spring.flyway.password")));
         try {
             seed(fixtures, department, owner, creator, recipient, auditor);
-            var file = fileService.upload(call(owner), "分享授权合成.txt", new byte[] { 'a' }, "CONFIDENTIAL", creator);
+            // 本用例验证可直发的委托分享。机密分享另覆审批期间授权中断和批准后的连续性。
+            var file = fileService.upload(call(owner), "分享授权合成.txt", new byte[] { 'a' }, "INTERNAL", creator);
             Instant later = START.plus(Duration.ofHours(4));
             insertGrant(fixtures, file.id(), owner, creator, "VIEW", START.minusSeconds(1), later);
             insertGrant(fixtures, file.id(), owner, creator, "DOWNLOAD", START.minusSeconds(1), later);
             UUID first = insertGrant(fixtures, file.id(), owner, creator, "SHARE", START.minusSeconds(1), later);
             UUID second = insertGrant(fixtures, file.id(), owner, creator, "SHARE", START.minusSeconds(1), later);
-            var input = new ShareService.Input(file.id(), "INVITED", List.of(recipient), "DOWNLOAD",
-                    START.plus(Duration.ofHours(3)), null, true, null);
-            var original = sharing.create(call(creator), input);
+            java.util.function.Supplier<ShareService.Input> input = () -> new ShareService.Input(file.id(), "INVITED", List.of(recipient), "DOWNLOAD",
+                    START.plus(Duration.ofHours(3)), null, true, null, file.versionId(), UUID.randomUUID());
+            var original = sharing.create(call(creator), input.get());
             UUID originalId = original.share().id();
             approvalService.revoke(call(owner), file.id(), first);
             assertThat(sharing.detail(call(creator), originalId).status()).isEqualTo("ACTIVE");
@@ -542,7 +708,7 @@ class FileWorkflowTests {
             var gapStart = START.plus(Duration.ofHours(1));
             insertGrant(fixtures, file.id(), owner, creator, "SHARE", START, gapStart);
             rejected(() -> sharing.inspect(call(recipient), original.linkToken()), 410, "SHARE_UNAVAILABLE");
-            var next = sharing.create(call(creator), input);
+            var next = sharing.create(call(creator), input.get());
 
             // 时间越过到期点后才有新来源，连续区间仍能证明旧分享经历过权限缺口。
             TIME.set(gapStart.plusSeconds(2));
@@ -553,7 +719,7 @@ class FileWorkflowTests {
             assertThat(stopped.items()).hasSize(1).allMatch(row -> "CREATOR_PERMISSION_LOST".equals(row.revocationReason()));
             rejected(() -> sharing.inspect(call(recipient), next.linkToken()), 410, "SHARE_UNAVAILABLE");
             assertThat(sharing.detail(call(creator), next.share().id()).revocationReason()).isEqualTo("CREATOR_PERMISSION_LOST");
-            assertThat(sharing.create(call(creator), input).share().status()).isEqualTo("ACTIVE");
+            assertThat(sharing.create(call(creator), input.get()).share().status()).isEqualTo("ACTIVE");
         } finally {
             TIME.set(START);
             cleanup(fixtures, department, owner);
@@ -575,9 +741,9 @@ class FileWorkflowTests {
             fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'MANAGE_FILES')").param(role).update();
             fixtures.sql("INSERT INTO role_permissions (role_id, permission_code) VALUES (?, 'UPLOAD_FILES')").param(role).update();
             var file = fileService.upload(call(creator), "合成角色.txt", new byte[]{65}, "INTERNAL", recipient);
-            var input = new ShareService.Input(file.id(), "INVITED", List.of(recipient), "PREVIEW",
-                    START.plusSeconds(600), null, true, null);
-            var shared = sharing.create(call(creator), input);
+            java.util.function.Supplier<ShareService.Input> input = () -> new ShareService.Input(file.id(), "INVITED", List.of(recipient), "PREVIEW",
+                    START.plusSeconds(600), null, true, null, file.versionId(), UUID.randomUUID());
+            var shared = sharing.create(call(creator), input.get());
 
             // 即便配置的是此前没有内置业务含义的角色，授权、移除及补授也在下一次请求生效。
             fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
@@ -590,7 +756,7 @@ class FileWorkflowTests {
             assertThat(sharing.detail(call(creator), shared.share().id()).revocationReason()).isEqualTo("CREATOR_PERMISSION_LOST");
 
             // 其他角色依旧提供同一能力时，移除本角色的授权不影响新分享。
-            var next = sharing.create(call(creator), input);
+            var next = sharing.create(call(creator), input.get());
             fixtures.sql("INSERT INTO account_roles (account_id, role_id) VALUES (?, 'EMPLOYEE')").param(creator.toString()).update();
             fixtures.sql("DELETE FROM role_permissions WHERE role_id = ?").param(role).update();
             sharing.terminateAfterRoleChange(call(creator), role);
@@ -630,7 +796,7 @@ class FileWorkflowTests {
             fixtures.sql("DELETE FROM role_permissions WHERE role_id = ? AND permission_code = 'REQUEST_ACCESS'").param(role).update();
             // 已登记的单据可以继续批复。批准后的查看资格仍保留，新的下载申请与可申请提示则关闭。
             rejected(() -> fileService.view(call(applicant), file.id()), 404, "NOT_FOUND");
-            approvalService.decide(call(reviewer), pending, true, null, null);
+            approvalService.decide(call(reviewer), pending, true, null, null, null, Set.of("VIEW"));
             assertThat(fileService.view(call(applicant), file.id()).id()).isEqualTo(file.id());
             rejected(() -> accessRequests.request(call(applicant), file.id(), false, true, "合成下载用途"), 403, "FORBIDDEN");
             assertThatExceptionOfType(FileWorkflowException.class).isThrownBy(() -> fileService.download(call(applicant), file.id()))
@@ -652,7 +818,7 @@ class FileWorkflowTests {
         }
     }
 
-    private static UUID insertGrant(JdbcClient fixtures, UUID file, UUID owner, UUID subject, String permission,
+    static UUID insertGrant(JdbcClient fixtures, UUID file, UUID owner, UUID subject, String permission,
                                     Instant start, Instant expiry) {
         UUID id = UUID.randomUUID();
         fixtures.sql("""
@@ -771,7 +937,26 @@ class FileWorkflowTests {
     static void cleanup(JdbcClient fixtures, UUID department, UUID owner) {
         // 仅迁移账号可清理测试自产的合成记录，应用账号的审计修改权限仍保持关闭。
         String ownerId = owner.toString();
+        // 先解除当前版本指针。后台任务按当前版本查找文件，持锁复核时也要能看出该夹具已结束。
+        // 若先删索引再断开当前版本，其他 HTTPS 测试上下文可能在两条语句之间为它补建索引。
+        fixtures.sql("UPDATE file_entries SET current_version_id=NULL WHERE owner_id=?").param(ownerId).update();
         fixtures.sql("DELETE e FROM audit_events e JOIN file_entries f ON f.id = e.target_id WHERE f.owner_id = ?")
+                .param(ownerId).update();
+        // 即使没有向量，正文检索和外发申请也分别引用版本。按同一所有者限定范围，
+        // 销毁明细先于申请删除，分享审批先于关联的分享删除。全部保留真实外键检查。
+        fixtures.sql("DELETE i FROM destruction_items i JOIN file_entries f ON i.file_id=f.id WHERE f.owner_id=?")
+                .param(ownerId).update();
+        fixtures.sql("DELETE r FROM destruction_reviews r JOIN file_entries f ON r.file_id=f.id WHERE f.owner_id=?")
+                .param(ownerId).update();
+        fixtures.sql("DELETE r FROM file_ai_reviews r JOIN file_entries f ON r.file_id=f.id WHERE f.owner_id=?")
+                .param(ownerId).update();
+        fixtures.sql("DELETE s FROM file_search_state s JOIN file_entries f ON s.file_id=f.id WHERE f.owner_id=?")
+                .param(ownerId).update();
+        fixtures.sql("""
+                DELETE i FROM file_review_invitees i JOIN file_reviews r ON i.review_id=r.id
+                    JOIN file_entries f ON r.file_id=f.id WHERE f.owner_id=?
+                """).param(ownerId).update();
+        fixtures.sql("DELETE r FROM file_reviews r JOIN file_entries f ON r.file_id=f.id WHERE f.owner_id=?")
                 .param(ownerId).update();
         fixtures.sql("""
                 DELETE s FROM file_share_sessions s JOIN file_shares sh ON sh.id = s.share_id
@@ -790,10 +975,12 @@ class FileWorkflowTests {
         fixtures.sql("DELETE m FROM personal_file_activity m JOIN file_entries f ON m.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("DELETE a FROM security_alerts a JOIN file_entries f ON a.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
         fixtures.sql("DELETE c FROM integrity_checks c JOIN file_entries f ON c.file_id=f.id WHERE f.owner_id=?").param(ownerId).update();
-        fixtures.sql("UPDATE file_entries SET current_version_id = NULL WHERE owner_id = ?").param(ownerId).update();
         fixtures.sql("DELETE v FROM file_versions v JOIN file_entries f ON f.id = v.file_id WHERE f.owner_id = ?")
                 .param(ownerId).update();
         fixtures.sql("DELETE FROM file_entries WHERE owner_id = ?").param(ownerId).update();
+        // 同一份文件可能由所有者和其他成员分别取件。监测行按账号而非文件归属，只清理本轮随机部门。
+        fixtures.sql("DELETE m FROM download_monitors m JOIN accounts a ON a.id=m.actor_id WHERE a.department_id=?")
+                .param(department.toString()).update();
         fixtures.sql("DELETE r FROM account_roles r JOIN accounts a ON a.id = r.account_id WHERE a.department_id = ?")
                 .param(department.toString()).update();
         fixtures.sql("DELETE FROM accounts WHERE department_id = ?").param(department.toString()).update();
@@ -804,7 +991,7 @@ class FileWorkflowTests {
         return new RequestContext(actor, UUID.randomUUID(), "127.0.0.1");
     }
 
-    private static void rejected(Runnable action, int status, String code) {
+    static void rejected(Runnable action, int status, String code) {
         assertThatExceptionOfType(FileWorkflowException.class).isThrownBy(action::run).satisfies(exception -> {
             assertThat(exception.status()).isEqualTo(status);
             assertThat(exception.code()).isEqualTo(code);
@@ -852,7 +1039,7 @@ class FileWorkflowTests {
             var view = insertGrant(fixtures, file, owner, recipient, "VIEW", START.minusSeconds(1), end);
             var download = insertGrant(fixtures, file, owner, recipient, "DOWNLOAD", START.minusSeconds(1), end);
             insertGrant(fixtures, file, owner, recipient, "VIEW", START.minusSeconds(1), START);
-            var input = new ShareService.Input(file, "INVITED", List.of(recipient), "DOWNLOAD", end, 1, true, null);
+            var input = new ShareService.Input(file, "INVITED", List.of(recipient), "DOWNLOAD", end, 1, true, null, fileService.file(call(owner), file).currentVersionId(), UUID.randomUUID());
             var mine = sharing.create(call(owner), input);
             var theirs = sharing.create(call(delegate), input);
             rejected(() -> summaries.read(call(recipient), file, recipient), 403, "FORBIDDEN");

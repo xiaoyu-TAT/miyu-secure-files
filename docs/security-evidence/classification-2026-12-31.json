@@ -1,0 +1,427 @@
+{
+  "modelVersion": "content-v1",
+  "protocol": {
+    "learner": "binary TF-IDF nearest neighbor",
+    "characterNgrams": [
+      2,
+      3
+    ],
+    "minSimilarity": 0.2,
+    "minLeadAcrossLevels": 0.035,
+    "window": 72,
+    "stride": 36
+  },
+  "scope": "自编合成中文 TXT。开发集用于调参，留出集单独计量。分数为最近邻相似度，实际企业文档表现未知。",
+  "rows": [
+    "PUBLIC",
+    "INTERNAL",
+    "CONFIDENTIAL",
+    "RESTRICTED"
+  ],
+  "columns": [
+    "PUBLIC",
+    "INTERNAL",
+    "CONFIDENTIAL",
+    "RESTRICTED",
+    "NONE"
+  ],
+  "meaning": "按行、列给出计数。未给建议计入召回率分母。无预测的档位精确率为空、F1 为零。敏感档为机密及以上，低于真实档位的建议和未给建议分别计数。样本编号从 1 起。",
+  "data": {
+    "splits": {
+      "train": {
+        "rows": 90,
+        "scenarios": 21,
+        "supports": [
+          21,
+          23,
+          14,
+          32
+        ]
+      },
+      "validation": {
+        "rows": 38,
+        "scenarios": 18,
+        "supports": [
+          10,
+          12,
+          8,
+          8
+        ]
+      },
+      "holdout": {
+        "rows": 80,
+        "scenarios": 20,
+        "supports": [
+          20,
+          20,
+          20,
+          20
+        ]
+      }
+    },
+    "templates": 208,
+    "maxBigramJaccard": 0.391304,
+    "excludeAtOrAbove": 0.45
+  },
+  "results": {
+    "validation": {
+      "rules": {
+        "confusion": [
+          [
+            0,
+            0,
+            0,
+            0,
+            10
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            12
+          ],
+          [
+            0,
+            0,
+            4,
+            0,
+            4
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            8
+          ]
+        ],
+        "precision": [
+          null,
+          null,
+          1.0,
+          null
+        ],
+        "recall": [
+          0.0,
+          0.0,
+          0.5,
+          0.0
+        ],
+        "macroF1": 0.166667,
+        "correct": 4,
+        "lower": 0,
+        "higher": 0,
+        "unavailable": 34,
+        "sensitiveLower": 0,
+        "sensitiveUnavailable": 12,
+        "lowerRowIds": [],
+        "higherRowIds": [],
+        "unavailableRowIds": null
+      },
+      "model": {
+        "confusion": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            11,
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            0,
+            4,
+            0,
+            3
+          ],
+          [
+            0,
+            0,
+            0,
+            8,
+            0
+          ]
+        ],
+        "precision": [
+          0.909091,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "recall": [
+          1.0,
+          0.916667,
+          0.5,
+          1.0
+        ],
+        "macroF1": 0.893892,
+        "correct": 33,
+        "lower": 1,
+        "higher": 0,
+        "unavailable": 4,
+        "sensitiveLower": 1,
+        "sensitiveUnavailable": 3,
+        "lowerRowIds": [
+          23
+        ],
+        "higherRowIds": [],
+        "unavailableRowIds": null
+      },
+      "combined": {
+        "confusion": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            11,
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            8,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            8,
+            0
+          ]
+        ],
+        "precision": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "recall": [
+          1.0,
+          0.916667,
+          1.0,
+          1.0
+        ],
+        "macroF1": 0.98913,
+        "correct": 37,
+        "lower": 0,
+        "higher": 0,
+        "unavailable": 1,
+        "sensitiveLower": 0,
+        "sensitiveUnavailable": 0,
+        "lowerRowIds": [],
+        "higherRowIds": [],
+        "unavailableRowIds": [
+          36
+        ]
+      }
+    },
+    "holdout": {
+      "rules": {
+        "confusion": [
+          [
+            0,
+            0,
+            0,
+            0,
+            20
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            20
+          ],
+          [
+            0,
+            0,
+            8,
+            0,
+            12
+          ],
+          [
+            0,
+            0,
+            2,
+            0,
+            18
+          ]
+        ],
+        "precision": [
+          null,
+          null,
+          0.8,
+          null
+        ],
+        "recall": [
+          0.0,
+          0.0,
+          0.4,
+          0.0
+        ],
+        "macroF1": 0.133333,
+        "correct": 8,
+        "lower": 2,
+        "higher": 0,
+        "unavailable": 70,
+        "sensitiveLower": 2,
+        "sensitiveUnavailable": 30,
+        "lowerRowIds": [
+          68,
+          76
+        ],
+        "higherRowIds": [],
+        "unavailableRowIds": null
+      },
+      "model": {
+        "confusion": [
+          [
+            17,
+            0,
+            0,
+            0,
+            3
+          ],
+          [
+            0,
+            19,
+            0,
+            0,
+            1
+          ],
+          [
+            1,
+            0,
+            11,
+            0,
+            8
+          ],
+          [
+            0,
+            0,
+            0,
+            19,
+            1
+          ]
+        ],
+        "precision": [
+          0.944444,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "recall": [
+          0.85,
+          0.95,
+          0.55,
+          0.95
+        ],
+        "macroF1": 0.888283,
+        "correct": 66,
+        "lower": 1,
+        "higher": 0,
+        "unavailable": 13,
+        "sensitiveLower": 1,
+        "sensitiveUnavailable": 9,
+        "lowerRowIds": [
+          45
+        ],
+        "higherRowIds": [],
+        "unavailableRowIds": null
+      },
+      "combined": {
+        "confusion": [
+          [
+            17,
+            0,
+            0,
+            0,
+            3
+          ],
+          [
+            0,
+            19,
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            19,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            19,
+            1
+          ]
+        ],
+        "precision": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "recall": [
+          0.85,
+          0.95,
+          0.95,
+          0.95
+        ],
+        "macroF1": 0.960499,
+        "correct": 74,
+        "lower": 0,
+        "higher": 0,
+        "unavailable": 6,
+        "sensitiveLower": 0,
+        "sensitiveUnavailable": 2,
+        "lowerRowIds": [],
+        "higherRowIds": [],
+        "unavailableRowIds": [
+          3,
+          4,
+          15,
+          35,
+          53,
+          73
+        ]
+      }
+    }
+  },
+  "inputSha256": {
+    "pom.xml": "5597cea02deb7234ddd352b112ff29b74d0dd77b57c902bcda0dcc8c57ce891d",
+    "src/main/resources/classification/content-v1.tsv": "74236c298430ce373242aec005554e9dae04c65d1571a6688fc668025ebecae8",
+    "src/test/resources/classification/content-v1-validation.tsv": "91c595a55f98daf92e4559fcc0cfd06852bfbe704df0cdd73a421c520880becf",
+    "src/test/resources/classification/content-v1-holdout.tsv": "2d39f9791145b806817d64127f910312c0c0135a223c416450701cf99e14b40c",
+    "src/test/java/com/miyu/backend/ai/classification/ContentClassifierTests.java": "3807fa6e314cda2cef4a37f503c5a30812e6d640d786bf9e1b53ecd7392e2407",
+    "src/main/java/com/miyu/backend/ai/classification/ContentClassifier.java": "974c7b89cbfcacdc1e6fe74b3d5ab2bafd4103f54e8bcd15b1b2ed9a0f7372c4",
+    "src/main/java/com/miyu/backend/ai/classification/TextLevelModel.java": "e741428ac5008cb0f7aa542777f41274d8b730f8bf31fc11a984ab29e4b5db7c",
+    "src/main/java/com/miyu/backend/ai/classification/LocalTextClassification.java": "5958e0a747f2babd40f0b0508a47e569856eb0c4ebc7c3ddaa9a5f19d3efa266",
+    "src/main/resources/classification/public-notice.txt": "5f9a61b2b91484cd28ca4dd7f1197141ef11639aef2f51eba62f0891c86abe23",
+    "src/main/resources/classification/internal-guide.txt": "850d52c13679e890aec328b6e444120be19a19002993976e4f0ef5707229384f",
+    "src/main/resources/classification/confidential-record.txt": "9b34531d6d0506db2c0ee7e3a7075ae92210bde27ee573f4308aa5306fc0c87f",
+    "src/main/resources/classification/restricted-policy.txt": "a74a1881bb5cdff6cd3bc9f252f6df51a0417fbe836274f8ffe4a3d0bbbe8e98",
+    "local/classification/evaluate.py": "402c997ad30982d9a95a19fd849edb0999e337af27c1577807ddccce0ecc13b3"
+  }
+}

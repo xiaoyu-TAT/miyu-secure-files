@@ -82,10 +82,12 @@ async function download() {
     <p v-else-if="receipt" role="status">{{ receipt }}</p>
     <p v-if="problem" role="alert" class="notice">{{ problem }}</p>
     <section v-show="open" id="export-check" aria-label="核对导出范围">
-      <strong>{{ scope || '全部审计记录' }} · 当前 {{ total.toLocaleString('zh-CN') }} 条</strong>
-      <p>包含所有匹配页，以生成时的数据为准，最多 10,000 条。时间按上海时区显示。保留业务编号，省略姓名、文件名和 IP。请仅在授权范围内保存和使用。</p>
+      <strong id="export-scope">{{ scope || '全部审计记录' }} · 当前 {{ total.toLocaleString('zh-CN') }} 条</strong>
+      <p id="export-range">导出所有匹配页，最多 10,000 条。实际条数取决于生成时的记录，时间按上海时区显示。</p>
+      <p id="export-privacy">CSV 保留业务编号，省略姓名、文件名和 IP 地址。请仅在授权范围内保存和使用。</p>
       <div class="workflow-actions">
-        <button ref="confirm" class="primary-button" :disabled="busy" @click="download">{{ busy ? '正在生成…' : '确认导出' }}</button>
+        <button ref="confirm" class="primary-button" :disabled="busy" aria-describedby="export-scope export-range export-privacy"
+          @click="download">{{ busy ? '正在生成…' : '确认导出' }}</button>
         <button class="secondary-button" :disabled="busy" @click="toggle">取消</button>
       </div>
     </section>
@@ -93,7 +95,7 @@ async function download() {
 </template>
 
 <style scoped>
-.export-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+.export-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; min-width: 0; overflow-wrap: anywhere; }
 .export-panel.expanded { width: 100%; }
 .export-panel p { font-size: .84rem; }
 .export-panel section { display: grid; gap: 10px; width: 100%; padding: 16px; border-radius: 10px; background: var(--field); }

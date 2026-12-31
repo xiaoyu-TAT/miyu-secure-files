@@ -41,13 +41,16 @@ interface Impact {
   gained: Record<string, number>
   lost: Record<string, number>
   endingShares: number
+  endingShareReviews: number
+  endingAiRequests: number   // 本次会关闭、尚未批准的云端处理申请
+  endingAiApprovals: number  // 本次会停止、已获批准且未过期的云端处理许可
   impactKey: string
 }
 
 interface Feedback {
   message: string;    // 当前角色的操作结果说明
   failed?: boolean;   // 是否按失败样式呈现
-  conflict?: boolean  // 是否存在版本冲突，冲突时需先重新载入该角色
+  reload?: 'version' | 'unknown' // 版本已变化或保存结果不明都须先载入，只有前者能确定存在冲突
 }
 
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -79,15 +82,17 @@ const displayMenus = computed(() => (catalog.value?.menus ?? []).map(item => ({
   ...item, shortcuts: shortcutLabels(item.code).join('、'),
 })))
 const menus = computed(() => displayMenus.value.filter(item => !role.value?.editable || item.code !== 'ROLE_SETTINGS'))
+// 目录列出可配置的功能，不代表这个岗位已经启用。说明跟随本角色草稿，且只引用目录实际提供的菜单。
+const knowledgeMenu = computed(() => menus.value.find(item => item.code === 'CAMPUS_KNOWLEDGE'))
 const descriptions: Record<string, string> = {
-  MANAGE_FILES: '浏览和分享已获授权的文件',
+  MANAGE_FILES: '按每份文件的授权查看、下载或分享',
   UPLOAD_FILES: '上传文件并确认文件密级',
   REQUEST_ACCESS: '提交查看或下载申请',
   APPROVE_ACCESS: '处理其他成员提交的访问申请',
   VIEW_AUDIT: '查阅事件、统计和追踪记录',
-  EXPORT_AUDIT: '按筛选条件导出审计编号与结果，须同时具有查阅权限',
-  USE_KNOWLEDGE: '加入阅读范围后可查阅资料和提问',
-  MANAGE_KNOWLEDGE: '维护校园资料、版本及成员',
+  EXPORT_AUDIT: '导出匹配的脱敏记录，还需查阅审计权限',
+  USE_KNOWLEDGE: '加入阅读范围后才能查阅资料和提问',
+  MANAGE_KNOWLEDGE: '维护知识库资料、版本和阅读成员',
   MANAGE_ROLES: '设定其他角色的功能和菜单',
 }
 
@@ -143,10 +148,10 @@ async function load() {
   selectFromRoute()
 }
 
-/** 清除已处理的提示。版本冲突必须明确重载，普通的勾选操作无法使旧版本变成新版本。 */
+/** 清除已处理的提示。版本变化或保存结果不明时必须明确重载，改动草稿不能替代核对。 */
 function clearFeedback() {
   dismissImpact()
-  if (!feedback.value?.conflict) delete responses.value[selected.value]
+  if (!feedback.value?.reload) delete responses.value[selected.value]
 }
 
 /** 只撤回此角色未保存的修改，保留服务器上的当前策略，不发起写入。 */
@@ -183,7 +188,7 @@ function checked(event: Event) { return (event.target as HTMLInputElement).check
 /** 首次提交只读影响。确认时原样带回核对值，未知结果先读回，禁止自动重复写角色。 */
 async function save() {
   const current = role.value
-  if (saving.value || matrix.value || !catalog.value || !current?.editable || !dirty.value || requiredPermissions.value.length || feedback.value?.conflict) return
+  if (saving.value || matrix.value || !catalog.value || !current?.editable || !dirty.value || requiredPermissions.value.length || feedback.value?.reload) return
   saving.value = true
   const confirmation = preview.value?.impactKey
   const path = '/role-policies/' + encodeURIComponent(current.code)
@@ -194,7 +199,12 @@ async function save() {
     if (!confirmation) {
       const summary = await submitJson<Impact>(path + '/preview', input)
       if (ticket !== previewGeneration || selected.value !== current.code) return
-      if (!/^[0-9a-f]{64}$/.test(summary.impactKey)) throw new Error('未能核对范围，请重新预览。')
+      // 旧响应缺少的数量不能默认为零。申请与生效许可分别核对，避免管理员不知情就结束现有处理。
+      if (!summary || typeof summary.impactKey !== 'string' || !/^[0-9a-f]{64}$/.test(summary.impactKey)
+        || ![summary.endingShares, summary.endingShareReviews, summary.endingAiRequests, summary.endingAiApprovals]
+          .every(n => Number.isSafeInteger(n) && n >= 0)) {
+        throw new Error('未能核对范围，请重新预览。')
+      }
       preview.value = summary
       await nextTick()
       impactTitle.value?.focus()
@@ -204,8 +214,9 @@ async function save() {
     replaceRole(fresh)
     responses.value[current.code] = { message: fresh.name + '的配置已保存。' }
   } catch (error) {
-    if (confirmation && (!(error instanceof ApiError) || error.status >= 500)) {
-      responses.value[current.code] = { failed: true, conflict: true, message: '未确认保存结果，请载入最新配置核对。' }
+    // 超时或中断既可能发生在写入前，也可能发生在返回途中。矩阵不能据此断言其他人修改了配置。
+    if (confirmation && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500)) {
+      responses.value[current.code] = { failed: true, reload: 'unknown', message: '未确认保存结果，请载入最新配置核对。载入后将替换此角色的草稿。' }
     } else if (ticket === previewGeneration || confirmation) report(current.code, error)
   } finally { saving.value = false }
 }
@@ -217,17 +228,22 @@ function replaceRole(fresh: Role) {
   drafts.value[fresh.code] = copy(fresh)
 }
 
-/** 登录失效上报工作台。版本冲突记录到发起操作的角色，后续普通错误不能解除冲突。 */
+/** 登录失效上报工作台。只读核对失败时保留原有原因，避免意外开放重复保存。 */
 function report(code: string, error: unknown) {
   if (error instanceof ApiError && error.status === 401) { emit('sessionExpired'); return }
+  const reload = responses.value[code]?.reload
+  if (reload) {
+    responses.value[code] = { failed: true, reload, message: '未能载入最新配置，草稿仍保留。请稍后重新载入。' }
+    return
+  }
   if (error instanceof ApiError && error.code === 'ROLE_IMPACT_CHANGED') {
-    responses.value[code] = { failed: true, message: '成员或分享的实际影响已变化。草稿已保留，请重新预览。' }
+    responses.value[code] = { failed: true, message: '受影响的成员、分享或云端处理情况已变化。草稿已保留，请重新预览。' }
     return
   }
   const changed = error instanceof ApiError && error.status === 409
   responses.value[code] = {
-    failed: true, conflict: changed || responses.value[code]?.conflict,
-    message: changed ? '这个角色已被其他管理员修改。载入最新配置会替换此角色的草稿。' : errorMessage(error),
+    failed: true, reload: changed ? 'version' : undefined,
+    message: changed ? '角色配置版本已变化。载入最新配置会替换此角色的草稿。' : errorMessage(error),
   }
 }
 
@@ -253,7 +269,7 @@ onMounted(load)
     <div>
       <h1>{{ matrix ? '权限矩阵' : '角色与权限' }}</h1>
       <p v-if="matrix">对比各岗位已保存的配置。选择角色名称可查看或调整该角色。</p>
-      <p v-else>业务权限决定成员能执行的操作，菜单决定侧栏显示的入口。</p>
+      <p v-else>隐藏菜单不会撤销业务权限。要限制操作，请调整业务权限并预览影响。</p>
     </div>
     <RouterLink v-if="matrix" aria-current="false" class="secondary-button" :to="{ name: 'role-settings', query: { role: selected } }">返回角色配置</RouterLink>
     <RouterLink v-else aria-current="false" class="secondary-button" :to="{ name: 'role-settings', query: { view: 'matrix' } }">对比各角色权限</RouterLink>
@@ -262,8 +278,10 @@ onMounted(load)
   <div v-else-if="error" class="notice" role="alert">{{ error }} <button class="secondary-button" @click="load">重试</button></div>
   <p v-else-if="catalog && !catalog.roles.length" role="status">暂无可查看的工作区角色。</p>
   <template v-else-if="catalog && matrix">
-    <p v-if="Object.values(responses).some(item => item.conflict)" class="draft-hint" role="status">
-      部分角色的配置已被其他管理员更新。此处显示上次载入的版本，请返回角色配置核对冲突。
+    <p v-if="Object.values(responses).some(item => item.reload)" class="draft-hint" role="status">
+      <span v-if="Object.values(responses).some(item => item.reload === 'unknown')">部分角色的保存结果待核对。</span>
+      <span v-if="Object.values(responses).some(item => item.reload === 'version')">部分角色的配置版本已变化。</span>
+      此处显示上次载入的版本，请返回角色配置并载入最新配置。
     </p>
     <p v-else-if="Object.keys(changes).length" class="draft-hint" role="status">
       {{ Object.keys(changes).length }} 个角色有未保存的修改。矩阵不含草稿，返回角色配置可继续编辑。
@@ -276,7 +294,7 @@ onMounted(load)
       <button v-for="item in catalog.roles" :key="item.code" type="button" :aria-pressed="item.code === selected" :disabled="saving"
         @click="router.replace({ name: 'role-settings', query: { role: item.code } })">
         <span>{{ item.name }}</span>
-        <small v-if="responses[item.code]?.conflict" class="draft-hint">版本冲突</small>
+        <small v-if="responses[item.code]?.reload" class="draft-hint">{{ responses[item.code]?.reload === 'version' ? '版本冲突' : '保存结果待核对' }}</small>
         <small v-else-if="changes[item.code]" class="draft-hint">未保存</small>
         <small v-else>{{ item.editable ? item.permissions.length + ' 项权限 · ' + item.menus.length + ' 个菜单' : '固定角色' }}</small>
       </button>
@@ -296,7 +314,7 @@ onMounted(load)
       </fieldset>
       <fieldset v-if="role.editable" :disabled="saving">
         <legend>可见菜单 <span aria-hidden="true">{{ draft.menus.length }} / {{ menus.length }}</span></legend>
-        <p class="menu-hint">快捷入口随所属菜单显示。阅读湖南工商大学知识库的已发布资料还需成员资格。</p>
+        <p class="menu-hint">菜单和快捷入口一起显示或隐藏。成员还可能通过其他角色获得权限。</p>
         <div class="menu-options">
           <label v-for="option in menus" :key="option.code" class="policy-option">
             <input type="checkbox" :checked="draft.menus.includes(option.code)" :aria-label="option.name"
@@ -318,9 +336,9 @@ onMounted(load)
           <p v-for="line in changes[role.code]" :key="line">{{ line }}</p>
         </div>
         <p v-if="requiredPermissions.length" class="notice" role="status">要保存当前选择，还需在“业务权限”勾选{{ requiredPermissions.map(item => '「' + item.name + '」').join('、') }}。</p>
-        <p v-else-if="draft.permissions.includes('USE_KNOWLEDGE') && !draft.menus.includes('CAMPUS_KNOWLEDGE')" class="menu-hint">已授予使用知识库的权限。要在侧栏显示入口，请在“可见菜单”勾选“湖南工商大学知识库”。</p>
+        <p v-else-if="knowledgeMenu && draft.permissions.includes('USE_KNOWLEDGE') && !draft.menus.includes(knowledgeMenu.code)" class="menu-hint">要在侧栏显示知识库入口，请勾选“{{ knowledgeMenu.name }}”。</p>
         <p v-if="!preview && role.permissions.includes('MANAGE_FILES') && !draft.permissions.includes('MANAGE_FILES')" class="notice">
-          保存后，失去文件与分享权限的成员所创建的有效分享将终止。
+          成员失去文件与分享权限后，系统会终止其分享和云端处理许可，并关闭相关待审申请。
         </p>
         <p v-if="dirty && !draft.menus.length" class="menu-hint">保存后，仅拥有此角色的成员登录时将看到空工作区。</p>
         <section v-if="preview" class="impact" aria-labelledby="impact-title">
@@ -336,13 +354,21 @@ onMounted(load)
               </template>
             </ul>
           </template>
-          <p v-if="preview.endingShares" class="notice">将终止 {{ preview.endingShares }} 条分享及其凭证。恢复角色权限也不会重新启用旧分享。</p>
-          <p v-else>没有分享会被终止。</p>
+          <p v-if="preview.endingShares" class="notice">将终止 {{ preview.endingShares }} 条分享。收件人不能再领取，也不能继续通过这些分享打开文件。恢复角色权限也不会重新启用旧分享。</p>
+          <p v-else>没有已发出的分享会被终止。</p>
+          <p v-if="preview.endingShareReviews" class="notice">将关闭 {{ preview.endingShareReviews }} 份待审批的分享申请。成员以后如需分享，请重新申请。</p>
+          <p v-else>没有待审批的分享申请会被关闭。</p>
+          <p :class="{ notice: preview.endingAiRequests || preview.endingAiApprovals }">
+            云端处理 · 将关闭 {{ preview.endingAiRequests }} 份待审申请，停止 {{ preview.endingAiApprovals }} 份已生效的许可。
+          </p>
+          <p v-if="preview.endingAiRequests || preview.endingAiApprovals">
+            这些文件今后仅在本机检索。恢复角色权限后，如需云端处理，请重新申请。
+          </p>
         </section>
         <p v-if="feedback" :class="feedback.failed ? 'notice' : 'success-notice'" :role="feedback.failed ? 'alert' : 'status'">{{ feedback.message }}</p>
-        <div class="workflow-actions"><button class="primary-button" :disabled="!dirty || saving || feedback?.conflict || requiredPermissions.length > 0">{{ saving ? '正在处理…' : preview ? '确认保存' : '预览影响' }}</button>
+        <div class="workflow-actions"><button class="primary-button" :disabled="!dirty || saving || !!feedback?.reload || requiredPermissions.length > 0">{{ saving ? '正在处理…' : preview ? '确认保存' : '预览影响' }}</button>
           <button v-if="preview" type="button" class="secondary-button" @click="dismissImpact">返回编辑</button>
-          <button v-if="feedback?.conflict" type="button" class="secondary-button" :disabled="saving" @click="reloadRole">载入最新配置</button>
+          <button v-if="feedback?.reload" type="button" class="secondary-button" :disabled="saving" @click="reloadRole">载入最新配置</button>
           <button v-else-if="dirty" type="button" class="secondary-button" :disabled="saving" @click="reset(role)">还原修改</button>
         </div>
       </footer>
@@ -377,7 +403,7 @@ onMounted(load)
 }
 .role-list .draft-hint, p.draft-hint { color: var(--amber); }
 p.draft-hint { font-size: .875rem; }
-.policy-editor { display: grid; gap: 20px; padding: clamp(16px, 2vw, 24px); }
+.policy-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: clamp(16px, 2vw, 24px); overflow-wrap: anywhere; }
 .role-heading h2 { font-size: 1.25rem; font-weight: 610; }
 .policy-editor h3 { font-size: 1rem; margin: 0 0 8px; }
 .policy-editor section p { font-size: .875rem; line-height: 1.8; }
@@ -406,8 +432,12 @@ p.draft-hint { font-size: .875rem; }
   .role-list h2 { grid-column: 1/-1; margin-bottom: 4px; }
 }
 @media(max-width: 730px) {
+  .policy-heading > div { display: contents; }
+  .policy-heading p { order: 1; flex-basis: 100%; }
+  .policy-heading a { padding-inline: 9px; }
+  .policy-heading { row-gap: 2px; }
   .policy-option { min-height: 44px; }
-  .role-list button { font-size: .86rem; }
+  .role-list button { font-size: .86rem; min-height: 44px; }
   .role-list small { font-size: .76rem; }
 }
 </style>

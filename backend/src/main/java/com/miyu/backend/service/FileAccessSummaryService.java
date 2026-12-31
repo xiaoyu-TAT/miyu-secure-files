@@ -51,7 +51,7 @@ public class FileAccessSummaryService {
     /** 文件锁只匹配在用文件。管理者若受托发出分享，须对每份邀请从各自创建时刻复核所需动作。 */
     private List<Invitation> invitations(UUID actor, UUID subject, FileAccessPolicy.AclRead check) {
         var info = check.file().info();
-        if (!new ShareTarget(info, "ACTIVE", null).allowed()) return List.of();
+        if (!new ShareTarget(info, "ACTIVE", null, null).allowed(check.observedAt())) return List.of();
         var now = check.observedAt();
         var candidates = summaries.invitations(info.id(), actor, subject, now);
         if (candidates.isEmpty()) return List.of();

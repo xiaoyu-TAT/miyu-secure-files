@@ -116,6 +116,23 @@ class ObserverTests(unittest.TestCase):
             observer.instrument(tmp, ROUTES)
         self.assertFalse(tmp.exists())
 
+    def test_retry_and_archive_cannot_use_another_endpoint_for_coverage(self):
+        traces = {operation: {'202': 1, '409': 1} for operation in observer.DISPOSAL}
+        observer.check_enterprise_counts(traces, observer.DISPOSAL)
+        for required in observer.DISPOSAL:
+            with self.assertRaisesRegex(ValueError, 'enterpriseCounts'):
+                observer.check_enterprise_counts({**traces, required: {'202': 100, '500': 1}}, observer.DISPOSAL)
+
+    def test_each_enterprise_operation_requires_its_own_success_and_denial(self):
+        traces = {operation: {'200': 1, '403': 1} for operation in observer.ENTERPRISE}
+        observer.check_enterprise_counts(traces)
+        for operation in observer.ENTERPRISE:
+            for missing in ('200','403'):
+                partial = {**traces, operation: {k: v for k, v in traces[operation].items() if k != missing}}
+                partial[operation]['500'] = 1
+                with self.assertRaisesRegex(ValueError, 'enterpriseCounts'):
+                    observer.check_enterprise_counts(partial)
+
     def test_member_summary_needs_both_success_and_rejection_evidence(self):
         """未匹配的操作、少一次正常返回、少一种拒绝原因均不能补足成员汇总覆盖。"""
         with tempfile.TemporaryDirectory() as folder:

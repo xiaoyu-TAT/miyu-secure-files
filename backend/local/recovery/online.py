@@ -5,8 +5,9 @@ online 建立两套临时库，OnlineRecoveryDrill 在源库追加版本。captu
 从新快照确定密文集合。verify 核对有序审计和恢复后逐版读取，不用源库的最新版本替代恢复点。
 """
 import base64
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -93,7 +94,8 @@ def versions(mysql):
 def events(mysql):
     """同一写入者顺序提交，时间相同时沿用审计查询的编号次序。完整行只在内存比对。"""
     return mysql("mysql", "-NBe", """
-        SELECT action, outcome, acl_id, reason_code, e.* FROM audit_events e ORDER BY occurred_at, id
+        SELECT action, outcome, acl_id, reason_code, request_id, actor_id, target_id, version_id,
+               occurred_at, alert_id, download_level, risk, e.* FROM audit_events e ORDER BY e.occurred_at, e.id
         """).splitlines()
 
 
@@ -168,6 +170,72 @@ def verify(mysql, restored, size, report):
     return history, denied
 
 
+# 前四列继续供恢复前的审计前缀断言使用。末列保留整条原始审计，不因新增解析字段缩小逐行比对范围。
+Event = namedtuple("Event", "action outcome grant reason request actor file version at alert level risk raw")
+
+
+def event(row):
+    parts = row.split(b"\t", len(Event._fields) - 1)
+    require(len(parts) == len(Event._fields), "eventShape")
+    return Event(*parts)
+
+
+def observed_alerts(restored):
+    """单独读取实际告警的合并结果，不能用新增审计总数反推告警详情。"""
+    return restored("mysql", "-NBe", """
+        SELECT id, download_actor_id, file_id, version_id, reason_code, risk, status,
+               occurred_at, latest_at, window_seconds, download_count, occurrences, revision
+        FROM security_alerts ORDER BY id
+        """).splitlines()
+
+
+def check_appended(history, final, denied, ids, alerts):
+    """逐次验证原件取回、每个历史版本和末次撤权拒绝。新增告警须与同一请求的下载逐笔对应。"""
+    require(final[:len(history)] == history and len(final) > len(history)
+            and final[len(history)].startswith(b"FILE_DOWNLOAD\tSUCCESS\t") and final[-1].startswith(denied),
+            "appendedHistory")
+    first = event(history[0])
+    added = [event(row) for row in final[len(history):]]
+    reads = [e for e in added[:-1] if e.action != b"DOWNLOAD_ALERT"]
+    hits = [e for e in added[:-1] if e.action == b"DOWNLOAD_ALERT"]
+    require(len(reads) == len(ids) + 1 and all(e.action == b"FILE_VERSION_DOWNLOAD" for e in reads[1:])
+            and [e.version for e in reads] == [ids[-1], *reversed(ids)]
+            and len({e.request for e in reads}) == len(reads)
+            and all(e.outcome == b"SUCCESS" and e.actor == first.actor and e.file == first.file
+                    and e.level == b"CONFIDENTIAL" for e in reads), "appendedHistory")
+
+    # 本例全是同一所有者连续取回同一份机密文件。用真实下载时刻重算左开右闭窗口，
+    # 拒绝和告警事件本身都不增加下载次数，慢环境下也不假定所有读取发生在一分钟内。
+    timeline, expected = [], []
+    for read in reads:
+        at = datetime.fromisoformat(read.at.decode("ascii"))
+        timeline.append(at)
+        for seconds, threshold, reason in ((60, 3, b"SENSITIVE_DOWNLOAD_VOLUME"), (300, 10, b"DOWNLOAD_VOLUME")):
+            count = sum(item > at - timedelta(seconds=seconds) for item in timeline)
+            if count >= threshold:
+                expected.append((read, reason, seconds, count))
+                break
+
+    # 告警和对应下载同一微秒提交，审计按随机编号排序时二者前后均可能出现。
+    # 每条告警的请求、账号、目标、版本和时间都必须匹配，不接受少报、重复或串到另一次下载。
+    require(len(hits) == len(expected), "downloadAlertCount")
+    if not expected:
+        require(not alerts, "unexpectedDownloadAlert")
+        return 0
+    alert_id = hits[0].alert
+    require(alert_id != b"NULL", "downloadAlertIdentity")
+    for hit, (read, reason, _, _) in zip(hits, expected):
+        require(hit.outcome == b"SUCCESS" and hit.risk == b"HIGH" and hit.reason == reason
+                and hit.alert == alert_id and hit.request == read.request and hit.actor == read.actor
+                and hit.file == read.file and hit.version == read.version and hit.at == read.at,
+                "downloadAlertPair")
+    last, reason, seconds, count = expected[-1]
+    aggregate = [alert_id, last.actor, last.file, last.version, reason, b"HIGH", b"OPEN",
+                 expected[0][0].at, last.at, *[str(n).encode() for n in (seconds, count, len(hits), len(hits))]]
+    require(alerts == [b"\t".join(aggregate)], "downloadAlertAggregate")
+    return len(hits)
+
+
 def online(root):
     """两套回环数据库和正文目录全程分开。停止源写入后再检查历史前缀，核对完成前不启动恢复端服务。"""
     build, source, target, markers = (root / name for name in ("backend", "source", "restored", "markers"))
@@ -193,11 +261,10 @@ def online(root):
         history, denied = verify(mysql, restored, size, report)
         phase(build, markers, target, target_port, key, "verify")
         final = events(restored)
-        new = final[len(history):]
-        require(final[:len(history)] == history and len(new) == size + 2 and new[0].startswith(b"FILE_DOWNLOAD\tSUCCESS\t")
-                and all(row.startswith(b"FILE_VERSION_DOWNLOAD\tSUCCESS\t") for row in new[1:-1])
-                and new[-1].startswith(denied) and acl(restored) == acl(mysql), "appendedHistory")
-        report.update(totalEvents=len(final), revokedDownload="403 ACL_REVOKED")
+        ids = [row.split(b"\t", 1)[0] for row in versions(restored)]
+        require(len(ids) == size and acl(restored) == acl(mysql), "appendedHistory")
+        hits = check_appended(history, final, denied, ids, observed_alerts(restored))
+        report.update(totalEvents=len(final), revokedDownload="403 ACL_REVOKED", downloadAlertEvents=hits)
     check_cleanup(root, source_project)
     check_cleanup(root, target_project)
     return report

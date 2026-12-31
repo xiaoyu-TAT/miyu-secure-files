@@ -80,7 +80,8 @@ def run(mode):
         check(uploaded['securityLevel'] == 'RESTRICTED', '实际入库没有采用人工确认的密级')
         recipient = expect(employee.send('/me'), 200)['id']
         expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
-        expect(owner.send('/shares', 'POST', {'fileId': uploaded['id'], 'audience': 'INVITED', 'inviteeIds': [recipient],
+        expect(owner.send('/shares', 'POST', {'fileId': uploaded['id'], 'audience': 'INVITED',
+        'expectedCurrentVersionId': uploaded['currentVersionId'], 'operationId': str(uuid.uuid4()), 'inviteeIds': [recipient],
                                              'permission': 'DOWNLOAD', 'expiresAt': expiry.isoformat()}), 422, 'POLICY_BLOCKED')
         audit = expect(auditor.send('/audit-events?q=' + receipt), 200)['items']
         observed = next(event for event in audit if event['action'] == 'CLASSIFICATION_SUGGESTION')

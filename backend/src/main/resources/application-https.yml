@@ -1,3 +1,10 @@
+# 网关和双击入口只查询总健康状态。仅端口可连接时，演示账号事务可能还没有提交。
+# 将框架的接单状态纳入同一个端点，所有启动任务返回前维持 503，不另行公开探针组或组件详情。
+management:
+  health:
+    readinessstate:
+      enabled: true
+
 server:
   port: ${MIYU_HTTPS_PORT:8443}
   # 本机工作台与 API 共用证书及端口，证书和私钥由本地准备脚本生成。
@@ -28,6 +35,11 @@ miyu:
     frontend: ${MIYU_FRONTEND_DIRECTORY:frontend/dist}
     parts: ${MIYU_MULTIPART_DIRECTORY:backend/.local/parts}
     demo: ${MIYU_DEMO_ENABLED:false}
+  search:
+    # 检索在本机可独立运行。只有显式启用、外部凭据完整、审批和问题均通过时才允许调用模型。
+    cloud: ${MIYU_ENTERPRISE_AI:false}
+    private-directory: ${MIYU_ENTERPRISE_AI_HOME:${user.home}/.config/miyu/enterprise}
+    delay-ms: ${MIYU_SEARCH_DELAY_MS:2000}
   knowledge:
     # 校园资料目录、本机推理与公开检索各有独立配置。模型凭据只配置项目外的文件位置。
     hutb-enabled: ${MIYU_HUTB_KNOWLEDGE:true}

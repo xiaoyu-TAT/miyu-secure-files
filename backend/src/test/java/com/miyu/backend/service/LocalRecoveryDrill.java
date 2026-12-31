@@ -6,6 +6,7 @@ import com.miyu.backend.pojo.vo.Audit;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
@@ -91,12 +92,12 @@ class LocalRecoveryDrill {
 
         var id = workflow.upload(call(OWNER), "合成演练.txt", BODY, "CONFIDENTIAL", READER).id();
         var first = accessRequests.request(call(READER), id, true, true, "合成查看和下载");
-        var approval = approvalService.decide(call(REVIEWER), first, true, null, null);
+        var approval = approvalService.decide(call(REVIEWER), first, true, null, null, null, Set.of("VIEW", "DOWNLOAD"));
         assertThat(workflow.download(call(READER), id)).containsExactly(BODY);
         approvalService.revoke(call(OWNER), id, approval.grantId());
         // 重新审批只授予查看，确保恢复后既有可用权限，又有应持续拒绝的历史授权。
         var second = accessRequests.request(call(READER), id, true, false, "合成仅查看");
-        approvalService.decide(call(REVIEWER), second, true, null, null);
+        approvalService.decide(call(REVIEWER), second, true, null, null, null, Set.of("VIEW"));
     }
 
     private static void addAccount(JdbcClient fixtures, String department, UUID account, String role) {

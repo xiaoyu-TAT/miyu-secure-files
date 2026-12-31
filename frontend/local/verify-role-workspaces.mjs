@@ -49,6 +49,9 @@ const files = Array.from({ length: 52 }, (_, i) => ({
 const requests = Array.from({ length: 30 }, (_, i) => ({
   id: 'request-' + i, fileId: files[i].id, fileName: files[i].name, applicant: { id: 'teacher', name: roles[1].name },
   status: ['PENDING','APPROVED','REJECTED','APPROVED','APPROVED'][i % 5],
+  coveredPermissions: [],
+  proposedPermissions: i % 5 === 0 ? (i % 2 ? ['VIEW'] : ['VIEW','DOWNLOAD']) : [],
+  grantedPermissions: [1,3,4].includes(i % 5) ? (i % 2 ? ['VIEW'] : ['VIEW','DOWNLOAD']) : [],
   grantStatus: i % 5 === 1 ? 'ACTIVE' : i % 5 > 2 ? 'EXPIRED' : null,
   reason: ['整理选课名单，准备下周课程。','核对课堂练习中的订单数据。','备课时需要引用操作步骤。'][i % 3],
   permissions: i % 2 ? ['VIEW'] : ['VIEW','DOWNLOAD'], createdAt: new Date(Date.UTC(2026,11,12,6-i,30)).toISOString(),
@@ -91,7 +94,8 @@ class RolePage {
       const can = code => this.menuCodes.includes(code)
       if (path === '/auth/refresh') return send({ accessToken: 'synthetic', mustChangePassword: false })
       if (request.method() !== 'GET') return reject()
-      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
+      if (path === '/workspace/request-notices') return send({ items: [], page: 1, size: 5, total: 0 })
+      if (path === '/dashboard') return send({ asOf: new Date().toISOString(), availableRequests: 0, pendingReviews: 0, expiringFiles: 0, recentUpdates: 0, expiring: [], updates: [] })
       if (path === '/me') return send({ id: role.code === 'COLLABORATOR' ? 'teacher' : 'owner', name: role.name,
         email: 'sample@example.test', roleCodes: [role.code], roleNames: [role.name], menus: this.menuCodes, permissions: role.permissions })
       if (path === '/knowledge-bases') return send([{ id:'hutb-public', name:'湖南工商大学知识库', canRead:true,
@@ -134,11 +138,55 @@ class RolePage {
   /** 调整视窗并等待有限次过渡结束，核对页面宽度。只有显式指定输出目录才保存选定尺寸的截图。 */
   async view(label, width) {
     const { page } = this
-    await page.setViewportSize({width, height: width < 500 ? 844 : 900})
+    await page.setViewportSize({width, height: width < 500 ? 844 : width === 1280 ? 720 : 900})
     await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations === 1)
       .map(a => a.finished.catch(() => {}))))
     const size = await page.evaluate(() => document.documentElement.scrollWidth)
     assert(size <= width, label + ' 页面宽度 ' + size + ' > ' + width)
+    // 量实际可点击区域。角色勾选项由包裹文字的 label 响应，不能只量内部的方框。
+    if (label === 'SUPER_ADMIN') {
+      const targets = page.locator('label.policy-option')
+      await targets.first().waitFor()
+      assert(await targets.evaluateAll((items, min) => items.every(item => item.control
+        && item.getBoundingClientRect().height >= min), width <= 730 ? 44 : 40), '角色项没有足够的点击区域')
+    }
+    if (label === 'ADMIN' || label === 'EMPLOYEE') {
+      const action = label === 'ADMIN' ? page.locator('.page-intro.review-head p a') : page.locator('.file-row .file-share-link')
+      await action.first().waitFor()
+      assert(await action.evaluateAll((links, min) => links.every(link => link.getBoundingClientRect().height >= min),
+        width <= 730 ? 44 : 32), '审批或文件入口难以点按，宽度 ' + width)
+    }
+    // 横向没有溢出也可能遮住选项末字。检查最宽的筛选项和下拉箭头各自所需的空间。
+    if (label === 'EMPLOYEE') {
+      // 同一账号有分享权，也要让员工在第一步就区分发邀请、先申请和仅看详情。
+      for (const [i, label] of [[1, '分享此文件'], [2, '申请分享'], [4, '查看详情']]) {
+        const item = files[i]
+        const link = page.locator('.file-row').getByRole('link', {name: label + '，' + item.name, exact: true}).first()
+        await link.waitFor({timeout: 3000})
+        assert.equal(await link.innerText(), label)
+        assert.equal((await link.getAttribute('href')).endsWith('#share-create'), label !== '查看详情')
+      }
+      const ratio = await page.getByLabel('按密级筛选').evaluate(select => {
+        const style = getComputedStyle(select)
+        const pen = document.createElement('canvas').getContext('2d')
+        pen.font = [style.fontWeight,style.fontSize,style.fontFamily].join(' ')
+        const available = select.clientWidth - parseFloat(style.paddingLeft) - Math.max(22,parseFloat(style.paddingRight))
+        return available - Math.max(...[...select.options].map(x => pen.measureText(x.text).width))
+      })
+      assert(ratio >= 0, '密级选项遮挡，宽度 ' + width)
+      if (width === 1280) {
+        const list = page.locator('.file-list li')
+        await list.first().waitFor()
+        const result = await list.evaluateAll(rows => ({
+          first: rows[0].getBoundingClientRect().top,
+          count: rows.filter(row => {
+            const box = row.getBoundingClientRect()
+            return box.top >= 0 && box.height > 0 && box.bottom <= innerHeight
+          }).length,
+        }))
+        assert(result.first <= 457 && result.count >= 4, '笔记本首屏的文件被概览挤出')
+      }
+    }
     if (width === 390 && label === 'EMPLOYEE') {
       const rows = page.locator('.file-list li')
       await rows.first().waitFor()
@@ -175,7 +223,7 @@ class RolePage {
       assert.equal(await knowledge.getAttribute('href'), '/knowledge/hutb-public')
       assert.equal((await knowledge.textContent()).trim(), '湖南工商大学知识库')
     }
-    for (const width of [1440,1024,768,320,390]) await this.view(role.code, width)
+    for (const width of [1440,1280,1024,768,320,390]) await this.view(role.code, width)
     const toggle = page.getByRole('button', {name:'菜单',exact:true})
     await toggle.click()
     await this.view(role.code + '-menu', 390)
@@ -234,7 +282,11 @@ class RolePage {
       this.menuCodes = ['APPROVALS']
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
       await nav.getByLabel('查找菜单').waitFor({state:'hidden'})
-      assert.equal(await nav.getByRole('link').count(), 4)
+      assert.equal(await nav.getByRole('link').count(), 7)
+      for (const name of ['云端处理审批', '销毁审批']) {
+        assert.equal(await nav.getByRole('link', { name, exact: true }).count(), 1)
+      }
+      assert.equal(await nav.getByRole('link', { name: '分享与密级审批', exact: true }).count(), 1)
       await go('已批准')
       await page.reload()
       await page.getByRole('heading',{name:'已批准',level:1}).waitFor()
@@ -242,7 +294,9 @@ class RolePage {
       await page.getByRole('heading',{name:'审批工作台',level:1}).waitFor()
     } else {
       // 只保留一个入口后教师、资料员仍能通过原菜单搜索定位知识库。
-      assert.equal(count, 10)
+      assert.equal(count, 12)
+      assert.equal(await nav.getByRole('link', { name: '云端处理申请', exact: true }).count(), 1)
+      assert.equal(await nav.getByRole('link', { name: '已归档', exact: true }).count(), 1)
       await nav.getByLabel('查找菜单').fill('湖南工商大学')
       assert.equal(await nav.getByRole('link').count(), 1)
       await nav.getByRole('link', { name:'湖南工商大学知识库', exact:true }).waitFor()

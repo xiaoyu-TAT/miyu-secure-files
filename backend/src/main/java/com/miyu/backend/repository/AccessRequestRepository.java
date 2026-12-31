@@ -2,6 +2,7 @@ package com.miyu.backend.repository;
 
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.entity.RequestRow;
+import com.miyu.backend.pojo.entity.FileRow;
 import com.miyu.backend.pojo.dto.ReviewFilter;
 import com.miyu.backend.pojo.vo.Page;
 import com.miyu.backend.pojo.vo.RequestView;
@@ -54,9 +55,11 @@ public class AccessRequestRepository {
                 CASE WHEN r.status='PENDING' THEN (SELECT MAX(g.expires_at) FROM file_acl g
                     WHERE g.file_id=r.file_id AND g.subject_id=r.applicant_id AND g.revoked_at IS NULL
                     AND g.expires_at>:observedAt AND JSON_CONTAINS(g.permissions, JSON_QUOTE('DOWNLOAD'))) END AS download_until,
+                JSON_CONTAINS(acl.permissions, JSON_QUOTE('VIEW')) AS granted_view,
+                JSON_CONTAINS(acl.permissions, JSON_QUOTE('DOWNLOAD')) AS granted_download,
                 r.requested_download, r.reason, r.status, r.created_at, r.decided_at, r.decision_reason,
                 r.decided_by, decider.display_name AS decider_name, acl.id AS acl_id, acl.expires_at, acl.revoked_at,
-                CASE WHEN f.state = 'ACTIVE' AND (:review OR f.request_applicant_id = :actor OR f.owner_id = :actor
+                CASE WHEN f.state = 'ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:observedAt) AND (:review OR f.request_applicant_id = :actor OR f.owner_id = :actor
                     OR EXISTS (SELECT 1 FROM file_acl p WHERE p.file_id = f.id AND p.subject_id = :actor
                         AND p.revoked_at IS NULL AND p.expires_at > :observedAt
                         AND JSON_CONTAINS(p.permissions, JSON_QUOTE('VIEW')))) THEN f.name ELSE NULL END AS file_name
@@ -78,6 +81,20 @@ public class AccessRequestRepository {
                 INSERT INTO access_requests (id, file_id, applicant_id, requested_view, requested_download, reason, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """).params(request.toString(), fileId.toString(), caller.toString(), view, download, reason, observedAt).update();
+    }
+
+    /**
+     * 首次提交或管理员直接开通查看权时，使用原文件锁结束指定给本人的交接。
+     * 同文件的其他成员、独立邀请或后续的重新申请不能消费它，也不改排序依赖的更新时间。
+     * 持锁快照与实际更新不一致是内部错误，必须连同申请或授权整笔回滚。
+     */
+    public void finishNotice(FileRow file, UUID applicant) {
+        if (!file.noticePending() || !applicant.equals(file.applicant())) return;
+        int affected = db.sql("""
+                UPDATE file_entries SET request_notice_pending=FALSE
+                WHERE id=? AND current_version_id=? AND request_applicant_id=? AND request_notice_pending=TRUE
+                """).params(file.info().id().toString(), file.info().versionId().toString(), applicant.toString()).update();
+        if (affected != 1) throw new IllegalStateException("交接状态与文件锁内记录不一致");
     }
 
     /** 按申请单编号读取审批需要的文件、申请人、动作及当前状态，找不到时返回空结果。 */
@@ -135,6 +152,7 @@ public class AccessRequestRepository {
         var where = new StringBuilder(REQUEST_FROM).append("""
                 WHERE (:review OR r.applicant_id = :actor) AND (:status IS NULL OR r.status = :status)
                     AND (:file IS NULL OR r.file_id = :file)
+                    AND (r.status<>'PENDING' OR f.retention_until IS NULL OR f.retention_until>:observedAt)
                 """);
         if (review && !filter.query().isEmpty()) {
             // 搜索使用字面包含匹配。回收后明细不显示的旧文件名，也不能用来推测搜索结果。
@@ -142,7 +160,7 @@ public class AccessRequestRepository {
             where.append("""
                     AND (LOCATE(:term, a.display_name)>0
                       OR LOCATE(:term, CONCAT('M', LPAD(a.member_number, GREATEST(6, CHAR_LENGTH(a.member_number)), '0')))>0
-                      OR (f.state='ACTIVE' AND LOCATE(:term, f.name)>0)
+                      OR (f.state='ACTIVE' AND (f.retention_until IS NULL OR f.retention_until>:observedAt) AND LOCATE(:term, f.name)>0)
                       OR CAST(r.id AS CHAR CHARACTER SET utf8mb4) = :term)
                     """);
             args.put("term", filter.query());
@@ -176,11 +194,18 @@ public class AccessRequestRepository {
         var download = instant(r, "download_until");
         if (view != null) covered.add("VIEW");
         if (download != null) covered.add("DOWNLOAD");
+        // 审批历史保留当时实际新增的动作。即使该授权已撤销，也不能用当前覆盖情况反推。
+        var granted = new ArrayList<String>();
+        if (r.getBoolean("granted_view")) granted.add("VIEW");
+        if (r.getBoolean("granted_download")) granted.add("DOWNLOAD");
+        var proposed = "PENDING".equals(r.getString("status"))
+                ? actions.stream().filter(action -> !covered.contains(action)).toList()
+                : java.util.List.<String>of();
         return new RequestView(id(r, "id"), id(r, "file_id"), r.getString("file_name"),
                 new User(id(r, "applicant_id"), r.getString("applicant_name"), User.code(r.getLong("member_number"))), actions, r.getString("reason"),
                 r.getString("status"), instant(r, "created_at"), instant(r, "decided_at"), r.getString("decision_reason"),
                 instant(r, "expires_at"), decider == null ? null : new User(decider, r.getString("decider_name")),
                 acl, r.getString("file_name") == null ? null : UploadPolicy.canPreview(r.getString("media_type")),
-                view == null && actions.contains("VIEW") ? download : null, covered, acl == null ? null : status(r, now));
+                view == null && actions.contains("VIEW") ? download : null, covered, proposed, granted, acl == null ? null : status(r, now));
     }
 }
