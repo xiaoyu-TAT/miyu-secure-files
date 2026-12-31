@@ -40,11 +40,11 @@ def local_key(root):
         return key
 
 
-def request_text(payload):
+def request_text(payload, expected_model=MODEL):
     """不允许请求切换模型、聊天模板或调用工具。限制的是解码后的 UTF-8 字节数。"""
     obj = json.loads(payload.decode("utf-8"), object_pairs_hook=unique)
     if (not isinstance(obj, dict) or set(obj) != {"model", "messages", "stream"}
-            or obj["model"] != MODEL or obj["stream"] is not False):
+            or obj["model"] != expected_model or obj["stream"] is not False):
         raise ValueError
     chat = obj["messages"]
     if (not isinstance(chat, list) or len(chat) != 1 or not isinstance(chat[0], dict)
@@ -56,6 +56,9 @@ def request_text(payload):
 
 class LocalServer(HTTPServer):
     """串行推理，避免在统一内存中同时展开多个模型上下文。"""
+    # 协议由进程启动入口确定。试用子类使用不同标识和端口，不允许请求体切换。
+    model_id = MODEL
+
     def __init__(self, predictor, key, port=8088):
         self.predictor, self.key = predictor, key
         super().__init__(("127.0.0.1", port), Handler)
@@ -113,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(int(length))
             if len(body) != int(length):
                 raise ValueError
-            text = request_text(body)
+            text = request_text(body, self.server.model_id)
         except (RecursionError, ValueError):
             return self.reply(400)
         try:
@@ -124,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             # 不回显生成文本、异常消息或栈。Java 会保留原有分级结果。
             return self.reply(503)
-        self.reply(200, {"model": MODEL, "choices": [{"finish_reason": "stop",
+        self.reply(200, {"model": self.server.model_id, "choices": [{"finish_reason": "stop",
             "message": {"role": "assistant", "content": content}}]})
 
 

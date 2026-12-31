@@ -32,6 +32,8 @@ export interface LevelResult {
   basis?: string
   score?: number
   qwen?: boolean
+  // 研究预览只供同一文件的两种判断并排展示，不参与 minimumLevel、选用或上传。
+  researchPreview?: { level?: SecurityLevel; basis: string }
   matchedNumber?: boolean
   message?: string
   blocked?: boolean
@@ -74,10 +76,31 @@ export function requiredAdvice(error: ApiError): LevelResult | undefined {
 
 const incomplete: LevelResult = { message: '未取得有效建议。可重新检查或手动选级。' }
 
+/**
+ * 第二轮只接受一个和密级相符的语境类别。号码规则、相似度与任意模型原文都不属于这份回执。
+ * 单独校验，预览缺失或出错时不能丢掉系统原建议，更不能用预览补写系统的最低密级。
+ */
+function decodePreview(value: unknown): LevelResult['researchPreview'] {
+  if (!value || typeof value !== 'object') return
+  const { modelVersion, status, suggestedSecurityLevel: level, reasonCodes } = value as Record<string, unknown>
+  if (modelVersion !== 'miyu-qwen-r2-preview') return
+  if (Object.keys(value).length === 4 && Array.isArray(reasonCodes)) {
+    if (status === 'UNAVAILABLE' && level === null && !reasonCodes.length) {
+      return { basis: '本机千问暂不可用。' }
+    }
+    const [code] = reasonCodes
+    if (status === 'AVAILABLE' && isLevel(level) && reasonCodes.length === 1 && typeof code === 'string' &&
+        Object.hasOwn(contextualLevels, code) && contextualLevels[code] === level) {
+      return { level, basis: categories[code as keyof typeof categories] }
+    }
+  }
+  return { basis: '未能核对千问返回的建议。' }
+}
+
 /** 区分已给建议、未能判断和回执不完整。只命中号码规则时没有模型得分，不能显示成 0 分。 */
 function decode(input: unknown): LevelResult {
   if (!input || typeof input !== 'object') return incomplete
-  const { status, suggestedSecurityLevel: level, reasonCodes: codes, confidence, modelVersion } =
+  const { status, suggestedSecurityLevel: level, reasonCodes: codes, confidence, modelVersion, researchPreview } =
     input as Record<string, unknown>
   // 千问只补充有效的语境结论。超时或未判断由后端回退，不能伪造相似度。
   const qwen = modelVersion === 'miyu-qwen-v1'
@@ -86,7 +109,8 @@ function decode(input: unknown): LevelResult {
   if (qwen && (status !== 'AVAILABLE' || confidence !== null)) return incomplete
   if (status === 'UNAVAILABLE' && level === null && confidence === null && codes.length === 1 &&
       Object.hasOwn(unavailable, codes[0])) {
-    return { message: unavailable[codes[0] as keyof typeof unavailable] + '请手动选级。' }
+    return { message: unavailable[codes[0] as keyof typeof unavailable] + '请手动选级。',
+      researchPreview: decodePreview(researchPreview) }
   }
   if (status !== 'AVAILABLE' || !isLevel(level) || !codes.every(code => Object.hasOwn(categories, code))) return incomplete
   const context = codes.filter(code => Object.hasOwn(contextualLevels, code))
@@ -99,6 +123,7 @@ function decode(input: unknown): LevelResult {
         confidence < 0 || confidence > 100)) return incomplete
   }
   return { level, qwen, matchedNumber: codes.length > context.length,
+    researchPreview: qwen ? undefined : decodePreview(researchPreview),
     basis: codes.map(code => categories[code as keyof typeof categories]).join('、'),
     score: typeof confidence === 'number' ? confidence : undefined }
 }

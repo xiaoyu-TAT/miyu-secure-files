@@ -4627,6 +4627,17 @@ components:
         reasonCodes: { type: array, items: { type: string, enum: [MOBILE_PATTERN, ID_CARD_PATTERN, PUBLIC_NOTICE, INTERNAL_GUIDE, BUSINESS_RECORD, PAYROLL_DETAIL, BID_FLOOR, SECRET_CUSTODY, UNSUPPORTED_MEDIA, TEXT_TOO_LARGE, INVALID_TEXT, LOW_CONFIDENCE, MODEL_UNAVAILABLE] } }
         confidence: { type: integer, minimum: 0, maximum: 100, description: 最近邻相似度。仅规则或千问补充建议时为空, nullable: true }
         modelVersion: { type: string, enum: [content-v1, miyu-qwen-v1], description: 千问仅在补充有效语境建议时标识 }
+        researchPreview: { $ref: '#/components/schemas/ResearchLevelPreview' }
+    ResearchLevelPreview:
+      type: object
+      description: 显式试用时额外返回的本机研究结果，不影响主建议或保存。不可用时密级为空且无依据。
+      additionalProperties: false
+      required: [status, suggestedSecurityLevel, reasonCodes, modelVersion]
+      properties:
+        status: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+        suggestedSecurityLevel: { type: string, enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, null], nullable: true }
+        reasonCodes: { type: array, maxItems: 1, items: { type: string, enum: [PUBLIC_NOTICE, INTERNAL_GUIDE, BUSINESS_RECORD, PAYROLL_DETAIL, BID_FLOOR, SECRET_CUSTODY] } }
+        modelVersion: { type: string, enum: [miyu-qwen-r2-preview] }
     ShareReviewInput:
       type: object
       required: [share, reason]

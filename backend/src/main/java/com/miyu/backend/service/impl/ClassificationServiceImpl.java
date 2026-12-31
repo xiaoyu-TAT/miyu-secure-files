@@ -1,7 +1,7 @@
 package com.miyu.backend.service.impl;
 
 import com.miyu.backend.ai.classification.ClassificationSuggestion;
-import com.miyu.backend.ai.classification.ContentClassifier;
+import com.miyu.backend.ai.classification.FileLevelAdvice;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalQwenAdvice;
 import com.miyu.backend.ai.classification.LocalTextClassification;
@@ -51,7 +51,7 @@ public class ClassificationServiceImpl implements ClassificationService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
-    public ContentClassifier.Assessment assess(RequestContext call, String name, byte[] bytes) {
+    public FileLevelAdvice assess(RequestContext call, String name, byte[] bytes) {
         var owner=access.requireUploadActor(call,"FILE_LEVEL_ADVICE");
         String media=uploads.check(call,"FILE_LEVEL_ADVICE",null,name,bytes);
         long used=files.usedBytes(owner.id());
@@ -59,8 +59,9 @@ public class ClassificationServiceImpl implements ClassificationService {
             access.audit(call,"FILE_LEVEL_ADVICE","DENIED",null,owner.id(),null,null,"QUOTA_EXCEEDED");
             throw new FileWorkflowException(422,"QUOTA_EXCEEDED",java.util.Map.of("quotaBytes",uploads.quotaBytes(),"usedBytes",used));
         }
-        var result=qwen.assess(media,bytes);
+        var result=qwen.advise(media,bytes);
         access.requireUploadActor(call,"FILE_LEVEL_ADVICE");
+        // 试用建议仅在本次响应中展示，审计仍只记录主判断的状态，不保存试用档位与依据。
         access.audit(call,"FILE_LEVEL_ADVICE","SUCCESS",null,owner.id(),null,null,result.status(),
                 new ClassificationAudit(result.status(),null,null,null,null));
         return result;

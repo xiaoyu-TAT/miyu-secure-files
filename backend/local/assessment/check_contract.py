@@ -291,7 +291,7 @@ def check_enterprise(root, tree):
                 base = "AlertState"
             nullable = definition["properties"][key].get("nullable", False)
             require(ui[key] == base + ("|null" if nullable else ""), "enterprise_type_" + client + "_" + key)
-    for name in ("FileReview", "InvitationNotice", "LevelAdvice", "Retention", "ArchivedFile"):
+    for name in ("FileReview", "InvitationNotice", "LevelAdvice", "ResearchLevelPreview", "Retention", "ArchivedFile"):
         require(not ({"accessTicket", "password", "passwordHash", "url", "linkToken", "storageKey", "text"}
                      & schema[name]["properties"].keys()), "enterprise_private_" + name)
     review_source = (java / "service/FileReviewService.java").read_text()
@@ -315,6 +315,18 @@ def check_enterprise(root, tree):
     classifier = (java / "ai/classification/ContentClassifier.java").read_text()
     require(set(schema["LevelAdvice"]["required"]) == fields(classifier, "Assessment", java=True).keys()
             and schema["LevelAdvice"]["properties"]["confidence"].get("nullable") is True, "level_result")
+    # 原评估仍是完整的五个必填字段。只有试用附加项允许在关闭时整项省略。
+    advice = (java / "ai/classification/FileLevelAdvice.java").read_text()
+    preview = schema["ResearchLevelPreview"]
+    omit = "@JsonInclude(JsonInclude.Include.NON_NULL) ResearchPreview researchPreview"
+    require(omit in advice and fields(advice.replace(omit, "ResearchPreview researchPreview"),
+            "FileLevelAdvice", java=True).keys() == schema["LevelAdvice"]["properties"].keys()
+            and schema["LevelAdvice"]["properties"]["researchPreview"]["$ref"] ==
+            "#/components/schemas/ResearchLevelPreview", "preview_optional")
+    require(fields(advice, "ResearchPreview", java=True).keys() == set(preview["required"]) ==
+            preview["properties"].keys() == {"status", "suggestedSecurityLevel", "reasonCodes", "modelVersion"}
+            and preview["properties"]["modelVersion"]["enum"] == ["miyu-qwen-r2-preview"]
+            and preview["additionalProperties"] is False, "preview_fields")
     require("fileReviewId" in schema["AuditEvent"]["required"]
             and schema["AuditEvent"]["properties"]["fileReviewId"].get("nullable") is True
             and "fileReviewId" in fields((java / "pojo/vo/AuditView.java").read_text(), "AuditView", java=True)

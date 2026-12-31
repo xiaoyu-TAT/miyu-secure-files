@@ -34,7 +34,7 @@
 
 先看[五个岗位怎样交接一份文件](docs/enterprise-demo.md)，再看[业务与技术规划](docs/enterprise-architecture.md)、[按密级分流的检索](docs/hybrid-search-plan.md)和[本机模型评测规划](docs/local-classification-plan.md)。
 
-[千问本机实验](training/README.md)提供真实中文公告下载、MLX 微调、分组评测和 Spring Boot 接入步骤。千问建议默认关闭，单档试跑与机器标注的研究权重只用于离线实验。
+[千问本机实验](training/README.md)提供真实中文公告下载、MLX 微调、分组评测和 Spring Boot 接入步骤。普通启动默认关闭千问。已有第二轮本机实验的 Mac 可双击 [试用千问.command](试用千问.command)，在“上传文件”中选择合成 TXT 并点“检查并建议密级”，对照系统与千问的判断。试用结果不参与保存或授权。
 
 ## 系统架构
 

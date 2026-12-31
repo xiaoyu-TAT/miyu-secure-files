@@ -1,6 +1,7 @@
 package com.miyu.backend.controller;
 
 import com.miyu.backend.ai.classification.ClassificationSuggestion;
+import com.miyu.backend.ai.classification.FileLevelAdvice;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.config.LocalWebConfiguration;
@@ -18,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import java.io.IOException;
-import com.miyu.backend.ai.classification.ContentClassifier;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -39,9 +39,9 @@ public class ClassificationController {
         this.localClassification = localClassification;
     }
 
-    /** 先按正式上传策略检查实际输入，只返回建议和原因类别。 */
+    /** 先按正式上传策略检查实际输入。试用开启时独立返回第二轮建议，不接受客户端指定模型。 */
     @PostMapping(path="/file-level-advice", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
-    ContentClassifier.Assessment assess(@RequestParam MultipartFile file, HttpServletRequest request) throws IOException {
+    FileLevelAdvice assess(@RequestParam MultipartFile file, HttpServletRequest request) throws IOException {
         return classification.assess(LocalWebConfiguration.call(request),file.getOriginalFilename(),file.getBytes());
     }
 

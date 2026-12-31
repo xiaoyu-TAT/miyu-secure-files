@@ -34,7 +34,7 @@ The [campus knowledge base](docs/local-knowledge-retrieval.md) runs separately f
 
 See the [five-role demo](docs/enterprise-demo.md), [architecture notes](docs/enterprise-architecture.md), [hybrid search design](docs/hybrid-search-plan.md) and [local model evaluation plan](docs/local-classification-plan.md) in Chinese.
 
-The [local Qwen guide](training/README.md) covers Chinese public notices, MLX fine-tuning, evaluation by document group and Spring Boot integration. Qwen suggestions are off by default. The service rejects both single-class pilot adapters and research adapters trained on machine labels.
+The [local Qwen guide](training/README.md) covers Chinese public notices, MLX fine-tuning, evaluation by document group and Spring Boot integration. Qwen is off by default. On a Mac with the second experiment installed, [试用千问.command](试用千问.command) displays its prediction alongside the standard upload advice. This preview cannot select a level or affect file access. The production model endpoint still rejects pilot and research adapters.
 
 ## System architecture
 

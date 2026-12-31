@@ -43,6 +43,7 @@ import static org.mockito.Mockito.when;
 /** 只用临时目录、一次性随机密钥与回环替身。默认回归不会读取日常配置或加载任何模型。 */
 class LocalQwenAdviceTests {
     private static final String MODEL = "miyu-qwen-v1";
+    private static final String PREVIEW = "miyu-qwen-r2-preview";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final byte[] UNKNOWN = "只有合成测试内容".getBytes(UTF_8);
     private static final String BID = "{\"level\":\"RESTRICTED\",\"reason\":\"BID_FLOOR\"}";
@@ -57,6 +58,7 @@ class LocalQwenAdviceTests {
     private final AtomicInteger submissions = new AtomicInteger();
     private volatile boolean wrongProof;
     private volatile boolean closeAfterProof;
+    private volatile String expectedModel = MODEL;
     private volatile String reply = response(BID);
     private volatile String received;
     private final CountDownLatch submitted = new CountDownLatch(1);
@@ -80,6 +82,12 @@ class LocalQwenAdviceTests {
 
     private LocalQwenAdvice client(boolean enabled, Path file, int timeout) {
         return new LocalQwenAdvice(enabled, file.toString(), project, service.getAddress().getPort(), timeout);
+    }
+
+    /** 试用请求也必须发往独立模型。回环替身逐次校验请求中的标识。 */
+    private LocalQwenAdvice preview() {
+        expectedModel = PREVIEW;
+        return new LocalQwenAdvice(false, true, keyFile.toString(), project, service.getAddress().getPort(), 2_000);
     }
 
     @AfterEach
@@ -117,7 +125,7 @@ class LocalQwenAdviceTests {
             var request = JSON.readTree(exchange.getRequestBody());
             if (!"POST".equals(exchange.getRequestMethod()) ||
                     !("Bearer " + key).equals(exchange.getRequestHeaders().getFirst("Authorization"))
-                    || request.size() != 3 || !MODEL.equals(request.path("model").stringValue())
+                    || request.size() != 3 || !expectedModel.equals(request.path("model").stringValue())
                     || !request.path("stream").isBoolean() || request.get("stream").asBoolean()
                     || request.path("messages").size() != 1 || request.at("/messages/0").size() != 2
                     || !"user".equals(request.at("/messages/0/role").stringValue())) {
@@ -138,6 +146,63 @@ class LocalQwenAdviceTests {
     private static String response(String content) {
         return JSON.writeValueAsString(Map.of("model", MODEL, "choices", List.of(Map.of("finish_reason", "stop",
                 "message", Map.of("role", "assistant", "content", content)))));
+    }
+
+    @Test
+    void previewKeepsOriginalBothForHigherAndLowerAdvice() {
+        var experiment = preview();
+        reply = response(BID).replace(MODEL, PREVIEW);
+        var unknown = ContentClassifier.assess("text/plain", UNKNOWN);
+        var result = experiment.advise("text/plain", UNKNOWN);
+        assertThat(result).isEqualTo(new FileLevelAdvice(unknown,
+                new FileLevelAdvice.ResearchPreview("AVAILABLE", "RESTRICTED", List.of("BID_FLOOR"), PREVIEW)));
+        assertThat(experiment.assess("text/plain", UNKNOWN)).isEqualTo(unknown);
+        byte[] strict = "本轮投标尚未开标，内部核定的投标底价为 362 万元。".getBytes(UTF_8);
+        var highest = ContentClassifier.assess("text/plain", strict);
+        assertThat(highest.suggestedSecurityLevel()).isEqualTo("RESTRICTED");
+        reply = response(PUBLIC).replace(MODEL, PREVIEW);
+        var lower = experiment.advise("text/plain", strict);
+        assertThat(lower).isEqualTo(new FileLevelAdvice(highest,
+                new FileLevelAdvice.ResearchPreview("AVAILABLE", "PUBLIC", List.of("PUBLIC_NOTICE"), PREVIEW)));
+        var json = JSON.readTree(JSON.writeValueAsBytes(lower));
+        assertThat(json.size()).isEqualTo(6);
+        assertThat(json.path("researchPreview").size()).isEqualTo(4);
+        assertThat(json.path("researchPreview").path("modelVersion").stringValue()).isEqualTo(PREVIEW);
+        assertThat(submissions).hasValue(2);
+    }
+
+    @Test
+    void previewAndFormalAreMutuallyExclusiveAndInvalidFilesNeverReachPreview() {
+        assertThatThrownBy(() -> new LocalQwenAdvice(true, true, keyFile.toString()))
+                .isInstanceOf(IllegalArgumentException.class);
+        var disabled = client(false, keyFile, 1000).advise("text/plain", UNKNOWN);
+        assertThat(JSON.writeValueAsString(disabled))
+                .isEqualTo(JSON.writeValueAsString(ContentClassifier.assess("text/plain", UNKNOWN)));
+        var experiment = preview();
+        assertThat(experiment.advise("application/pdf", UNKNOWN).researchPreview()).isNull();
+        assertThat(experiment.advise("text/plain", new byte[65537]).researchPreview()).isNull();
+        assertThat(experiment.advise("text/plain", new byte[]{(byte) 0xff}).researchPreview()).isNull();
+        assertThat(checks).hasValue(0);
+    }
+
+    @Test
+    void wrongModelInvalidReasonAndFailedHandshakeLeaveOriginalAndReportUnavailable() {
+        var experiment = preview();
+        var original = ContentClassifier.assess("text/plain", UNKNOWN);
+        var unavailable = new FileLevelAdvice(original,
+                new FileLevelAdvice.ResearchPreview("UNAVAILABLE", null, List.of(), PREVIEW));
+        // 默认替身误回正式模型的标识，即使正文合法也不能冒充第二轮结果。
+        assertThat(experiment.advise("text/plain", UNKNOWN)).isEqualTo(unavailable);
+        reply = response(BID.replace("RESTRICTED", "PUBLIC")).replace(MODEL, PREVIEW);
+        assertThat(experiment.advise("text/plain", UNKNOWN)).isEqualTo(unavailable);
+        wrongProof = true;
+        var failed = experiment.advise("text/plain", UNKNOWN);
+        assertThat(failed).isEqualTo(unavailable);
+        var json = JSON.readTree(JSON.writeValueAsBytes(failed)).path("researchPreview");
+        assertThat(json.size()).isEqualTo(4);
+        assertThat(json.path("suggestedSecurityLevel").isNull()).isTrue();
+        assertThat(checks).hasValue(3);
+        assertThat(submissions).hasValue(2);
     }
 
     @Test

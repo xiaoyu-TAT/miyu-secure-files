@@ -183,6 +183,65 @@ async function qwen({ page, state, button, open }) {
   assert.equal(state.writes.length, 0)
 }
 
+/** 试用只增加一项独立对照。低判不能开启受限选项，高判不自动填入，也不触发保存。 */
+async function researchPreview({ page, state, button, open, narrow }) {
+  await page.setViewportSize({ width: 1280, height: 880 })
+  await open()
+  const input = page.getByLabel('选择文件', { exact: true })
+  const level = page.getByLabel(/^文件密级/)
+  const confirm = page.getByLabel('我已确认最终密级')
+  const source = page.getByText('本机千问 · 第二轮微调', { exact: true })
+  const preview = { status: 'AVAILABLE', suggestedSecurityLevel: 'RESTRICTED',
+    reasonCodes: ['PAYROLL_DETAIL'], modelVersion: 'miyu-qwen-r2-preview' }
+  const choose = async () => {
+    await input.setInputFiles(fixture('分级对照.txt'))
+    assert.equal(await source.count(), 0)
+  }
+  const compare = async (base, result, expected, retry = false) => {
+    state.replies.push({ body: { ...base, researchPreview: result } })
+    const response = page.waitForResponse('**/file-level-advice')
+    await button(retry ? '重新检查' : '检查并建议密级').click()
+    await response
+    await page.getByText(expected).waitFor()
+    await source.waitFor()
+    assert(!(await confirm.isChecked()))
+    assert(await button('上传').isDisabled())
+  }
+  await choose()
+  await level.selectOption('CONFIDENTIAL')
+  await compare(phone, preview, /千问建议较高/)
+  await page.getByText('个人工资明细', { exact: true }).waitFor()
+  assert.equal(await level.inputValue(), 'CONFIDENTIAL')
+  assert.equal(await button('选用高度机密').count(), 0)
+  await confirm.check()
+  assert(await button('上传').isEnabled())
+  await narrow()
+  await choose()
+  await compare(phone, { ...preview, suggestedSecurityLevel: 'INTERNAL', reasonCodes: ['INTERNAL_GUIDE'] }, /千问建议较低/)
+  assert(await level.locator('option[value=INTERNAL]').isDisabled())
+  await button('选用机密').click()
+  assert.equal(await level.inputValue(), 'CONFIDENTIAL')
+  await choose()
+  await compare(phone, { ...preview, status: 'UNAVAILABLE', suggestedSecurityLevel: null,
+    reasonCodes: [] }, /本机千问暂不可用/)
+  await button('选用机密').waitFor()
+  for (const invalid of [{ ...preview, reasonCodes: ['RAW_MARKER'] }, { ...preview, suggestedSecurityLevel: 'PUBLIC' },
+    { ...preview, reasonCodes: ['PAYROLL_DETAIL', 'MOBILE_PATTERN'] }, { ...preview, confidence: 99 }]) {
+    await compare(phone, invalid, /未能核对千问返回的建议/, true)
+    assert.equal(await page.getByText(/RAW_MARKER|个人工资明细|模型相似度/).count(), 0)
+    await button('选用机密').waitFor()
+  }
+  await compare(payroll, preview, /两项建议一致/, true)
+  assert.equal(await level.inputValue(), '')
+  await choose()
+  await compare({ ...phone, status: 'UNAVAILABLE', suggestedSecurityLevel: null, reasonCodes: ['LOW_CONFIDENCE'] },
+    preview, /千问建议仅供参考/)
+  assert.equal(await level.inputValue(), '')
+  assert(!(await level.locator('option[value=PUBLIC]').isDisabled()))
+  assert.equal(await button('选用高度机密').count(), 0)
+  assert.equal(state.writes.length, 0)
+}
+
 async function manual({ page, state, button, open }) {
   await open()
   const input = page.getByLabel('选择文件', { exact: true })
@@ -405,7 +464,7 @@ async function fromSource({ page, state, button }) {
 const browser = await firefox.launch()
 let stage = ''
 try {
-  for (const check of [single, qwen, manual, screening, batch, rejectedRow, versions, outdated, fromSource]) {
+  for (const check of [single, qwen, researchPreview, manual, screening, batch, rejectedRow, versions, outdated, fromSource]) {
     stage = check.name
     const ui = await prepare(browser)
     try {
