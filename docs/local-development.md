@@ -155,7 +155,9 @@ npm --prefix "$MIYU_PLAYWRIGHT_DIR" install --no-save --no-package-lock --no-aud
 
 ### 本机分级与版本恢复
 
-基础工作台继续使用上面的跨平台启动步骤。macOS 已安装 Xcode 和 Core ML 编译器时，可在项目根目录用 `MIYU_LOCAL_CLASSIFIER=true ./start.sh https` 显式开启合成 TXT 模型。选择内置样例，点击“用本机模型分析”，采用或调整后仍需勾选确认。模型未启用或暂不可用时可手动分级。普通文件不交给模型。
+基础工作台继续使用上面的跨平台启动步骤。macOS 已安装 Xcode 和 Core ML 编译器时，可在项目根目录用 `MIYU_LOCAL_CLASSIFIER=true ./start.sh https` 显式开启合成 TXT 模型。选择内置样例，点击“用本机模型分析”，采用或调整后仍需勾选确认。模型未启用或暂不可用时可手动分级。普通文件不交给这个合成样例模型。
+
+企业上传可另行启用[本机千问建议](../training/README.md#本机服务与-spring-boot)。需要单独启动回环服务并给工作台配置开关与凭据路径。该功能默认关闭，和下文的合成 TXT 回归独立。
 
 以下各项在一次性库中分别验证真实模型、同文件恢复、浏览器确认及分次审批交接。先完成上方工具准备，保留同一终端的 Playwright 环境变量。分类器准备只依赖本机 SDK 和内置训练样本。
 

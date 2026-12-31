@@ -34,6 +34,8 @@ The [campus knowledge base](docs/local-knowledge-retrieval.md) runs separately f
 
 See the [five-role demo](docs/enterprise-demo.md), [architecture notes](docs/enterprise-architecture.md), [hybrid search design](docs/hybrid-search-plan.md) and [local model evaluation plan](docs/local-classification-plan.md) in Chinese.
 
+The [local Qwen guide](training/README.md) covers Chinese public notices, a short MLX fine-tuning run, offline evaluation and Spring Boot integration. Qwen suggestions are off by default. The service rejects the single-class pilot adapter.
+
 ## System architecture
 
 The workspace and `/api/v1` share one HTTPS origin. Spring Security checks sessions. Spring Boot checks current access on previews, downloads, searches and source lookups.

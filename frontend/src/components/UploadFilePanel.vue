@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import UploadQueue from './UploadQueue.vue'
 import LevelAdvice from './LevelAdvice.vue'
-import { below, requiredAdvice, useLevelCheck } from '../api/levelAdvice'
+import { below, minimumLevel, requiredAdvice, useLevelCheck } from '../api/levelAdvice'
 import type { LevelResult } from '../api/levelAdvice'
 import { useRouter } from 'vue-router'
 import { api, ApiError, errorMessage, fetchClassificationFixture, requestClassification, securityLevelNames, uploadFile, uploadUnconfirmed } from '../api/workflow'
@@ -89,7 +89,7 @@ const fallbackMessage = '暂时无法给出建议，请手动选择文件密级�
 // 上传前需有文件、可用策略和明确的密级确认。指定申请人时还要确认该成员仍在最新目录里。
 const canUpload = computed(() => props.visible && !uploading.value && !loadingFixture.value && !!limits.value && !!selected.value &&
   (!uncertain.value || checked.value) && Object.hasOwn(securityLevelNames, securityLevel.value) &&
-  !checkingFile.value && !advice.value?.blocked && !below(securityLevel.value, advice.value?.level) &&
+  !checkingFile.value && !advice.value?.blocked && !below(securityLevel.value, minimumLevel(advice.value)) &&
   confirmed.value && (!applicant.value || people.value?.some(person => person.id === applicant.value)))
 const decimalMB = (bytes: number) => (bytes / 1_000_000).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) + ' MB'
 
@@ -481,11 +481,11 @@ async function upload() {
       <label>文件密级
         <select v-model="securityLevel" :disabled="uploading || !selected" required @change="handleLevelChange">
           <option value="" disabled>请选择文件密级</option>
-          <option v-for="(name, level) in securityLevelNames" :key="level" :value="level" :disabled="below(level, advice?.level)">{{ name }}</option>
+          <option v-for="(name, level) in securityLevelNames" :key="level" :value="level" :disabled="below(level, minimumLevel(advice))">{{ name }}</option>
         </select>
       </label>
       <label class="share-check"><input v-model="confirmed" type="checkbox"
-        :disabled="uploading || !securityLevel || !!checkingFile || advice?.blocked || below(securityLevel, advice?.level)"
+        :disabled="uploading || !securityLevel || !!checkingFile || advice?.blocked || below(securityLevel, minimumLevel(advice))"
         required @change="confirmLevel" />我已确认最终密级</label>
     </template>
     <label v-if="batch" class="share-check">

@@ -34,6 +34,8 @@
 
 先看[五个岗位怎样交接一份文件](docs/enterprise-demo.md)，再看[业务与技术规划](docs/enterprise-architecture.md)、[按密级分流的检索](docs/hybrid-search-plan.md)和[本机模型评测规划](docs/local-classification-plan.md)。
 
+[千问本机实验](training/README.md)提供真实中文公告下载、MLX 微调试跑、离线评测和 Spring Boot 接入步骤。默认关闭千问建议，单档试跑权重只用于离线实验。
+
 ## 系统架构
 
 浏览器通过同一 HTTPS 地址加载工作台并调用 `/api/v1`。Spring Security 过滤链统一检查登录状态，Spring Boot 业务服务在每次预览、下载、检索和打开来源时核对实际权限。

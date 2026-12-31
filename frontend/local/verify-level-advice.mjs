@@ -157,6 +157,32 @@ async function single({ page, state, button, open, narrow }) {
   assert.equal(state.suggestions.length, 2)
 }
 
+/** 千问响应没有相似度。验证非法分数、密级错配、缺少语境以及正常升级后的手动确认。 */
+async function qwen({ page, state, button, open }) {
+  await open()
+  await page.getByLabel('选择文件', { exact: true }).setInputFiles(fixture('核对.txt'))
+  const valid = { ...payroll, modelVersion: 'miyu-qwen-v1', confidence: null,
+    reasonCodes: ['MOBILE_PATTERN', 'PAYROLL_DETAIL'] }
+  for (const body of [{ ...valid, confidence: 90 }, { ...valid, suggestedSecurityLevel: 'PUBLIC' },
+    { ...valid, reasonCodes: ['MOBILE_PATTERN'] }, valid]) {
+    state.replies.push({ body })
+    const response = page.waitForResponse('**/file-level-advice')
+    await button(state.suggestions.length ? '重新检查' : '检查并建议密级').click()
+    await response
+    if (body !== valid) await page.getByText(/未取得有效建议/).waitFor()
+  }
+  await page.getByText(/疑似手机号、个人工资明细.*本机千问建议/).waitFor()
+  assert.equal(await page.getByText(/模型相似度|规则匹配/).count(), 0)
+  const level = page.getByLabel(/^文件密级/)
+  assert(await level.locator('option[value=INTERNAL]').isDisabled())
+  await level.selectOption('CONFIDENTIAL')
+  await page.getByLabel('我已确认最终密级').check()
+  assert(await button('上传').isEnabled())
+  await button('选用高度机密').click()
+  assert(!(await page.getByLabel('我已确认最终密级').isChecked()))
+  assert.equal(state.writes.length, 0)
+}
+
 async function manual({ page, state, button, open }) {
   await open()
   const input = page.getByLabel('选择文件', { exact: true })
@@ -379,7 +405,7 @@ async function fromSource({ page, state, button }) {
 const browser = await firefox.launch()
 let stage = ''
 try {
-  for (const check of [single, manual, screening, batch, rejectedRow, versions, outdated, fromSource]) {
+  for (const check of [single, qwen, manual, screening, batch, rejectedRow, versions, outdated, fromSource]) {
     stage = check.name
     const ui = await prepare(browser)
     try {

@@ -31,6 +31,8 @@ export interface LevelResult {
   level?: SecurityLevel
   basis?: string
   score?: number
+  qwen?: boolean
+  matchedNumber?: boolean
   message?: string
   blocked?: boolean
   required?: boolean
@@ -42,6 +44,15 @@ export const isLevel = (value: unknown): value is SecurityLevel =>
 /** 同一比较顺序用于单件、批量和历史版本。未选密级要单独确认，不能当作“公开”。 */
 export function below(level: SecurityLevel | '' | undefined, minimum?: SecurityLevel) {
   return !!minimum && (!level || order.indexOf(level) < order.indexOf(minimum))
+}
+
+/**
+ * 千问提示可能高于写入要求，不能仅因此锁死较低的选项。保留号码规则下限；
+ * 未随千问结果返回的原分类器下限由写入请求独立核实，拒绝后按服务端要求重新确认。
+ */
+export function minimumLevel(result?: LevelResult): SecurityLevel | undefined {
+  if (!result?.qwen) return result?.level
+  return result.matchedNumber ? 'CONFIDENTIAL' : undefined
 }
 
 export function unsupported(file: File) {
@@ -68,8 +79,11 @@ function decode(input: unknown): LevelResult {
   if (!input || typeof input !== 'object') return incomplete
   const { status, suggestedSecurityLevel: level, reasonCodes: codes, confidence, modelVersion } =
     input as Record<string, unknown>
-  if (modelVersion !== 'content-v1' || !Array.isArray(codes) || !codes.length ||
+  // 千问只补充有效的语境结论。超时或未判断由后端回退，不能伪造相似度。
+  const qwen = modelVersion === 'miyu-qwen-v1'
+  if ((!qwen && modelVersion !== 'content-v1') || !Array.isArray(codes) || !codes.length ||
       codes.some(code => typeof code !== 'string') || new Set(codes).size !== codes.length) return incomplete
+  if (qwen && (status !== 'AVAILABLE' || confidence !== null)) return incomplete
   if (status === 'UNAVAILABLE' && level === null && confidence === null && codes.length === 1 &&
       Object.hasOwn(unavailable, codes[0])) {
     return { message: unavailable[codes[0] as keyof typeof unavailable] + '请手动选级。' }
@@ -78,10 +92,14 @@ function decode(input: unknown): LevelResult {
   const context = codes.filter(code => Object.hasOwn(contextualLevels, code))
   if (codes.length > context.length && below(level, 'CONFIDENTIAL')) return incomplete
   if (!context.length) {
-    if (confidence !== null || level !== 'CONFIDENTIAL') return incomplete
-  } else if (context.length !== 1 || contextualLevels[context[0]] !== level ||
-      typeof confidence !== 'number' || !Number.isInteger(confidence) || confidence < 0 || confidence > 100) return incomplete
-  return { level, basis: codes.map(code => categories[code as keyof typeof categories]).join('、'),
+    if (qwen || confidence !== null || level !== 'CONFIDENTIAL') return incomplete
+  } else {
+    if (context.length !== 1 || contextualLevels[context[0]] !== level) return incomplete
+    if (!qwen && (typeof confidence !== 'number' || !Number.isInteger(confidence) ||
+        confidence < 0 || confidence > 100)) return incomplete
+  }
+  return { level, qwen, matchedNumber: codes.length > context.length,
+    basis: codes.map(code => categories[code as keyof typeof categories]).join('、'),
     score: typeof confidence === 'number' ? confidence : undefined }
 }
 

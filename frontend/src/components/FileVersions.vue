@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { api, ApiError, downloadVersion, errorMessage, isBusinessId, request, securityLevelNames } from '../api/workflow'
 import type { FileVersion, FileView, SecurityLevel } from '../api/workflow'
-import { below, isLevel, requiredAdvice, useLevelCheck } from '../api/levelAdvice'
+import { below, minimumLevel, isLevel, requiredAdvice, useLevelCheck } from '../api/levelAdvice'
 import type { LevelResult } from '../api/levelAdvice'
 import LevelAdvice from './LevelAdvice.vue'
 import { byteCount, displayTime, memberLabel } from './workflowLabels'
@@ -35,7 +35,7 @@ const currentLevel = computed(() => isLevel(props.file.securityLevel) ? props.fi
 const nextLevel = ref<SecurityLevel>()
 const raisesLevel = computed(() => below(currentLevel.value, nextLevel.value))
 const levelReady = computed(() => !!currentLevel.value && !!nextLevel.value && !checkingFile.value &&
-  !advice.value?.blocked && !below(nextLevel.value, currentLevel.value) && !below(nextLevel.value, advice.value?.level))
+  !advice.value?.blocked && !below(nextLevel.value, currentLevel.value) && !below(nextLevel.value, minimumLevel(advice.value)))
 const note = ref('')
 const confirmed = ref(false)
 const notice = ref('')
@@ -270,7 +270,7 @@ async function take(version: FileVersion) {
       <label v-if="currentLevel">新版密级（当前为{{ securityLevelNames[currentLevel] }}）
         <select v-model="nextLevel" :disabled="busy" @change="confirmed = false">
           <option v-for="(label, code) in securityLevelNames" :key="code" :value="code"
-            :disabled="below(code, currentLevel) || below(code, advice?.level)">{{ label }}</option>
+            :disabled="below(code, currentLevel) || below(code, minimumLevel(advice))">{{ label }}</option>
         </select>
       </label>
       <p v-else role="alert" class="notice">无法确认当前密级，请刷新详情后重试。</p>

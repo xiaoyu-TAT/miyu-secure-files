@@ -2,6 +2,10 @@
 
 修改前明确受影响的业务规则、允许变更的文件和失败时应看到的结果。使用同一份合成文件串联授权、版本、分享和审计。交付时提供实际检查结果及未测范围。
 
+## 可选千问实验
+
+常规验证不下载语料或模型。`quick` 覆盖 Java 回环客户端和失败回退，`browser` 覆盖分级提示与人工确认。按[千问指南](../training/README.md)在独立环境运行 `"$P" -B -m unittest discover -s training -v`、MLX 试跑、回归与 Java 联调探针。模型命令需要 Apple Silicon 和 JDK 21。实验结果和常规验证分开记录。
+
 ## 从干净副本开始
 
 在仓库根目录准备 JDK 21、Maven、Python 3.12、Ruby（含 YAML 和 JSON）、Node.js 22.12 以上及 npm。macOS 入口为当前进程选择已安装的 JDK 21、Python 3.12 和 OpenSSL，不改系统配置。
@@ -90,7 +94,7 @@ git diff --check
 
 每个已接入操作都要有至少一次 2xx 和一次 4xx。5xx、未匹配的路径、受控前端响应和以前批次均不能补位。覆盖率只描述状态抽样，具体权限、错误和审计语义由业务用例断言。
 
-[首次验收存档](security-evidence/verification-2026-12-29.json)对应提交 `85b13d2`，可在该版本按当时手册复核。[上一轮状态样本](security-evidence/operation-coverage-2026-12-29.json)也应配合当时的代码。以下命令复核[本轮完整输出](security-evidence/enterprise-2026-12-31.json)，读取本次构建的输入并从三个来源重新统计。需要 Python 和 Ruby，不启动业务服务。
+[首次验收存档](security-evidence/verification-2026-12-29.json)对应提交 `85b13d2`，可在该版本按当时手册复核。[上一轮状态样本](security-evidence/operation-coverage-2026-12-29.json)也应配合当时的代码。以下命令复核[企业流程完整输出](security-evidence/enterprise-2026-12-31.json)。请在对应提交 `088282a` 的干净副本执行，从三个来源重新统计。后续千问接入已更改后端与验证输入摘要。需要 Python 和 Ruby，不启动业务服务。
 
 ```sh
 python3 -IB - <<'PY'

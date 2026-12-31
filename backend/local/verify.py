@@ -23,7 +23,7 @@ sys.path.insert(0, str(LOCAL))
 from security_check import fingerprint, read_suite, functional_checks
 
 MODES = ("quick", "backend", "browser", "knowledge", "model", "recovery", "observer", "enterprise", "full")
-LIGHT = ("ContentClassifierTests", "SessionAuthenticationTests", "IntervalCoverageTest", "ShareAuthorityTests", "RolePolicyRulesTests", "FileAccessSummaryTests",
+LIGHT = ("ContentClassifierTests", "LocalQwenAdviceTests", "SessionAuthenticationTests", "IntervalCoverageTest", "ShareAuthorityTests", "RolePolicyRulesTests", "FileAccessSummaryTests",
          "HutbKnowledgeServiceTests", "HutbKnowledgeStoreTests", "FileErrorResponseTests", "ApiEventFilterTests")
 ENV = {k: os.environ[k] for k in ("PATH", "HOME", "JAVA_HOME", "LANG", "MIYU_PLAYWRIGHT_DIR") if k in os.environ}
 

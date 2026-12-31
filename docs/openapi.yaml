@@ -4625,8 +4625,8 @@ components:
         status: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
         suggestedSecurityLevel: { type: string, enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, null], nullable: true }
         reasonCodes: { type: array, items: { type: string, enum: [MOBILE_PATTERN, ID_CARD_PATTERN, PUBLIC_NOTICE, INTERNAL_GUIDE, BUSINESS_RECORD, PAYROLL_DETAIL, BID_FLOOR, SECRET_CUSTODY, UNSUPPORTED_MEDIA, TEXT_TOO_LARGE, INVALID_TEXT, LOW_CONFIDENCE, MODEL_UNAVAILABLE] } }
-        confidence: { type: integer, minimum: 0, maximum: 100, description: 模型相似度，非正确率。规则单独判定时为空, nullable: true }
-        modelVersion: { type: string }
+        confidence: { type: integer, minimum: 0, maximum: 100, description: 最近邻相似度。仅规则或千问补充建议时为空, nullable: true }
+        modelVersion: { type: string, enum: [content-v1, miyu-qwen-v1], description: 千问仅在补充有效语境建议时标识 }
     ShareReviewInput:
       type: object
       required: [share, reason]

@@ -109,6 +109,8 @@ DOCX、XLSX、PPTX 和 ZIP 的文件详情标记为 `previewAvailable=false`。�
 
 ### 上传分级建议
 
+企业上传使用 `POST /file-level-advice`。默认 `modelVersion=content-v1`。可选回环服务仅在原语境依据不足或给出更严等级时补充建议，此时返回 `AVAILABLE`、`modelVersion=miyu-qwen-v1` 和空的 `confidence`。依据为一个语境码及原有号码规则码（如命中）。公开通知对应公开，内部指引对应内部，业务记录对应机密，工资明细、投标底价、凭据保管对应高度机密。服务不可用、无法完整处理或结果无效时返回原有 `content-v1` 结果。内置样例和写入策略不会调用该服务。
+
 具备文件上传资格的账号可调用 `POST /file-classification-suggestions`。请求体只包含以下其中一个字段：
 
 - `sample` 选择固定模拟场景，例如 `{"sample":"CONFIDENTIAL_RECORD"}`。来源是 `LOCAL_MOCK`。能力字段为 `classificationDemoAvailable`。

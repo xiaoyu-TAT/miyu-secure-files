@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { below, unsupported } from '../api/levelAdvice'
+import { below, minimumLevel, unsupported } from '../api/levelAdvice'
 import type { LevelResult } from '../api/levelAdvice'
 import { securityLevelNames } from '../api/workflow'
 import type { SecurityLevel } from '../api/workflow'
@@ -34,7 +34,8 @@ const canAdopt = computed(() => below(props.selected, props.result?.level) && !b
       <div class="advice-body" :role="result.required ? 'alert' : 'status'">
         <strong>{{ result.required ? '最低密级' : '建议密级' }} · {{ securityLevelNames[result.level] }}</strong>
         <small v-if="result.basis">{{ result.basis }}
-          <template v-if="result.score != null"> · 模型相似度 {{ result.score }}/100</template>
+          <template v-if="result.qwen"> · 本机千问建议，请核对</template>
+          <template v-else-if="result.score != null"> · 模型相似度 {{ result.score }}/100</template>
           <template v-else> · 规则匹配</template>
         </small>
         <details v-if="result.score != null">
@@ -42,7 +43,8 @@ const canAdopt = computed(() => below(props.selected, props.result?.level) && !b
           <small>本机模型 content-v1 比较正文与合成样本的相似程度。分数不能代表判断正确的概率。</small>
         </details>
         <small v-if="below(result.level, current)">换版沿用当前密级或更高密级。</small>
-        <small v-if="result.required || (selected && canAdopt)" class="level-warning">如需调低，请先保存，再到文件详情申请降级。</small>
+        <small v-if="result.qwen && selected && canAdopt && !below(selected, minimumLevel(result))">可保留所选密级，保存时服务器会独立复核。</small>
+        <small v-else-if="result.required || (selected && canAdopt)" class="level-warning">如需调低，请先保存，再到文件详情申请降级。</small>
       </div>
       <button v-if="canAdopt" type="button" class="secondary-button" :disabled="disabled"
         :aria-label="actionName('选用' + securityLevelNames[result.level])" @click="$emit('adopt', result.level)">

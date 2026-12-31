@@ -2,16 +2,16 @@ package com.miyu.backend.service.impl;
 
 import com.miyu.backend.ai.classification.ClassificationSuggestion;
 import com.miyu.backend.ai.classification.ContentClassifier;
-import com.miyu.backend.repository.FileRepository;
-import com.miyu.backend.storage.UploadInspection;
-import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.ai.classification.LocalClassificationDemo;
+import com.miyu.backend.ai.classification.LocalQwenAdvice;
 import com.miyu.backend.ai.classification.LocalTextClassification;
 import com.miyu.backend.exception.FileWorkflowException;
 import com.miyu.backend.pojo.dto.ClassificationAudit;
 import com.miyu.backend.pojo.dto.RequestContext;
+import com.miyu.backend.repository.FileRepository;
 import com.miyu.backend.security.FileAccessPolicy;
 import com.miyu.backend.service.ClassificationService;
+import com.miyu.backend.storage.UploadInspection;
 import com.miyu.backend.utils.BusinessTime;
 import java.time.ZoneOffset;
 import org.springframework.context.annotation.Profile;
@@ -20,13 +20,14 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 为上传者提供合成样例的分级建议，最终密级由用户确认。业务拒绝保留审计，意外错误回滚。 */
+/** 为上传者提供实际正文建议和独立的合成样例演示。两者都不能代替入库时的校验和本人确认。 */
 @Service
 @Profile("mysql")
 @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = FileWorkflowException.class)
 public class ClassificationServiceImpl implements ClassificationService {
 
     private final LocalTextClassification localClassification;
+    private final LocalQwenAdvice qwen;
     private final FileAccessPolicy access;
     private final BusinessTime time;
 
@@ -34,7 +35,8 @@ public class ClassificationServiceImpl implements ClassificationService {
     private final FileRepository files;
 
     public ClassificationServiceImpl(LocalTextClassification localClassification, FileAccessPolicy access,
-            BusinessTime time, UploadInspection uploads, FileRepository files) {
+            BusinessTime time, UploadInspection uploads, FileRepository files, LocalQwenAdvice qwen) {
+        this.qwen = qwen;
         this.uploads=uploads;
         this.files=files;
         this.localClassification = localClassification;
@@ -44,8 +46,10 @@ public class ClassificationServiceImpl implements ClassificationService {
 
     /**
      * 与正式入库复用文件检查。这里只检查当时的剩余容量，不预占空间，也不保留文件或内容片段。
-     * 本机规则与分类器不会调用外部推理服务。该请求号不能当作内置样例的上传凭据使用。
+     * 此处不写文件且审计只追加一行。等候可选回环服务时释放数据库连接，交付前重新核对上传资格。
+     * 仅在明确请求建议时使用千问。入库、恢复与检索依然独立执行原有规则和本机分类器。
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public ContentClassifier.Assessment assess(RequestContext call, String name, byte[] bytes) {
         var owner=access.requireUploadActor(call,"FILE_LEVEL_ADVICE");
@@ -55,7 +59,8 @@ public class ClassificationServiceImpl implements ClassificationService {
             access.audit(call,"FILE_LEVEL_ADVICE","DENIED",null,owner.id(),null,null,"QUOTA_EXCEEDED");
             throw new FileWorkflowException(422,"QUOTA_EXCEEDED",java.util.Map.of("quotaBytes",uploads.quotaBytes(),"usedBytes",used));
         }
-        var result=ContentClassifier.assess(media,bytes);
+        var result=qwen.assess(media,bytes);
+        access.requireUploadActor(call,"FILE_LEVEL_ADVICE");
         access.audit(call,"FILE_LEVEL_ADVICE","SUCCESS",null,owner.id(),null,null,result.status(),
                 new ClassificationAudit(result.status(),null,null,null,null));
         return result;

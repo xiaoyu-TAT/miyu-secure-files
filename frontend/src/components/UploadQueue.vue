@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import LevelAdvice from './LevelAdvice.vue'
-import { below, requiredAdvice, unsupported, useLevelCheck } from '../api/levelAdvice'
+import { below, minimumLevel, requiredAdvice, unsupported, useLevelCheck } from '../api/levelAdvice'
 import type { LevelResult } from '../api/levelAdvice'
 import { api, ApiError, errorMessage, securityLevelNames, uploadFile, uploadLookupTerm, uploadUnconfirmed } from '../api/workflow'
 import type { Capabilities, FileView, Page, SecurityLevel, User } from '../api/workflow'
@@ -124,7 +124,7 @@ function adoptAll() {
 }
 
 function needsReview(row: Row) {
-  return !row.level || row.advice?.blocked || below(row.level, row.advice?.level)
+  return !row.level || row.advice?.blocked || below(row.level, minimumLevel(row.advice))
 }
 
 /** 只批量填入待上传项，保留已提交、待核对和失败项各自的原密级。 */
@@ -135,7 +135,7 @@ function setLevels(event: Event) {
     const level = field.value as SecurityLevel
     let kept = 0
     for (const row of available.value) {
-      if (below(level, row.level || undefined) || below(level, row.advice?.level)) kept++
+      if (below(level, row.level || undefined) || below(level, minimumLevel(row.advice))) kept++
       else row.level = level
     }
     if (kept) notice.value = kept + ' 份文件已有更高密级或建议，未统一改动。请逐件核对。'
@@ -298,7 +298,7 @@ async function inspect(row: Row) {
           <template v-if="row.status === 'ready' || row.status === 'failed'">
             <select v-model="row.level" :aria-label="'密级，' + row.name" :disabled="locked || !!issue(row)" @change="resetConfirmation">
               <option value="">选择密级</option>
-              <option v-for="(label, code) in securityLevelNames" :key="code" :value="code" :disabled="below(code, row.advice?.level)">{{ label }}</option>
+              <option v-for="(label, code) in securityLevelNames" :key="code" :value="code" :disabled="below(code, minimumLevel(row.advice))">{{ label }}</option>
             </select>
             <button v-if="row.status === 'failed'" type="button" class="secondary-button" :aria-label="'重试，' + row.name"
               :disabled="!allowed || needsReview(row) || !!issue(row) || row.name === row.conflict" @click="submit(row)">重试</button>

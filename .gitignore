@@ -80,3 +80,15 @@ test-results/
 /backend/local/assessment/site_*
 /backend/local/assessment/*supplement_check.py
 /backend/local/privacy/governance.py
+
+# 训练源代码可以共享，离线语料、权重、环境和推理凭据仅保存在仓库外。
+/training/.venv/
+/training/data/
+/training/models/
+/training/adapters/
+/training/reports/
+*.safetensors
+*.gguf
+/training/**/*.parquet
+/training/**/*.jsonl
+/training/**/*.tsv
