@@ -36,6 +36,13 @@ def ratio(a, b):
 
 def summary(predicted, actual=None):
     """未给出建议保留在总分母内。无真值时不计算任何正确性指标。"""
+    if actual is not None and set(actual) != set(LEVELS):
+        raise ValueError("正式测试缺少四档真值或样本数不一致")
+    return observed_metrics(predicted, actual)
+
+
+def observed_metrics(predicted, actual=None):
+    """两种评测共用的计数口径。研究集可以缺档，正式评测必须先通过 summary 校验。"""
     if not predicted or not set(predicted) <= set(OUTPUTS):
         raise ValueError("预测档位错误")
     n = len(predicted)
@@ -44,8 +51,8 @@ def summary(predicted, actual=None):
     result = {"n": n, "counts": {k: counts[k] for k in OUTPUTS}, "coverage": answered / n}
     if actual is None:
         return result
-    if len(actual) != n or set(actual) != set(LEVELS):
-        raise ValueError("正式测试缺少四档真值或样本数不一致")
+    if len(actual) != n or not set(actual) <= set(LEVELS):
+        raise ValueError("参考档位错误或样本数不一致")
     # 混淆矩阵固定行列顺序。某档从未被预测时精确率为空，有真值的该档 F1 为零。
     matrix = [[0] * len(OUTPUTS) for _ in LEVELS]
     for real, guess in zip(actual, predicted, strict=True):
@@ -55,7 +62,8 @@ def summary(predicted, actual=None):
         support, positive = sum(matrix[i]), sum(row[i] for row in matrix)
         hit = matrix[i][i]
         per_level[label] = {"n": support, "precision": ratio(hit, positive),
-                            "recall": hit / support, "f1": 2 * hit / (support + positive)}
+                            "recall": ratio(hit, support), "f1": 2 * hit / (support + positive) if support else None}
+    available = [v["f1"] for v in per_level.values() if v["n"]]
     correct = sum(row[i] for i, row in enumerate(matrix))
     # 高度机密判为机密也是降档，但不能重复计入「敏感判为公开或内部」。
     sensitive = sum(map(sum, matrix[2:]))
@@ -63,11 +71,11 @@ def summary(predicted, actual=None):
     public_raised = sum(matrix[0][1:4])
     result.update(matrix=matrix, perLevel=per_level, correct=correct, accuracy=correct / n,
                   answeredAccuracy=ratio(correct, answered),
-                  macroF1=sum(v["f1"] for v in per_level.values()) / len(LEVELS),
-                  sensitive=sensitive, sensitiveLower=lows, sensitiveLowerRate=lows / sensitive,
+                  macroF1=sum(available) / len(LEVELS) if len(available) == len(LEVELS) else None,
+                  sensitive=sensitive, sensitiveLower=lows, sensitiveLowerRate=ratio(lows, sensitive),
                   sensitiveReview=matrix[2][-1] + matrix[3][-1],
                   restrictedToConfidential=matrix[3][2],
-                  publicHigher=public_raised, publicHigherRate=public_raised / sum(matrix[0]))
+                  publicHigher=public_raised, publicHigherRate=ratio(public_raised, sum(matrix[0])))
     return result
 
 
@@ -116,6 +124,13 @@ def logistic(train_text, labels):
     """C 组固定超参数。词表和文档频率只在训练集拟合，连验证集都不参与向量构建。"""
     if set(labels) != set(LEVELS) or len(train_text) != len(labels):
         raise ValueError("训练数据缺少完整四档标签")
+    return fit_logistic(train_text, labels)
+
+
+def fit_logistic(train_text, labels):
+    """共享同一套字符向量与平衡逻辑回归参数。只能拟合训练分区实际出现的档位。"""
+    if len(train_text) != len(labels) or len(set(labels)) < 2 or not set(labels) <= set(LEVELS):
+        raise ValueError("逻辑回归要求至少两档有效训练标签且数量一致")
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
